@@ -126,7 +126,7 @@ struct TourSettings
 {
 	int two_opt_rounds = 5;
 	int gtsp_penalty_rounds = 2;  // GTSP re-solves with blocked and reconfiguration edges charged
-	int num_reference_postures = 4;  // random postures whose IK adds GTSP options
+	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 11.45916;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
@@ -171,12 +171,12 @@ public:
 
 private:
 	// Descent steps
-	bool runKmeReachStep(TourSolution& solution, double& reconfiguration_step, int iteration);
-	bool runCpdStep(TourSolution& solution, double& object_step, int iteration);
+	bool runKmeReachStep(TourSolution& solution, double& reconfiguration_step_size, int iteration);
+	bool runCpdStep(TourSolution& solution, double& object_step_size, int iteration);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMarginsOfMisses(TourSolution& solution, double object_step, const Eigen::Vector3d& kept_reach_direction, int iteration);
-	bool expandMarginsOfReconfigurations(TourSolution& solution, double& object_step, int iteration);
+	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
+	bool expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position
@@ -186,7 +186,7 @@ private:
 
 	// Step directions
 	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step, bool& keeps_reached_clear);
+	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& keeps_reached_clear);
 	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
@@ -209,7 +209,7 @@ private:
 	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
 
 	// Viewpoint order and edges
-	void bringMissesCloserFromNeighbors(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	void solveMissedViewpointIkFromTourNeighbors(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
@@ -226,7 +226,8 @@ private:
 	Eigen::Vector3d clampToSearchBox(const Eigen::Vector3d& position) const;
 	const moveit::core::VariableBounds& getJointBounds(size_t joint_index) const;
 	std::vector<Joints> convertIkSolutionsToVectorOfJoints(const PlacementIkSolutions& placement_ik) const;
-	std::vector<size_t> getViewpointsWithReach(const PlacementIkSolutions& placement_ik, bool reached) const;
+	std::vector<size_t> getReachedViewpointIndices(const PlacementIkSolutions& placement_ik) const;
+	std::vector<size_t> getMissedViewpointIndices(const PlacementIkSolutions& placement_ik) const;
 	Eigen::Isometry3d getViewpointTarget(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
 	void runInParallel(size_t num_items, const std::function<void(moveit::core::RobotState& thread_state, size_t item_index)>& work) const;
 
@@ -236,12 +237,12 @@ private:
 	planning_scene_monitor::PlanningSceneMonitorPtr scene;
 	const moveit::core::JointModelGroup* group = nullptr;
 	const moveit::core::LinkModel* tool = nullptr;
-	std::set<std::string> camera_side_links;  // excluded from the arm clearance
+	std::set<std::string> camera_links;  // excluded from the arm clearance
 
 	Joints home_pose;
 	Settings settings;
 	std::vector<int> counted_joints;  // joints in the tour length; the camera spin is left out
-	std::vector<Joints> reference_postures;
+	std::vector<Joints> extra_ik_starts_for_gtsp;
 	std::vector<Eigen::Isometry3d> viewpoints;  // relative to the object position
 	Eigen::Matrix3d object_rotation = Eigen::Matrix3d::Identity();
 	

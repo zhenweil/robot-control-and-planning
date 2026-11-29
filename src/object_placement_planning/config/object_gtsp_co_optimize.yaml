@@ -42,7 +42,7 @@
     gtsp_two_opt_rounds: 5
     co_blocked_edge_charge: 4.0           # a blocked edge costs its detour through home if that is free, else this x its length extra (0 = off)
     co_gtsp_blocked_rounds: 2             # GTSP re-solves with the chosen blocked and reconfiguration edges charged
-    gtsp_reference_postures: 4            # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
+    num_extra_ik_starts_for_gtsp: 4       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
     # Reconfiguration: an edge the arm can't follow with the camera on a straight line and an even turn (one Jacobian update per
     # step, exact IK at the end; no joint jump, joint past its (shrunk) limit or collision on the way). Otherwise the next viewpoint takes the arrival pose.
     reconfiguration_check_camera_move_per_step: 0.01   # m of camera travel per step
