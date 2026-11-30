@@ -21,6 +21,7 @@ namespace
 {
 
 // A margin blocks if closer than this many safe distances.
+// TODO: 6 and 2 were never tuned; check other values on the hard cases.
 constexpr double miss_blocking_multiple = 6.0; //TODO: this magic numbers are stupid.
 constexpr double reached_blocking_multiple = 2.0;
 constexpr double smallest_reach_step = 0.005;  // m
@@ -181,11 +182,11 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	if (missed_viewpoints.empty())
 		return false;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
-	const double soft_min_before = room_margins::SoftMin(margins_before);
+	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= smallest_reach_step - 1e-9; ++attempt, object_step_size *= 0.5)
 	{
-		bool keeps_reached_clear = false;
-		Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, keeps_reached_clear);
+		bool reached_viewpoint_margins_protected = false;
+		Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
 		if (direction.isZero())
 			return false;
 		// Don't undo this iteration's reach move.
@@ -200,15 +201,15 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		}
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
-		const double soft_min_after = room_margins::SoftMin(margins_after);
+		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
 		// TODO: check if we can solve IK after move using the carried over poses.
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
 		const bool loss_allowed = static_cast<double>(num_lost) <= this->settings.cost_weights.allowed_reach_loss * static_cast<double>(solution.placement_ik.num_reached);
-		const bool kept = loss_allowed && (all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || soft_min_after > soft_min_before + 1e-3); // TODO: check if you need to use new-solved IK to determine.
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  soft-min margin %.2f -> %.2f floors  reached kept clear: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), soft_min_before, soft_min_after, keeps_reached_clear ? "yes" : "no", kept ? "  <-- kept" : "");
+		const bool kept = loss_allowed && (all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3); // TODO: check if you need to use new-solved IK to determine.
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  smooth minimum margin %.2f -> %.2f floors  reached viewpoint margins protected: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), smooth_minimum_before, smooth_minimum_after, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
 		solution.placement_ik = all_viewpoint_ik_after_move;
@@ -225,8 +226,8 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& 
 	const double tightest_before = room_margins::Tightest(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
-		bool keeps_reached_clear = false;
-		const Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, keeps_reached_clear);
+		bool reached_viewpoint_margins_protected = false;
+		const Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
 		if (direction.isZero())
 			break;
 		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
@@ -236,7 +237,7 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& 
 		const bool fewer_reconfigurations = tour_after_move.num_reconfigurations < solution.num_reconfigurations;
 		const bool same_reconfigurations_more_room = tour_after_move.num_reconfigurations == solution.num_reconfigurations && tightest_after > tightest_before + 1e-3;
 		const bool kept = keeps_all_reached && (fewer_reconfigurations || same_reconfigurations_more_room);
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  tightest margin %.2f -> %.2f floors  tour length %.2f  reached kept clear: %s%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, tightest_before, tightest_after, tour_after_move.tour_length, keeps_reached_clear ? "yes" : "no", kept ? "  <-- kept" : "");
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  tightest margin %.2f -> %.2f floors  tour length %.2f  reached viewpoint margins protected: %s%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, tightest_before, tightest_after, tour_after_move.tour_length, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
 		solution = tour_after_move;
@@ -312,43 +313,45 @@ TourSolution Optimizer::improveTourForPlacement(const PlacementIkSolutions& plac
 	solution.placement_ik = placement_ik;
 	// No order yet: an empty tour would score as free.
 	solution.order = order.empty() ? this->reorderTourWithGtsp(solution.placement_ik, {}) : order;
-	this->runGtspAndScore(solution);
-	return solution;
+	return this->runGtspAndScore(solution);
 }
 
 // Scores the given order and a GTSP reorder; keeps the better.
-void Optimizer::runGtspAndScore(TourSolution& solution)
+TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 {
 	TourSolution reordered = solution;
-	this->refinePosesAndScore(solution);
+	const TourSolution solution_in_given_order = this->refinePosesAndScore(solution);
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
-	this->refinePosesAndScore(reordered);
-	const bool reaches_more = reordered.placement_ik.num_reached > solution.placement_ik.num_reached;
-	const bool cheaper = reordered.placement_ik.num_reached == solution.placement_ik.num_reached && reordered.total_cost < solution.total_cost;
+	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
+	const bool reaches_more = solution_in_gtsp_order.placement_ik.num_reached > solution_in_given_order.placement_ik.num_reached;
+	const bool cheaper = solution_in_gtsp_order.placement_ik.num_reached == solution_in_given_order.placement_ik.num_reached && solution_in_gtsp_order.total_cost < solution_in_given_order.total_cost;
 	if (reaches_more || cheaper)
-		solution = reordered;
+		return solution_in_gtsp_order;
+	return solution_in_given_order;
 }
 
-void Optimizer::refinePosesAndScore(TourSolution& solution)
+TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 {
-	this->unwrapFullTurnsAlongTour(solution.placement_ik, solution.order);
+	TourSolution refined_solution = solution;
+	refined_solution.placement_ik = this->unwrapFullTurnsAlongTour(refined_solution.placement_ik, refined_solution.order);
 	// Misses first: following camera paths may change poses after.
-	this->solveMissedViewpointIkFromTourNeighbors(solution.placement_ik, solution.order);
-	solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(solution.placement_ik, solution.order);
+	refined_solution.placement_ik = this->solveMissedViewpointIkFromTourNeighbors(refined_solution.placement_ik, refined_solution.order);
+	refined_solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(refined_solution.placement_ik, refined_solution.order);
 	double blocked_charge = 0.0;
-	const std::vector<std::pair<size_t, double>> blocked_edges = this->getBlockedEdgeCharges(solution.placement_ik, solution.order);
+	const std::vector<std::pair<size_t, double>> blocked_edges = this->getBlockedEdgeCharges(refined_solution.placement_ik, refined_solution.order);
 	for (const std::pair<size_t, double>& edge : blocked_edges)
 		blocked_charge += edge.second;
-	solution.num_blocked_edges = static_cast<int>(blocked_edges.size());
-	std::vector<Joints> poses_from_home = this->getPosesInTourOrder(solution.placement_ik, solution.order);
+	refined_solution.num_blocked_edges = static_cast<int>(blocked_edges.size());
+	std::vector<Joints> poses_from_home = this->getPosesInTourOrder(refined_solution.placement_ik, refined_solution.order);
 	poses_from_home.insert(poses_from_home.begin(), this->home_pose);
-	solution.tour_length = joint_travel::TravelCost(poses_from_home, this->settings.tour_settings.edge_weights, this->counted_joints) + blocked_charge;
+	refined_solution.tour_length = joint_travel::TravelCost(poses_from_home, this->settings.tour_settings.edge_weights, this->counted_joints) + blocked_charge;
 	std::vector<Joints> reached_poses;
-	for (size_t viewpoint_index : this->getReachedViewpointIndices(solution.placement_ik))
-		reached_poses.push_back(solution.placement_ik.ik_solutions[viewpoint_index].joints);
-	solution.smallest_joint_margin = this->computeSmallestJointMargin(reached_poses);
+	for (size_t viewpoint_index : this->getReachedViewpointIndices(refined_solution.placement_ik))
+		reached_poses.push_back(refined_solution.placement_ik.ik_solutions[viewpoint_index].joints);
+	refined_solution.smallest_joint_margin = this->computeSmallestJointMargin(reached_poses);
 	const CostWeights& weights = this->settings.cost_weights;
-	solution.total_cost = solution.tour_length + weights.gap_penalty * solution.placement_ik.gap_sum + weights.reconfiguration_cost * solution.num_reconfigurations;
+	refined_solution.total_cost = refined_solution.tour_length + weights.gap_penalty * refined_solution.placement_ik.gap_sum + weights.reconfiguration_cost * refined_solution.num_reconfigurations;
+	return refined_solution;
 }
 
 // ---------------------------------------------------------------- Step directions
@@ -363,7 +366,9 @@ Eigen::Vector3d Optimizer::computeMoveTowardMisses(const PlacementIkSolutions& p
 		move -= placement_ik.ik_solutions[viewpoint_index].position_error;
 		++num_missed;
 	}
-	return num_missed > 0 ? Eigen::Vector3d(move / num_missed) : Eigen::Vector3d::Zero();
+	if (num_missed == 0)
+		return Eigen::Vector3d::Zero();
+	return move / num_missed;
 }
 
 // Unit object direction down the tour length; poses follow by IK.
@@ -377,7 +382,9 @@ Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 		const Eigen::MatrixXd joint_rate_per_object_move = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping).leftCols<3>();
 		move -= joint_rate_per_object_move.transpose() * length_gradients[viewpoint_index];
 	}
-	return move.norm() > 1e-12 ? Eigen::Vector3d(move.normalized()) : Eigen::Vector3d::Zero();
+	if (move.norm() <= 1e-12)
+		return Eigen::Vector3d::Zero();
+	return move.normalized();
 }
 
 // Self-motion slide per reached pose, down the tour length; largest is 1.
@@ -430,6 +437,7 @@ std::vector<Eigen::VectorXd> Optimizer::computeTourLengthGradientPerViewpoint(co
 
 std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const
 {
+	// TODO: check if missed viewpoint needs to slide
 	std::vector<Joints> slid_poses = this->convertIkSolutionsToVectorOfJoints(placement_ik);
 	const double margin = this->settings.step_sizes.slide_joint_margin_deg * radians_per_degree;
 	for (size_t viewpoint_index = 0; viewpoint_index < slid_poses.size(); ++viewpoint_index)
@@ -451,9 +459,9 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 }
 
 // Direction that most raises the margins, trimmed so reached viewpoints keep theirs if possible.
-Eigen::Vector3d Optimizer::computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& keeps_reached_clear)
+Eigen::Vector3d Optimizer::computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected)
 {
-	keeps_reached_clear = false;
+	reached_viewpoint_margins_protected = false;
 	if (margins.empty())
 		return Eigen::Vector3d::Zero();
 	const Eigen::Vector3d room_direction = room_margins::MostRoomDirection(margins, object_step_size);
@@ -461,8 +469,10 @@ Eigen::Vector3d Optimizer::computeKmeDirection(const PlacementIkSolutions& place
 		return Eigen::Vector3d::Zero();
 	const std::vector<room_margins::Margin> reached_margins = this->getMarginsOfViewpoints(placement_ik, this->getReachedViewpointIndices(placement_ik), reached_blocking_multiple);
 	const Eigen::Vector3d trimmed_direction = this->removePartsTighteningMargins(room_direction, reached_margins);
-	keeps_reached_clear = trimmed_direction.norm() >= smallest_kept_share;
-	return keeps_reached_clear ? Eigen::Vector3d(trimmed_direction.normalized()) : room_direction;
+	reached_viewpoint_margins_protected = trimmed_direction.norm() >= smallest_kept_share;
+	if (!reached_viewpoint_margins_protected)
+		return room_direction;
+	return trimmed_direction.normalized();
 }
 
 // Removes the parts of move that tighten any margin, repeatedly.
@@ -731,7 +741,9 @@ closest_ik::Result Optimizer::pushArmToExactClearance(moveit::core::RobotState& 
 	pushed.weighted_cost = closest_result.weighted_cost;
 	const double pushed_gap = pushed.gap + this->computeClearanceShortfall(state, joints);
 	const double closest_gap = scene_geometry::PoseGap(closest_result.pose_error, ik_settings.closest_solve_settings.rot_scale) + this->computeClearanceShortfall(state, closest_result.q);
-	return pushed_gap < closest_gap ? pushed : closest_result;
+	if (pushed_gap < closest_gap)
+		return pushed;
+	return closest_result;
 }
 
 // Closest poses within max_gap_above_best_closest_ik_pose of the best.
@@ -864,7 +876,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 			continue;
 		for (IkSolution& closest_ik_candidate : placement_ik.closest_ik_candidates[viewpoint_index])
 		{
-			this->unwrapFullTurns(closest_ik_candidate.joints, chosen_joints);
+			closest_ik_candidate.joints = this->unwrapFullTurns(closest_ik_candidate.joints, chosen_joints);
 			if (closest_ik_candidate.joints != chosen_joints)
 				ik_pose_candidates[viewpoint_index].push_back(closest_ik_candidate.joints);
 		}
@@ -903,7 +915,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 				closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, extra_ik_start, exact_solve_settings);
 				if (!result.exact)
 					continue;
-				this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
+				result.q = this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
 				const bool is_new = std::none_of(ik_pose_candidates[viewpoint_index].begin(), ik_pose_candidates[viewpoint_index].end(), [&](const Joints& ik_pose_candidate) { return joint_travel::JointDistance(ik_pose_candidate, result.q, this->counted_joints) < same_pose_distance; });
 				if (is_new)
 					ik_pose_candidates[viewpoint_index].push_back(result.q);
@@ -912,19 +924,20 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	}
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 		for (Joints& ik_pose_candidate : ik_pose_candidates[viewpoint_index])
-			this->unwrapFullTurns(ik_pose_candidate, placement_ik.ik_solutions[viewpoint_index].joints);
+			ik_pose_candidate = this->unwrapFullTurns(ik_pose_candidate, placement_ik.ik_solutions[viewpoint_index].joints);
 	return ik_pose_candidates;
 }
 
 // Each miss tries IK from its tour neighbours; a smaller gap wins.
-void Optimizer::solveMissedViewpointIkFromTourNeighbors(PlacementIkSolutions& placement_ik, const std::vector<int>& order)
+PlacementIkSolutions Optimizer::solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
+	PlacementIkSolutions ik_after_neighbor_solves = placement_ik;
 	std::vector<size_t> miss_positions;
 	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
 		if (!placement_ik.is_reached[static_cast<size_t>(order[tour_position])])
 			miss_positions.push_back(tour_position);
 	if (miss_positions.empty())
-		return;
+		return ik_after_neighbor_solves;
 	this->placeObjectAt(placement_ik.object_position);
 	if (!(this->neighbor_ik_cache_position == placement_ik.object_position))
 	{
@@ -1002,14 +1015,15 @@ void Optimizer::solveMissedViewpointIkFromTourNeighbors(PlacementIkSolutions& pl
 		if (!found[miss_index])
 			continue;
 		const size_t viewpoint_index = static_cast<size_t>(order[miss_positions[miss_index]]);
-		placement_ik.gap_sum += closer_solutions[miss_index].gap - placement_ik.ik_solutions[viewpoint_index].gap;
-		placement_ik.ik_solutions[viewpoint_index] = closer_solutions[miss_index];
+		ik_after_neighbor_solves.gap_sum += closer_solutions[miss_index].gap - ik_after_neighbor_solves.ik_solutions[viewpoint_index].gap;
+		ik_after_neighbor_solves.ik_solutions[viewpoint_index] = closer_solutions[miss_index];
 		if (closer_solutions[miss_index].gap <= 0.0)
 		{
-			placement_ik.is_reached[viewpoint_index] = true;
-			placement_ik.num_reached += 1;
+			ik_after_neighbor_solves.is_reached[viewpoint_index] = true;
+			ik_after_neighbor_solves.num_reached += 1;
 		}
 	}
+	return ik_after_neighbor_solves;
 }
 
 // Reached poses on followed edges take the arrival pose; returns reconfigurations.
@@ -1180,36 +1194,40 @@ bool Optimizer::isStraightJointMoveCollisionFree(moveit::core::RobotState& state
 	return true;
 }
 
-void Optimizer::unwrapFullTurnsAlongTour(PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
+PlacementIkSolutions Optimizer::unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
 {
+	PlacementIkSolutions unwrapped_ik = placement_ik;
 	const Joints* previous = &this->home_pose;
 	for (int viewpoint : order)
 	{
-		Joints& pose = placement_ik.ik_solutions[static_cast<size_t>(viewpoint)].joints;
-		this->unwrapFullTurns(pose, *previous);
+		Joints& pose = unwrapped_ik.ik_solutions[static_cast<size_t>(viewpoint)].joints;
+		pose = this->unwrapFullTurns(pose, *previous);
 		previous = &pose;
 	}
+	return unwrapped_ik;
 }
 
 // Shifts full-turn joints by whole turns toward the reference.
-void Optimizer::unwrapFullTurns(Joints& pose, const Joints& reference) const
+Joints Optimizer::unwrapFullTurns(const Joints& pose, const Joints& reference) const
 {
+	Joints unwrapped_pose = pose;
 	const size_t num_joints = this->group->getActiveJointModels().size();
 	const double full_turn = 2.0 * M_PI;
-	for (size_t joint_index = 0; joint_index < pose.size() && joint_index < num_joints && joint_index < reference.size(); ++joint_index)
+	for (size_t joint_index = 0; joint_index < unwrapped_pose.size() && joint_index < num_joints && joint_index < reference.size(); ++joint_index)
 	{
 		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
 		if (bounds.position_bounded_ && bounds.max_position_ - bounds.min_position_ < full_turn)
 			continue;
-		const double turns = std::round((reference[joint_index] - pose[joint_index]) / full_turn);
+		const double turns = std::round((reference[joint_index] - unwrapped_pose[joint_index]) / full_turn);
 		for (double shift : {turns, turns - 1.0, turns + 1.0})
 		{
-			const double value = pose[joint_index] + shift * full_turn;
+			const double value = unwrapped_pose[joint_index] + shift * full_turn;
 			const bool inside = !bounds.position_bounded_ || (value >= bounds.min_position_ && value <= bounds.max_position_);
-			if (inside && std::abs(value - reference[joint_index]) < std::abs(pose[joint_index] - reference[joint_index]))
-				pose[joint_index] = value;
+			if (inside && std::abs(value - reference[joint_index]) < std::abs(unwrapped_pose[joint_index] - reference[joint_index]))
+				unwrapped_pose[joint_index] = value;
 		}
 	}
+	return unwrapped_pose;
 }
 
 // ---------------------------------------------------------------- Small helpers

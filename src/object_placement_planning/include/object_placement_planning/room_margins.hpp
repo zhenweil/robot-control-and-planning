@@ -43,13 +43,13 @@ double RoomAlong(const std::vector<Margin>& margins, const Eigen::Vector3d& dire
 // Smallest margin, in floors.
 double Tightest(const std::vector<Margin>& margins);
 
-// Soft-min width in floors: a margin this far above the smallest weighs e^-1.
-constexpr double soft_min_width = 1.0;
+// Smooth minimum width in floors: a margin this far above the smallest weighs e^-1.
+constexpr double smooth_minimum_width = 1.0;
 
-// Soft-min of the margins in floors; infinite if empty.
-double SoftMin(const std::vector<Margin>& margins);
+// Smooth minimum of the margins in floors; infinite if empty.
+double SmoothMinimum(const std::vector<Margin>& margins);
 
-// Unit direction that most raises the soft-min to first order; zero if none.
+// Unit direction that most raises the smooth minimum to first order; zero if none.
 Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius);
 
 }  // namespace room_margins

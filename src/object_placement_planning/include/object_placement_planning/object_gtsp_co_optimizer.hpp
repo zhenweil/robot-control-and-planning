@@ -181,12 +181,12 @@ private:
 	
 	// Tour scoring at a fixed object position
 	TourSolution improveTourForPlacement(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	void refinePosesAndScore(TourSolution& solution);
-	void runGtspAndScore(TourSolution& solution);
+	TourSolution refinePosesAndScore(const TourSolution& solution);
+	TourSolution runGtspAndScore(const TourSolution& solution);
 
 	// Step directions
 	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& keeps_reached_clear);
+	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
 	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
@@ -209,7 +209,7 @@ private:
 	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
 
 	// Viewpoint order and edges
-	void solveMissedViewpointIkFromTourNeighbors(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
@@ -217,8 +217,8 @@ private:
 	std::vector<std::pair<size_t, double>> getBlockedEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	void unwrapFullTurnsAlongTour(PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
-	void unwrapFullTurns(Joints& pose, const Joints& reference) const;
+	PlacementIkSolutions unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
+	Joints unwrapFullTurns(const Joints& pose, const Joints& reference) const;
 
 	// Small helpers
 	void placeObjectAt(const Eigen::Vector3d& object_position);

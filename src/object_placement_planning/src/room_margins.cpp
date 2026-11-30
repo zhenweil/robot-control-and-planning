@@ -36,21 +36,21 @@ double Tightest(const std::vector<Margin>& margins)
 	return tightest;
 }
 
-double SoftMin(const std::vector<Margin>& margins)
+double SmoothMinimum(const std::vector<Margin>& margins)
 {
 	const double tightest = Tightest(margins);
 	if (margins.empty())
 		return tightest;
 	double weight_sum = 0.0;
 	for (const Margin& margin : margins)
-		weight_sum += std::exp(-(margin.value / margin.floor - tightest) / soft_min_width);
-	return tightest - soft_min_width * std::log(weight_sum);
+		weight_sum += std::exp(-(margin.value / margin.floor - tightest) / smooth_minimum_width);
+	return tightest - smooth_minimum_width * std::log(weight_sum);
 }
 
 Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius)
 {
-	// Soft-min gradient at object move `move`, margins in floors.
-	auto get_soft_min_gradient = [&](const Eigen::Vector3d& move)
+	// Smooth minimum gradient at object move `move`, margins in floors.
+	auto get_smooth_minimum_gradient = [&](const Eigen::Vector3d& move)
 	{
 		std::vector<double> floors_left(margins.size());
 		double tightest = std::numeric_limits<double>::infinity();
@@ -63,17 +63,18 @@ Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double rad
 		double weight_sum = 0.0;
 		for (size_t margin_index = 0; margin_index < margins.size(); ++margin_index)
 		{
-			const double weight = std::exp(-(floors_left[margin_index] - tightest) / soft_min_width);
+			const double weight = std::exp(-(floors_left[margin_index] - tightest) / smooth_minimum_width);
 			gradient += weight * margins[margin_index].slope / margins[margin_index].floor;
 			weight_sum += weight;
 		}
 		return weight_sum > 0.0 ? Eigen::Vector3d(gradient / weight_sum) : gradient;
 	};
+	// TODO: check if one gradient at zero move (no loop) gives the same KME results.
 	// Projected gradient ascent inside the ball of the given radius.
 	Eigen::Vector3d move = Eigen::Vector3d::Zero();
 	for (int iteration = 0; iteration < 100; ++iteration)
 	{
-		const Eigen::Vector3d gradient = get_soft_min_gradient(move);
+		const Eigen::Vector3d gradient = get_smooth_minimum_gradient(move);
 		if (gradient.norm() < 1e-9)
 			break;
 		move += 0.5 * radius / (1.0 + 0.1 * iteration) * gradient.normalized();
