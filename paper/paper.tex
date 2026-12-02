@@ -34,7 +34,7 @@ Motion and Path Planning; Industrial Robots; Manipulation Planning; Task Plannin
 \end{IEEEkeywords}
 
 \section{Introduction}
-\IEEEPARstart{M}{any} industrial robot applications, such as surface inspection, 3D reconstruction, painting, and cleaning, require a fixed-base robot arm to traverse the surface of an object, with a camera or a nozzle attached to its end-effector. In those applications, a set of viewpoints is typically pre-generated based on the object's surface geometry~\cite{tang2024viewpoint,do2023depowdering}. The object is then placed in the workcell, and the robot arm follows a coverage path that visits every viewpoint once to perform the task. The quality of the coverage path, however, depends critically on the object placement. For example, a suboptimal placement may leave viewpoints unreachable due to joint limits, singularities, or collisions. It may also yield an inefficient coverage path with frequent reconfigurations, where the robot arm must deviate from the current path, switch its joint configuration, and then resume task execution. A reconfiguration is costly: the large joint sweep adds cycle time and collision risk, and the discontinuous end-effector motion interrupts continuous processes such as painting or scanning.
+\IEEEPARstart{M}{any} industrial robot applications, such as surface inspection, 3D reconstruction, painting, and cleaning, require a fixed-base robot arm to traverse the surface of an object, with a camera or a nozzle attached to its end-effector. In those applications, a set of viewpoints is typically pre-generated based on the object's surface geometry~\cite{tang2024viewpoint,do2023depowdering}. The object is then placed in the workcell, and the robot arm follows a coverage path that visits every viewpoint once to perform the task. The quality of the coverage path, however, depends critically on the object placement (Fig.~\ref{fig:teaser}). For example, a suboptimal placement may leave viewpoints unreachable due to joint limits, singularities, or collisions. It may also yield an inefficient coverage path with frequent reconfigurations, where the robot arm must deviate from the current path, switch its joint configuration, and then resume task execution. A reconfiguration is costly: the large joint sweep adds cycle time and collision risk, and the discontinuous end-effector motion interrupts continuous processes such as painting or scanning.
 \begin{figure}[!t]
 \centering
 \includegraphics[width=0.7\linewidth]{figures/teaser.png}
@@ -81,9 +81,9 @@ with $q_{\pi(0)} = q_0$. A \emph{reconfiguration}~\cite{wang2024iklink} occurs w
 
 \subsection{Overview}
 
-We formulate the problem as a co-optimization of the object position and the coverage path, and solve it by alternating between two modules: KME, which reaches the missed viewpoints and reduces reconfigurations, and CPD, which shortens the coverage path. Since the IK solutions change along with the object movement, a GTSP replans the viewpoint order and IK solutions after each move step to update the coverage path.
+We formulate the problem as a co-optimization of the object position and the coverage path, and solve it by alternating between two modules (Fig.~\ref{fig:overview}): KME, which reaches the missed viewpoints and reduces reconfigurations, and CPD, which shortens the coverage path. Since the IK solutions change along with the object movement, a GTSP replans the viewpoint order and IK solutions after each move step to update the coverage path. Each move is kept only if it improves the solution; otherwise the step is shortened and retried.
 
-\emph{KME.} At the current object position, this module solves the IK of each viewpoint. For a viewpoint without a valid IK solution, it computes the closest IK (Sec.~\ref{sec:closest}). The module then moves the object toward these closest-IK end-effector positions. After this move, some missed viewpoints become reachable, while others remain missed due to joint limits, singularities, or collisions. KME targets these remaining viewpoints: it moves the object along the gradient of their kinematic margins, computed through the robot Jacobian (Sec.~\ref{sec:kme}), while preserving the margins of the already reached viewpoints if possible. Subsequent moves can then bring more missed viewpoints within reach. Once every viewpoint is reached, KME treats each reconfiguration the same way, since it occurs where a margin shrinks to zero while the end-effector tracks the straight line between two viewpoints. After the KME move, the GTSP updates the viewpoint order and IK solutions at the new object position.
+\emph{KME.} At the current object position, this module solves the IK of each viewpoint. For a viewpoint without a valid IK solution, it computes the closest IK (Sec.~\ref{sec:closest}). The module first moves the object toward these closest-IK end-effector positions. After this move, some missed viewpoints become reachable, while others remain missed due to joint limits, singularities, or collisions. KME targets these remaining viewpoints: it moves the object along the gradient of their kinematic margins, computed through the robot Jacobian (Sec.~\ref{sec:kme}), while preserving the margins of the already reached viewpoints if possible. Subsequent moves can then bring more missed viewpoints within reach. Once every viewpoint is reached, KME treats each reconfiguration the same way, since it occurs where a margin shrinks to zero while the end-effector tracks the straight line between two viewpoints. After the KME move, the GTSP updates the viewpoint order and IK solutions at the new object position.
 
 \emph{CPD.} This module proceeds in two steps. First, with the object fixed, it fine-tunes the IK solutions of the current path. Using the robot arm's redundancy, the IK solution of each reached viewpoint is adjusted without moving the end-effector to shorten the coverage path. For a 6-DOF robot arm, which has no redundancy, the adjustment of reached viewpoints is skipped. Second, CPD computes the gradient of the coverage path length $L$ in~\eqref{eq:length} with respect to the object position through the robot Jacobian, as in KME, and moves the object along it to shorten the path (Sec.~\ref{sec:evaluate}). Missed viewpoints contribute through their closest IK, so CPD also runs before all viewpoints are reached. After the CPD move, the GTSP updates the viewpoint order and IK solutions at the new object position.
 
@@ -96,12 +96,12 @@ The kinematic margins of a configuration $q$ at object position $p$ consist of i
 \end{equation}
 where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; and $f_q$, $f_\sigma$, and $f_d$ are normalization factors.
 
-KME uses the smooth minimum of the margins at object position $p$ to derive its gradient:
+KME moves the object along the direction that increases the smooth minimum of the margins at object position $p$:
 \begin{equation}
 \tilde{M}(p) = -\log \sum_{i} \sum_{m \in \mathcal{M}(q_i, p)} e^{-m},
 \label{eq:margin}
 \end{equation}
-where the summation adds up the three types of margins of all missed viewpoints, each taken at its closest IK $q_i$ (Sec.~\ref{sec:closest}). Unlike a hard minimum, whose gradient follows only the tightest margin, the smooth minimum blends the gradients of all margins, while assigning the most weight to the tightest.
+where the inner sum adds up the three types of margins of one missed viewpoint at its closest IK $q_i$ (Sec.~\ref{sec:closest}), and the outer sum adds up all missed viewpoints. Unlike a hard minimum, whose gradient follows only the tightest margin, the smooth minimum blends the gradients of all margins, while assigning the most weight to the tightest.
 
 \subsection{Closest IK}
 \label{sec:closest}
@@ -151,7 +151,7 @@ where $\nabla_q \sigma_{\min}$ is the gradient of the smallest singular value w.
 \frac{d\,d_k}{dp} = \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} J_k^{\top} n_k - n_k,
 \label{eq:grad_clear}
 \end{equation}
-where $n_k$ is the unit vector between the two closest points and $J_k$ is their relative Jacobian. The last term $-n_k$ accounts for the object itself moving, and appears only when $d_k$ is the distance between a robot link and the object.
+where $n_k$ is the unit vector between the two closest points and $J_k$ is their relative Jacobian. The last term $-n_k$ appears only when $d_k$ is measured between a robot link and the object, since moving the object then also changes $d_k$ directly.
 
 For a missed viewpoint, $q_i$ is its closest IK. The move direction is a weighted sum of the gradients~\eqref{eq:grad_joint}--\eqref{eq:grad_clear} over all terms and all missed viewpoints:
 \begin{equation}
@@ -167,9 +167,9 @@ w^{d}_{ik} &= e^{-d_k / f_d},
 \end{aligned}
 \label{eq:weights}
 \end{equation}
-where $\delta_j$, $\sigma_{\min}$, and $d_k$ are the joint-limit, singularity, and clearance terms at $q_i$, and $f_q$, $f_\sigma$, and $f_d$ are their normalization factors in~\eqref{eq:terms}. A term closer to zero receives a larger weight, so its gradient contributes more to the move direction. The direction $d_{\text{KME}}$ is then normalized to unit length.
+where $\delta_j$, $\sigma_{\min}$, and $d_k$ are the joint-limit, singularity, and clearance terms at $q_i$, and $f_q$, $f_\sigma$, and $f_d$ are their normalization factors in~\eqref{eq:terms}. A term closer to zero receives a larger weight, so its gradient contributes more to the move direction, which means the move mainly frees the tightest margin. The direction $d_{\text{KME}}$ is then normalized to unit length.
 
-To preserve the reached viewpoints while moving the object, KME also computes the gradient~\eqref{eq:grad_joint}--\eqref{eq:grad_clear} of each margin close to zero at a reached viewpoint, and subtracts them one by one from the move direction. As shown in Alg.~\ref{alg:kme}, for each such gradient $g$ with $d_{\text{KME}}^\top g < 0$, that is, a margin the move would shrink, the component of $d_{\text{KME}}$ along $g$ is removed. Since removing one component can make the direction shrink another margin, this pass is repeated until no margin shrinks.
+To preserve the reached viewpoints, KME also finds the margins close to zero at reached viewpoints, computes their gradients $g$ by~\eqref{eq:grad_joint}--\eqref{eq:grad_clear}, and removes them one by one from the move direction. As shown in Alg.~\ref{alg:kme}, $d_{\text{KME}}^\top g < 0$ means the KME move would shrink the margin of a reached viewpoint and risk losing it; in that case, the component of $d_{\text{KME}}$ along $g$ is removed. KME applies this check to each of these gradients, and repeats it until no margin of a reached viewpoint shrinks.
 
 Once all viewpoints are reached, KME handles each reconfiguration the same way: the configuration where straight-line tracking stops takes the place of $q_i$ in~\eqref{eq:follow}--\eqref{eq:room}.
 
@@ -191,28 +191,30 @@ Once all viewpoints are reached, KME handles each reconfiguration the same way: 
 
 \subsection{Coverage-Path Placement Descent}
 \label{sec:evaluate}
-The descent combines the path length and the number of reconfigurations into one cost and adds two terms that guide it:
+The descent combines the path length and the number of reconfigurations into one cost and adds a term that guides it:
 \begin{equation}
-C = L + w_r R + w_j \sum_{i \in \mathcal{R}} \sum_{\ell} \max(0, b - d_{i\ell})^2 + \lambda \sum_{i \notin \mathcal{R}} g_i ,
+C = L + w_r R + \lambda \sum_{i \notin \mathcal{R}} g_i ,
 \label{eq:cost}
 \end{equation}
-where $\mathcal{R}$ is the set of reached viewpoints, $d_{i\ell}$ the distance of joint $\ell$ of $q_i$ to its limit, $b$ a soft joint-room band, and $g_i$ the gap of missed viewpoint $V_i$, the distance from the end-effector at its closest IK to $V_i$. Motions whose straight joint move collides are charged their detour through the home configuration. We use $w_r = 2$, $w_j = 400$, $b = 0.05$~rad, and a gap weight $\lambda = 100$ per meter.
+where $\mathcal{R}$ is the set of reached viewpoints and $g_i$ the gap of missed viewpoint $V_i$, the distance from the end-effector at its closest IK to $V_i$. Motions whose straight joint move collides are charged their detour through the home configuration. We use $w_r = 2$ and a gap weight $\lambda = 100$ per meter.
 
-At a candidate position, each viewpoint's IK is solved by damped least squares started from its configuration at the previous position, so the robot arm follows the object and keeps its posture; if that fails, from a fallback configuration and then from up to 10 random starts. A viewpoint without an exact solution gets a closest configuration (Sec.~\ref{sec:closest}); closest configurations within 5~mm of the best gap are kept as alternatives. The viewpoint order and IK solutions are then replanned by the GTSP (Sec.~\ref{sec:gtsp}). Finally, the straight-line tracking of Sec.~\ref{sec:problem} runs along the path, missed viewpoints are re-solved from their neighbors' configurations, and the cost~\eqref{eq:cost} is computed. The reordered solution is kept if it reaches more viewpoints or costs less.
+At a candidate position, each viewpoint's IK is solved by damped least squares started from its configuration at the previous position, so the robot arm follows the object and keeps its posture; if that fails, from a fallback configuration and then from up to 10 random starts. A viewpoint without an exact solution gets a closest configuration (Sec.~\ref{sec:closest}); closest configurations within 5~mm of the best gap are kept as alternatives. The viewpoint order and IK solutions are then replanned by the GTSP (Sec.~\ref{sec:gtsp}). Finally, missed viewpoints are re-solved from their neighbors' configurations, the straight-line tracking of Sec.~\ref{sec:problem} runs along the path, and the cost~\eqref{eq:cost} is computed.
 
 CPD first keeps the object fixed: a redundant robot arm can move each configuration along its self-motion without moving the tool. Each reached configuration is slid along
 \begin{equation}
-\Delta q_i = -\left(I - J_i^{+} J_i\right) \nabla_{q_i}\!\Big(L + w_j \sum_\ell \max(0, b - d_{i\ell})^2\Big),
+\Delta q_i = -\left(I - J_i^{+} J_i\right) \nabla_{q_i} L,
 \end{equation}
-scaled so that the largest slide is 0.3~rad and halved on failure, and the position is evaluated (Sec.~\ref{sec:evaluate}) from the slid configurations. The step is kept if the cost drops by more than 0.05. For a 6-DOF robot arm the self-motion is empty and the step is skipped.
+scaled so that the largest slide is 0.3~rad and halved on failure, and the position is evaluated (Sec.~\ref{sec:evaluate}) from the slid configurations. For a 6-DOF robot arm the self-motion is empty and the step is skipped.
 
 The object then moves along the gradient of the path length, which changes with the object through every IK solution, by~\eqref{eq:follow}:
 \begin{equation}
 d_{\text{path}} = -\sum_i \left(\frac{\partial q_i}{\partial p}\right)^{\!\top} \nabla_{q_i} L .
 \end{equation}
-The line search is as in the reach step. A move is accepted if the cost~\eqref{eq:cost} drops and, once all viewpoints are reached, it adds no reconfiguration, which would undo KME.
 
-\emph{GTSP replanning.}\label{sec:gtsp} At every evaluated object position, the viewpoint order and IK solutions are replanned as a GTSP over IK candidates, starting from $q_0$ with the joint-space distance~\eqref{eq:length} as motion cost. The candidates of each viewpoint are its current IK solution and the IK solutions started from its neighbors along the path and from four fixed random configurations. The GTSP is solved by 2-opt, warm-started from the current order. Because reconfigurations are known only after tracking, each reconfiguring motion on the solved path is charged $w_r = 2$ and the GTSP is solved again, for two rounds.
+
+\subsection{GTSP Replanning}
+\label{sec:gtsp}
+At every evaluated object position, the viewpoint order and IK solutions are replanned as a GTSP over IK candidates, starting from $q_0$ with the joint-space distance~\eqref{eq:length} as motion cost. The candidates of each viewpoint are its current IK solution and the IK solutions started from its neighbors along the path and from four fixed random configurations. The GTSP is solved by 2-opt, warm-started from the current order. Because reconfigurations are known only after tracking, each reconfiguring motion on the solved path is charged $w_r = 2$ and the GTSP is solved again, for two rounds.
 
 \section{Experiments}
 \subsection{Setup}
@@ -226,7 +228,7 @@ The descent stops when no step is accepted, at the time budget, or after 200 ite
 \subsection{Results}
 \input{tables/results}
 
-Table~\ref{tab:results} reports the results. On the starts where all three methods succeed, our coverage paths are 9\% shorter than the baselines' on the bunny with the xArm7 and 28--30\% shorter with the UR5e; on the Armadillo they are 8--20\% (xArm7) and 29--31\% (UR5e) shorter. Reconfigurations drop by 17--26\% on the bunny with the xArm7 and by 40--49\% in the other cases. The advantage holds per start, not only on average: on the UR5e Armadillo, our coverage path is shorter than SGD's from 31 of the 32 starts, and has fewer reconfigurations from 29 of them. The gain is largest on the 6-DOF UR5e, which has no self-motion to absorb a poor placement, so the baselines' positions more often force posture changes that the GTSP cannot avoid. \todo{Paired statistics, e.g.\ Wilcoxon signed-rank, after the reruns.}
+Table~\ref{tab:results} reports the results. On the starts where all three methods succeed, our coverage paths are 9\% shorter than the baselines' on the bunny with the xArm7 and 28--30\% shorter with the UR5e; on the Armadillo they are 8--20\% (xArm7) and 29--31\% (UR5e) shorter. Reconfigurations drop by 17--26\% on the bunny with the xArm7 and by 40--49\% in the other cases. The advantage holds per start, not only on average: on the UR5e Armadillo, our coverage path is shorter than SGD's from 31 of the 32 starts, and has fewer reconfigurations from 29 of them. Fig.~\ref{fig:tour} compares both paths from one start. The gain is largest on the 6-DOF UR5e, which has no self-motion to absorb a poor placement, so the baselines' positions more often force posture changes that the GTSP cannot avoid. \todo{Paired statistics, e.g.\ Wilcoxon signed-rank, after the reruns.}
 
 Our method succeeds from all 128 starts, while SGD and CMA-ES each fail from 3 of the 32 bunny starts on the UR5e, and CMA-ES from one on the xArm7. Our method converges in a median of 44~s and 98~s on the bunny (xArm7, UR5e) and 26~s and 50~s on the Armadillo; one of the 128 runs took longer than 300~s (330~s). \todo{Update with the 600 s baseline results.}
 
