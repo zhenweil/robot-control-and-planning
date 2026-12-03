@@ -84,10 +84,17 @@ std::vector<visualization_msgs::msg::Marker> GetTurntableMarkers(const planning_
 		const shapes::Cylinder* cylinder = dynamic_cast<const shapes::Cylinder*>(turntable->shapes_[shape_index].get());
 		if (!cylinder)
 			continue;
+		// Drawn only above the ground (the mounting surface top, z = 0); the stand runs on below it.
+		Eigen::Isometry3d shape_pose = mesh_pose * object->global_shape_poses_[0].inverse() * turntable->global_shape_poses_[shape_index];
+		const double top_height = shape_pose.translation().z() + 0.5 * cylinder->length;
+		const double bottom_height = std::max(0.0, shape_pose.translation().z() - 0.5 * cylinder->length);
+		if (top_height <= bottom_height)
+			continue;
+		shape_pose.translation().z() = 0.5 * (top_height + bottom_height);
 		visualization_msgs::msg::Marker marker = marker_utils::MakeMarker("object_placement_turntable", visualization_msgs::msg::Marker::CYLINDER, stamp, static_cast<int>(shape_index));
-		marker.pose = scene_geometry::ToPoseMsg(mesh_pose * object->global_shape_poses_[0].inverse() * turntable->global_shape_poses_[shape_index]);
+		marker.pose = scene_geometry::ToPoseMsg(shape_pose);
 		marker.scale.x = marker.scale.y = 2.0 * cylinder->radius;
-		marker.scale.z = cylinder->length;
+		marker.scale.z = top_height - bottom_height;
 		marker.color = marker_utils::Rgba(0.5f, 0.5f, 0.5f, 0.8f);
 		markers.push_back(marker);
 	}

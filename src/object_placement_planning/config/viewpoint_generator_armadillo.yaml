@@ -21,6 +21,7 @@
     turntable_radius: 0.075                  # m: same as the planning scene
     turntable_clearance: 0.02                # m: robot's 1 cm clearance + 1 cm camera radius
     camera_length: 0.1034                    # m: viewpoint back to the flange (camera cylinder in the URDFs)
+    camera_object_clearance: 0.015           # m: camera radius 1 cm + 5 mm, kept from the object by the whole camera
     random_seed: 42
     # Object pose for the TCP poses (abs, base frame); same as object_pose.yaml.
     object_translation_world: [0.5, 0.0, 0.15]

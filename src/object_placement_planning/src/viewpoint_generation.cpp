@@ -4,6 +4,9 @@
 #include <cmath>
 #include <random>
 
+#include <vtkNew.h>
+#include <vtkStaticCellLocator.h>
+
 #include "object_placement_planning/mesh_utils.hpp"
 #include "object_placement_planning/pose_utils.hpp"
 #include "object_placement_planning/potential_field_sampler.hpp"
@@ -35,6 +38,34 @@ MeshData ExcludeBasePlaneFaces(MeshData mesh, double base_plane_height, double t
 		mesh.total_area += mesh.face_areas[face_index];
 	}
 	return mesh;
+}
+
+// Keeps the whole camera body, from the viewpoint back to the flange, this far from the object's surface.
+std::vector<ViewpointCandidate> RemoveCandidatesWithCameraNearObject(const vtkSmartPointer<vtkPolyData>& mesh, std::vector<ViewpointCandidate> candidates, double clearance, double camera_length)
+{
+	vtkNew<vtkStaticCellLocator> locator;
+	locator->SetDataSet(mesh);
+	locator->BuildLocator();
+	const int num_body_samples = 20;  // 5 mm apart: a body crossing the surface always has a sample near it
+	std::vector<ViewpointCandidate> kept_candidates;
+	for (ViewpointCandidate& candidate : candidates)
+	{
+		bool is_clear = true;
+		for (int sample_index = 0; sample_index <= num_body_samples && is_clear; ++sample_index)
+		{
+			const Eigen::Vector3d body_point = candidate.camera_pos - (camera_length * sample_index / num_body_samples) * candidate.view_dir.normalized();
+			double point[3] = {body_point.x(), body_point.y(), body_point.z()};
+			double closest_point[3];
+			vtkIdType cell_id;
+			int sub_id;
+			double squared_distance;
+			locator->FindClosestPoint(point, closest_point, cell_id, sub_id, squared_distance);
+			is_clear = std::sqrt(squared_distance) >= clearance;
+		}
+		if (is_clear)
+			kept_candidates.push_back(std::move(candidate));
+	}
+	return kept_candidates;
 }
 
 // Distance to the turntable and its stand: a solid cylinder running down from the turntable top.
@@ -115,6 +146,7 @@ GeneratedViewpoints GenerateViewpoints(const Settings& settings)
 	result.num_candidates = static_cast<int>(candidates.size());
 
 	candidates = FilterByClearance(original_mesh, std::move(candidates), settings.min_clearance);
+	candidates = RemoveCandidatesWithCameraNearObject(original_mesh, std::move(candidates), settings.camera_object_clearance, settings.camera_length);
 	if (settings.use_turntable)
 		candidates = RemoveCandidatesNearTurntable(std::move(candidates), base_plane_height, settings.turntable_radius, settings.turntable_clearance, settings.camera_length);
 	const VisibilityChecker visibility_checker(simplified_mesh);

@@ -40,6 +40,7 @@ public:
 		settings.turntable_radius = this->GetParameter<double>("turntable_radius", settings.turntable_radius);
 		settings.turntable_clearance = this->GetParameter<double>("turntable_clearance", settings.turntable_clearance);
 		settings.camera_length = this->GetParameter<double>("camera_length", settings.camera_length);
+		settings.camera_object_clearance = this->GetParameter<double>("camera_object_clearance", settings.camera_object_clearance);
 		settings.random_seed = static_cast<int>(this->GetParameter<int64_t>("random_seed", settings.random_seed));
 		settings.object_translation_world = ToVector3(this->GetParameter<std::vector<double>>("object_translation_world", {0.5, 0.0, 0.15}), settings.object_translation_world);
 		settings.object_rotation_world = RotationFromRpyDeg(this->GetParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
