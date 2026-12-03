@@ -23,6 +23,10 @@ T GetParameter(rclcpp::Node& node, const std::string& name, const T& fallback)
 
 Settings ReadSettings(rclcpp::Node& node);
 
+// Turntable (15 cm across, 1 cm thick) under the object, on a 1.5 m stand; moves with the object.
+// Call after the object is in the scene.
+void AddTurntable(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const std::string& mesh_path, double mesh_scale);
+
 // The surface the robot stands on, top face at the base plane.
 void AddMountingSurface(const planning_scene_monitor::PlanningSceneMonitorPtr& scene);
 visualization_msgs::msg::Marker GetMountingSurfaceMarker(const std::string& base_link, const rclcpp::Time& stamp);

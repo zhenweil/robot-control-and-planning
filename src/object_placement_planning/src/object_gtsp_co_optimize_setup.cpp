@@ -1,12 +1,18 @@
 #include "object_placement_planning/object_gtsp_co_optimize_setup.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <vector>
 
+#include <geometric_shapes/shape_operations.h>
+#include <geometric_shapes/shapes.h>
 #include <moveit_msgs/msg/collision_object.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 
 #include "object_placement_planning/marker_utils.hpp"
+#include "object_placement_planning/scene_geometry.hpp"
 
 namespace object_gtsp_co_optimize
 {
@@ -16,6 +22,30 @@ namespace
 
 constexpr double mounting_surface_size = 4.0;  // m
 constexpr double mounting_surface_thickness = 0.05;  // m
+constexpr double turntable_diameter = 0.15;  // m
+constexpr double turntable_thickness = 0.01;  // m
+constexpr double turntable_stand_length = 1.5;  // m: reaches the mounting surface from any object height
+
+// Lowest z of the scaled, rotated mesh in the object frame.
+double GetMeshBottomHeight(const std::string& mesh_path, double mesh_scale, const Eigen::Matrix3d& object_rotation)
+{
+	const std::unique_ptr<shapes::Mesh> mesh(shapes::createMeshFromResource("file://" + mesh_path, Eigen::Vector3d(mesh_scale, mesh_scale, mesh_scale)));
+	double bottom_height = std::numeric_limits<double>::infinity();
+	for (unsigned int vertex_index = 0; vertex_index < mesh->vertex_count; ++vertex_index)
+	{
+		const Eigen::Vector3d vertex(mesh->vertices[3 * vertex_index], mesh->vertices[3 * vertex_index + 1], mesh->vertices[3 * vertex_index + 2]);
+		bottom_height = std::min(bottom_height, (object_rotation * vertex).z());
+	}
+	return bottom_height;
+}
+
+shape_msgs::msg::SolidPrimitive MakeCylinder(double height, double radius)
+{
+	shape_msgs::msg::SolidPrimitive cylinder;
+	cylinder.type = cylinder.CYLINDER;
+	cylinder.dimensions = {height, radius};
+	return cylinder;
+}
 
 int GetIntParameter(rclcpp::Node& node, const std::string& name, int64_t fallback)
 {
@@ -124,6 +154,29 @@ Settings ReadSettings(rclcpp::Node& node)
 	settings.ik_settings = ReadIkSettings(node);
 	settings.tour_settings = ReadTourSettings(node);
 	return settings;
+}
+
+void AddTurntable(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const std::string& mesh_path, double mesh_scale)
+{
+	planning_scene_monitor::LockedPlanningSceneRW locked_scene(scene);
+	const collision_detection::World::ObjectConstPtr object = locked_scene->getWorld()->getObject("object");
+	if (!object || object->global_shape_poses_.empty())
+		return;
+	// Built in the object's own frame, so MoveObject moves both alike.
+	const Eigen::Isometry3d& mesh_pose = object->global_shape_poses_[0];
+	const double top_height = mesh_pose.translation().z() + GetMeshBottomHeight(mesh_path, mesh_scale, mesh_pose.linear());
+	const double radius = 0.5 * turntable_diameter;
+	const Eigen::Isometry3d world_to_object = object->pose_.inverse();
+	moveit_msgs::msg::CollisionObject turntable;
+	turntable.header.frame_id = locked_scene->getRobotModel()->getRootLinkName();
+	turntable.id = "turntable";
+	turntable.pose = scene_geometry::ToPoseMsg(object->pose_);
+	turntable.primitives.push_back(MakeCylinder(turntable_thickness, radius));
+	turntable.primitive_poses.push_back(scene_geometry::ToPoseMsg(world_to_object * Eigen::Translation3d(mesh_pose.translation().x(), mesh_pose.translation().y(), top_height - 0.5 * turntable_thickness)));
+	turntable.primitives.push_back(MakeCylinder(turntable_stand_length, radius));
+	turntable.primitive_poses.push_back(scene_geometry::ToPoseMsg(world_to_object * Eigen::Translation3d(mesh_pose.translation().x(), mesh_pose.translation().y(), top_height - turntable_thickness - 0.5 * turntable_stand_length)));
+	turntable.operation = turntable.ADD;
+	locked_scene->processCollisionObjectMsg(turntable);
 }
 
 void AddMountingSurface(const planning_scene_monitor::PlanningSceneMonitorPtr& scene)

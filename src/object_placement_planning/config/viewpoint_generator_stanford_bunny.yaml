@@ -16,6 +16,11 @@
     angle_threshold_deg: 70.0
     max_rays_per_view: 2000
     target_area_visibility: 0.9              # greedy set cover stops at this fraction of the area
+    use_turntable: true                      # object sits on a turntable (15 cm, with a stand below): no bottom coverage, camera clear of it, sight lines blocked by it
+    base_plane_tolerance: 0.002              # m
+    turntable_radius: 0.075                  # m: same as the planning scene
+    turntable_clearance: 0.02                # m: robot's 1 cm clearance + 1 cm camera radius
+    camera_length: 0.1034                    # m: viewpoint back to the flange (camera cylinder in the URDFs)
     random_seed: 42
     # Object pose for the TCP poses (abs, base frame); same as object_pose.yaml.
     object_translation_world: [0.5, 0.0, 0.15]

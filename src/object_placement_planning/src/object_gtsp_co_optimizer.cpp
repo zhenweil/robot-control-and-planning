@@ -4,6 +4,7 @@
 #include <thread>
 #include <utility>
 #include <algorithm>
+#include <geometric_shapes/shapes.h>
 #include <random_numbers/random_numbers.h>
 
 
@@ -67,6 +68,30 @@ int FindPoseIndex(const std::vector<Joints>& ik_pose_candidates, const Joints& p
 		if (ik_pose_candidates[candidate_index] == pose)
 			return static_cast<int>(candidate_index);
 	return 0;
+}
+
+// Turntable and stand from the planning scene, drawn at their offset from the object mesh.
+std::vector<visualization_msgs::msg::Marker> GetTurntableMarkers(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const Eigen::Isometry3d& mesh_pose, const rclcpp::Time& stamp)
+{
+	std::vector<visualization_msgs::msg::Marker> markers;
+	planning_scene_monitor::LockedPlanningSceneRO locked_scene(scene);
+	const collision_detection::World::ObjectConstPtr object = locked_scene->getWorld()->getObject("object");
+	const collision_detection::World::ObjectConstPtr turntable = locked_scene->getWorld()->getObject("turntable");
+	if (!object || !turntable || object->global_shape_poses_.empty())
+		return markers;
+	for (size_t shape_index = 0; shape_index < turntable->shapes_.size(); ++shape_index)
+	{
+		const shapes::Cylinder* cylinder = dynamic_cast<const shapes::Cylinder*>(turntable->shapes_[shape_index].get());
+		if (!cylinder)
+			continue;
+		visualization_msgs::msg::Marker marker = marker_utils::MakeMarker("object_placement_turntable", visualization_msgs::msg::Marker::CYLINDER, stamp, static_cast<int>(shape_index));
+		marker.pose = scene_geometry::ToPoseMsg(mesh_pose * object->global_shape_poses_[0].inverse() * turntable->global_shape_poses_[shape_index]);
+		marker.scale.x = marker.scale.y = 2.0 * cylinder->radius;
+		marker.scale.z = cylinder->length;
+		marker.color = marker_utils::Rgba(0.5f, 0.5f, 0.5f, 0.8f);
+		markers.push_back(marker);
+	}
+	return markers;
 }
 
 }  // namespace
@@ -1390,6 +1415,8 @@ void Optimizer::publishProgressMarkers(const PlacementIkSolutions& placement_ik,
 	mesh.scale.x = mesh.scale.y = mesh.scale.z = this->progress_display.mesh_scale;
 	mesh.color = marker_utils::Rgba(1.0f, 0.85f, 0.0f, 0.6f);
 	markers.markers.push_back(mesh);
+	for (const visualization_msgs::msg::Marker& turntable_marker : GetTurntableMarkers(this->scene, scene_geometry::MakeIsometry(placement_ik.object_position, this->object_rotation), stamp))
+		markers.markers.push_back(turntable_marker);
 
 	visualization_msgs::msg::Marker viewpoint_markers = marker_utils::MakeMarker("object_placement_viewpoints", visualization_msgs::msg::Marker::SPHERE_LIST, stamp);
 	viewpoint_markers.scale.x = viewpoint_markers.scale.y = viewpoint_markers.scale.z = 0.01;

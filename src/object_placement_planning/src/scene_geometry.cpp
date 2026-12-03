@@ -63,6 +63,11 @@ void MoveObject(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, co
 	obj.pose = ToPoseMsg(pose);
 	obj.operation = obj.MOVE;
 	locked->processCollisionObjectMsg(obj);
+	// The turntable carries the object.
+	if (!locked->getWorld()->hasObject("turntable"))
+		return;
+	obj.id = "turntable";
+	locked->processCollisionObjectMsg(obj);
 }
 
 Vector6d PoseError(const Eigen::Isometry3d& target, const Eigen::Isometry3d& tool)

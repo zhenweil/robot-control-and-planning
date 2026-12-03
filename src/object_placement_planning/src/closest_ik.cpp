@@ -26,7 +26,8 @@ ClosePairs ClosePairGradients(const collision_detection::DistanceResult& distanc
 			{
 				// distance ~ distance0 + normal . (moved point 1 - moved point 0)
 				const double sign = side == 0 ? -1.0 : 1.0;
-				if (pair.body_types[side] == collision_detection::BodyType::WORLD_OBJECT && pair.link_names[side] == "object")
+				// The turntable moves with the object.
+				if (pair.body_types[side] == collision_detection::BodyType::WORLD_OBJECT && (pair.link_names[side] == "object" || pair.link_names[side] == "turntable"))
 					object_slope += sign * pair.normal;
 				if (pair.body_types[side] != collision_detection::BodyType::ROBOT_LINK && pair.body_types[side] != collision_detection::BodyType::ROBOT_ATTACHED)
 					continue;

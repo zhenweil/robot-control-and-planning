@@ -28,6 +28,7 @@
 #include "object_placement_planning/closest_ik.hpp"
 #include "object_placement_planning/gtsp.hpp"
 #include "object_placement_planning/joint_travel.hpp"
+#include "object_placement_planning/object_gtsp_co_optimize_setup.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
 #include "object_placement_planning/viewpoint_io.hpp"
@@ -163,6 +164,7 @@ public:
 		SetJointSpeedLimits(model, group_name, edge_weights);
 		const planning_scene_monitor::PlanningSceneMonitorPtr scene = BuildLocalCollisionScene(this->shared_from_this(), mesh_path, mesh_scale, nominal, rotation);
 		AddMountingSurface(scene);
+		object_gtsp_co_optimize::AddTurntable(scene, mesh_path, mesh_scale);
 
 		// Closest IK of every viewpoint at `position`, in parallel, each started from seeds[v].
 		const unsigned int num_threads = std::max(1u, std::min(std::thread::hardware_concurrency(), static_cast<unsigned int>(num_viewpoint)));

@@ -79,6 +79,7 @@ public:
 		const moveit::core::RobotModelConstPtr model = loader.getModel();
 		const planning_scene_monitor::PlanningSceneMonitorPtr scene = BuildLocalCollisionScene(this->shared_from_this(), mesh_path, mesh_scale, nominal, object_rotation);
 		object_gtsp_co_optimize::AddMountingSurface(scene);
+		object_gtsp_co_optimize::AddTurntable(scene, mesh_path, mesh_scale);
 		object_gtsp_co_optimize::Settings settings = object_gtsp_co_optimize::ReadSettings(*this);
 		settings.method_switches.freeze_object_when_reached = false;
 		const object_gtsp_co_optimize::DescentLimits& descent_limits = settings.descent_limits;

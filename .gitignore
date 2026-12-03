@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 experiments/**/work/
 experiments/start_position_sweep/runs/*/
+experiments/viewpoints/

@@ -70,6 +70,7 @@ public:
 		this->model = loader.getModel();
 		this->scene = BuildLocalCollisionScene(this->shared_from_this(), this->mesh_path, this->mesh_scale, this->nominal_position, this->object_rotation);
 		object_gtsp_co_optimize::AddMountingSurface(this->scene);
+		object_gtsp_co_optimize::AddTurntable(this->scene, this->mesh_path, this->mesh_scale);
 		const MarkerArrayPublisher marker_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/object_placement_markers", rclcpp::QoS(1).transient_local());
 		const MarkerArrayPublisher progress_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/object_placement_progress_markers", rclcpp::QoS(1).transient_local());
 		visualization_msgs::msg::MarkerArray surface_markers;
