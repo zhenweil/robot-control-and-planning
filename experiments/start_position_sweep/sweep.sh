@@ -19,7 +19,7 @@ mkdir -p "$DIR"
 cp "${BASEYAML:-$WS/src/object_placement_planning/config/object_placement_run.yaml}" "$DIR/params.yaml"
 export BASEYAML=$DIR/params.yaml
 for x in $X; do for y in $Y; do for z in $Z; do echo "$x $y $z"; done; done; done > "$DIR/starts.txt"
-echo "method=${METHOD:-object_placement} robot=${ROBOT:-panda} viewpoints=${TOUR_INPUT_DIR:-default} seed=$SEED workers=$NW starts=$(wc -l < "$DIR/starts.txt") git=$(git -C "$WS" rev-parse --short HEAD)" \
+echo "method=${METHOD:-object_placement} robot=${ROBOT:-panda} viewpoints=${TOUR_INPUT_DIR:-default} mesh=${MESH_PATH:-default} budget=${TIME_BUDGET:-90} seed=$SEED workers=$NW starts=$(wc -l < "$DIR/starts.txt") git=$(git -C "$WS" rev-parse --short HEAD)" \
 	> "$DIR/run_info.txt"
 
 "$HERE/run_list.sh" "$DIR/starts.txt" "$DIR/results.csv" "$NW" "$SEED"

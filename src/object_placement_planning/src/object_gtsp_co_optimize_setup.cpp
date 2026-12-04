@@ -68,6 +68,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.use_kme = GetParameter<bool>(node, "co_room", true);
 	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", true);
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
+	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	return switches;
 }
 

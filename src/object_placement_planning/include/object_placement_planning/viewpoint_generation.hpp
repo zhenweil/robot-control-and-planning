@@ -30,7 +30,7 @@ struct Settings
 	bool use_turntable = false;  // the object sits on a turntable (with a stand below) at its lowest z
 	double base_plane_tolerance = 0.002;  // m: faces this near the turntable top, facing down, are not covered
 	double turntable_radius = 0.075;  // m: same as the planning scene's turntable and stand
-	double turntable_clearance = 0.02;  // m: robot's 1 cm clearance + 1 cm camera radius, kept by the whole camera
+	double turntable_clearance = 0.03;  // m: 1 cm camera radius + 2 cm closest-IK clearance, kept by the whole camera
 	double camera_length = 0.1034;  // m: viewpoint back to the flange
 	double camera_object_clearance = 0.015;  // m: camera radius 1 cm + 5 mm, kept from the object by the whole camera
 	int random_seed = 42;

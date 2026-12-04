@@ -139,7 +139,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
 	this->logTourSolution("start", solution);
 	const MethodSwitches& switches = this->settings.method_switches;
-	bool object_frozen = false;
+	bool object_frozen = switches.freeze_object;
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
 	{
 		bool any_step_kept = false; // If there is nothing left to improve, stop iteration.
@@ -151,9 +151,13 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: all reached; object frozen at abs (%.4f, %.4f, %.4f)", iteration, solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z());
 		}
 		any_step_kept = this->runPoseSlideStep(solution, iteration) || any_step_kept;
+		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
+		if (is_retrying_misses)
+			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
 		if (switches.use_cpd && !object_frozen)
 			any_step_kept = this->runCpdStep(solution, cpd_step_size, iteration) || any_step_kept;
-		if (!any_step_kept)
+		// A frozen object with misses keeps retrying their IK until the budget ends.
+		if (!any_step_kept && !is_retrying_misses)
 			break;
 	}
 	this->logTourSolution("end", solution);
@@ -234,6 +238,12 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
+		// TEMP debug: which margin is tightest after the move.
+		const auto is_tighter = [](const room_margins::Margin& first, const room_margins::Margin& second) { return first.value / first.floor < second.value / second.floor; };
+		const auto tightest_before = std::min_element(margins_before.begin(), margins_before.end(), is_tighter);
+		const auto tightest_after = std::min_element(margins_after.begin(), margins_after.end(), is_tighter);
+		if (tightest_before != margins_before.end() && tightest_after != margins_after.end())
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach debug: tightest before viewpoint %d '%s' %.4f (floor %.4f); after viewpoint %d '%s' %.4f (floor %.4f); %zu margins before, %zu after", iteration, tightest_before->viewpoint_index, tightest_before->name.c_str(), tightest_before->value, tightest_before->floor, tightest_after->viewpoint_index, tightest_after->name.c_str(), tightest_after->value, tightest_after->floor, margins_before.size(), margins_after.size());
 		// TODO: check if we can solve IK after move using the carried over poses.
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 		int num_lost = 0;
@@ -301,7 +311,20 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 	return false;
 }
 
-// CPD: object step down the tour length, adding no reconfigurations.
+// Frozen object: new random IK starts for the misses at the same position; kept if more are reached.
+bool Optimizer::retryIkOfMisses(TourSolution& solution, int iteration)
+{
+	++this->ik_retry_count;
+	const TourSolution retried = this->solveTourAtPosition(solution.placement_ik.object_position, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
+	const bool kept = retried.placement_ik.num_reached > solution.placement_ik.num_reached;
+	RCLCPP_INFO(this->node->get_logger(), "iteration %d IK retry %d at the frozen position: reached %d/%zu vs %d%s", iteration, this->ik_retry_count, retried.placement_ik.num_reached, this->viewpoints.size(), solution.placement_ik.num_reached, kept ? "  <-- kept" : "");
+	if (!kept)
+		return false;
+	solution = retried;
+	return true;
+}
+
+// CPD: object step down the tour length, adding no reconfigurations and losing no viewpoint.
 bool Optimizer::runCpdStep(TourSolution& solution, double& object_step_size, int iteration)
 {
 	const Eigen::Vector3d direction = this->computeCpdDirection(solution);
@@ -311,7 +334,9 @@ bool Optimizer::runCpdStep(TourSolution& solution, double& object_step_size, int
 	{
 		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
 		const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
-		const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration;
+		// CPD never gives up a reached viewpoint; reach belongs to KME.
+		const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
+		const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length * degrees_per_radian, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -596,7 +621,12 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedPoses(const Plac
 	for (size_t viewpoint_index : viewpoint_indices)
 	{
 		const Joints& joints = placement_ik.ik_solutions[viewpoint_index].joints;
-		const Joints carried_joints = AddToJoints(joints, scene_geometry::DampedPinv(manipulability::ToolJacobian(*this->state, this->group, this->tool, joints), this->settings.ik_settings.jacobian_damping).leftCols<3>() * object_move);
+		const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, joints);
+		const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(jacobian).singularValues().minCoeff();
+		// Damping grows near a singularity so the carried pose doesn't blow up.
+		const double extra_damping_squared = std::max(0.0, stretch_safe_distance * stretch_safe_distance - stretch * stretch);
+		const double damping = std::sqrt(this->settings.ik_settings.jacobian_damping * this->settings.ik_settings.jacobian_damping + extra_damping_squared);
+		const Joints carried_joints = AddToJoints(joints, scene_geometry::DampedPinv(jacobian, damping).leftCols<3>() * object_move);
 		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, carried_joints, blocking_multiple);
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
 	}
@@ -840,7 +870,7 @@ double Optimizer::computeClearanceShortfall(moveit::core::RobotState& state, con
 uint32_t Optimizer::getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const
 {
 	const Eigen::Vector3d cell = (object_position * 1e4).array().round();
-	uint64_t hash = static_cast<uint64_t>(this->settings.ik_settings.random_ik_seed) * 1000003ULL + static_cast<uint64_t>(viewpoint_index) * 7919ULL;
+	uint64_t hash = static_cast<uint64_t>(this->settings.ik_settings.random_ik_seed) * 1000003ULL + static_cast<uint64_t>(viewpoint_index) * 7919ULL + static_cast<uint64_t>(this->ik_retry_count) * 104729ULL;
 	for (int axis = 0; axis < 3; ++axis)
 		hash = hash * 6364136223846793005ULL + static_cast<uint64_t>(static_cast<int64_t>(cell[axis]));
 	return static_cast<uint32_t>(hash ^ (hash >> 32));

@@ -19,7 +19,7 @@
     use_turntable: true                      # object sits on a turntable (15 cm, with a stand below): no bottom coverage, camera clear of it, sight lines blocked by it
     base_plane_tolerance: 0.002              # m
     turntable_radius: 0.075                  # m: same as the planning scene
-    turntable_clearance: 0.02                # m: robot's 1 cm clearance + 1 cm camera radius
+    turntable_clearance: 0.03                # m: 1 cm camera radius + 2 cm, the closest-IK clearance (exact IK needs 1 cm)
     camera_length: 0.1034                    # m: viewpoint back to the flange (camera cylinder in the URDFs)
     camera_object_clearance: 0.015           # m: camera radius 1 cm + 5 mm, kept from the object by the whole camera
     random_seed: 42

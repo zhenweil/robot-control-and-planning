@@ -86,6 +86,7 @@ struct MethodSwitches
 	bool use_kme = true;  // KME on misses, then on reconfigurations
 	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
+	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 };
 
 // Cost terms and the KME keep rule.
@@ -178,6 +179,7 @@ private:
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
+	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position
 	TourSolution improveTourForPlacement(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
@@ -258,6 +260,7 @@ private:
 
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
+	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	std::set<std::pair<std::string, int>> published_marker_keys;
 
 	// Logging

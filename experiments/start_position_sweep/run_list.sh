@@ -9,6 +9,7 @@
 #        TIMEOUT=<s>                             (per start, default 900)
 #        ROBOT=panda|kinova|xarm7|ur5e|ur3e      (default panda)
 #        TOUR_INPUT_DIR=<dir>                    (viewpoints; default: the launch file's 38 checked ones)
+#        MESH_PATH=<stl>                         (object mesh; must match TOUR_INPUT_DIR's viewpoints)
 set -u
 LIST=$1; OUT=$2; NW=${3:-6}; SEED=${4:-42}
 METHOD=${METHOD:-object_placement}
@@ -18,6 +19,7 @@ TIME_BUDGET=${TIME_BUDGET:-90}
 TIMEOUT=${TIMEOUT:-900}
 ROBOT=${ROBOT:-panda}
 TOUR_INPUT_DIR=${TOUR_INPUT_DIR:-}
+MESH_PATH=${MESH_PATH:-}
 WORK=$(dirname "$OUT")/work
 mkdir -p "$WORK"
 [ -f "$OUT" ] || echo "x,y,z,reached,final_x,final_y,final_z,seconds,log" > "$OUT"
@@ -41,6 +43,7 @@ worker() {
         -e "s/initial_z: .*/initial_z: $z/" "$BASE" > "$yaml"
     local args="params_file:=$yaml random_seed:=$SEED robot:=$ROBOT"
     [ -n "$TOUR_INPUT_DIR" ] && args="$args tour_input_dir:=$TOUR_INPUT_DIR"
+    [ -n "$MESH_PATH" ] && args="$args mesh_path:=$MESH_PATH"
     [ "$METHOD" != object_placement ] && args="$args time_budget_sec:=$TIME_BUDGET"
     local before; before=$(ls -t "$ROS_LOG_DIR"/${METHOD}_*.log 2>/dev/null | head -1)
     local t0; t0=$(date +%s)
@@ -56,9 +59,9 @@ worker() {
     kill -INT -"$pid" 2>/dev/null; sleep 4; kill -KILL -"$pid" 2>/dev/null; sleep 2
     local secs=$(( $(date +%s) - t0 ))
     local done_line reached pos
-    done_line=$( [ -n "$log" ] && grep -oE "Done\. Object abs \([^)]*\) m -- reaches (all [0-9]+|only [0-9]+/[0-9]+)" "$log" | tail -1)
+    done_line=$( [ -n "$log" ] && grep -oE "Done\. Object abs \([^)]*\) m -- reaches (all [0-9]+|only [0-9]+/[0-9]+|[0-9]+/[0-9]+)" "$log" | tail -1)
     if [ -n "$done_line" ]; then
-      reached=$(echo "$done_line" | grep -oE "(all [0-9]+|only [0-9]+/[0-9]+)" | sed -E 's/all ([0-9]+)/\1\/\1/; s/only //')
+      reached=$(echo "$done_line" | grep -oE "(all [0-9]+|only [0-9]+/[0-9]+|[0-9]+/[0-9]+)" | head -1 | sed -E 's/all ([0-9]+)/\1\/\1/; s/only //')
       pos=$(echo "$done_line" | grep -oE "\([^)]*\)" | tr -d '() ')
     else
       reached="error"; pos=",,"
