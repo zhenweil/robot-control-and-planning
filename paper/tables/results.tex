@@ -1,6 +1,6 @@
-% Seed 44, 27 starts (3x3x3 grid) per robot and object, commit b9a2c25. Ours: 180 s budget. Baselines: 180 s placement, then up to 60 s of our descent with the object frozen.
+% Seed 44, 27 starts (3x3x3 grid) per robot and object, commit 625b07c. Ours: 180 s budget. Baselines: 180 s placement, then up to 60 s of our descent with the object frozen.
 % Success = all 44 viewpoints reached and no failed edge. Path and reconfigurations: mean +- std over the n starts where all three methods succeed.
-% Runs: experiments/start_position_sweep/runs/{ours,sgd,cmaes}_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
+% Runs: experiments/start_position_sweep/runs/{ours,sgd,cmaes}_flip_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
 \begin{table}[t]
 \centering
 \caption{Results over 27 start positions. Path length (rad) and reconfigurations: mean $\pm$ std over the $n$ starts where all methods succeed.}
@@ -13,15 +13,15 @@ Object & Method & \multicolumn{2}{c}{xArm7} & \multicolumn{2}{c}{UR5e} \\
 \midrule
  & & Success & Path / Reconf. & Success & Path / Reconf. \\
 \midrule
-\multirow{3}{*}{\shortstack[l]{Bunny\\($n$=26, 26)}}
- & SGD    & \textbf{27/27} & 32.7$\pm$5.0 / 4.1$\pm$1.4 & \textbf{27/27} & 36.1$\pm$5.8 / 5.2$\pm$1.8 \\
- & CMA-ES & 26/27 & 32.0$\pm$6.1 / 4.7$\pm$2.0 & \textbf{27/27} & 41.2$\pm$9.2 / 6.2$\pm$2.6 \\
- & Ours   & \textbf{27/27} & \textbf{29.8$\pm$4.9} / \textbf{3.2$\pm$1.2} & 26/27 & \textbf{27.5$\pm$5.2} / \textbf{3.0$\pm$1.6} \\
+\multirow{3}{*}{\shortstack[l]{Bunny\\($n$=26, 27)}}
+ & SGD    & \textbf{27/27} & 32.5$\pm$6.9 / 4.1$\pm$1.5 & \textbf{27/27} & 29.4$\pm$4.1 / 3.5$\pm$1.5 \\
+ & CMA-ES & 26/27 & 29.4$\pm$6.9 / 3.8$\pm$1.6 & \textbf{27/27} & 30.8$\pm$7.5 / 3.5$\pm$1.8 \\
+ & Ours   & \textbf{27/27} & \textbf{26.6$\pm$4.4} / \textbf{1.8$\pm$1.1} & \textbf{27/27} & \textbf{25.6$\pm$5.1} / \textbf{2.8$\pm$1.3} \\
 \midrule
 \multirow{3}{*}{\shortstack[l]{Armadillo\\($n$=27, 25)}}
- & SGD    & \textbf{27/27} & 34.9$\pm$8.2 / 3.7$\pm$1.7 & \textbf{27/27} & 52.4$\pm$10.7 / 8.6$\pm$2.1 \\
- & CMA-ES & \textbf{27/27} & \textbf{31.2$\pm$4.2} / 4.3$\pm$2.2 & 25/27 & 49.4$\pm$7.4 / 8.2$\pm$1.8 \\
- & Ours   & \textbf{27/27} & 32.3$\pm$5.4 / \textbf{2.9$\pm$1.6} & \textbf{27/27} & \textbf{34.7$\pm$7.6} / \textbf{4.0$\pm$2.1} \\
+ & SGD    & \textbf{27/27} & 30.5$\pm$5.6 / 3.4$\pm$1.8 & \textbf{27/27} & 48.4$\pm$11.1 / 6.4$\pm$2.2 \\
+ & CMA-ES & \textbf{27/27} & 30.6$\pm$7.5 / 3.3$\pm$1.4 & 25/27 & 40.8$\pm$5.4 / 5.3$\pm$1.8 \\
+ & Ours   & \textbf{27/27} & \textbf{30.4$\pm$5.9} / \textbf{2.2$\pm$1.2} & \textbf{27/27} & \textbf{34.5$\pm$8.3} / \textbf{3.5$\pm$1.5} \\
 \bottomrule
 \end{tabular}}
 \end{table}

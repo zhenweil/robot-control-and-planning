@@ -1,6 +1,6 @@
-% Seed 44, 27 starts per robot and object, 180 s budget, commit b9a2c25. w/o KME: co_room off; w/o CPD: co_tour_object_move off.
+% Seed 44, 27 starts per robot and object, 180 s budget, commit 625b07c. w/o KME: co_room off; w/o CPD: co_tour_object_move off.
 % Change: variant vs full on the n starts where both succeed (paired); * Wilcoxon signed-rank p < 0.05.
-% Runs: experiments/start_position_sweep/runs/{ours,ablation_no_kme,ablation_no_cpd}_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
+% Runs: experiments/start_position_sweep/runs/{ours_flip,ablation_flip_no_kme,ablation_flip_no_cpd}_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
 \begin{table}[t]
 \centering
 \caption{Ablation over 27 start positions. Path and reconfiguration changes are relative to the full method on the $n$ starts where both succeed; $^*$: Wilcoxon signed-rank $p < 0.05$.}
@@ -14,14 +14,14 @@ Object & Variant & \multicolumn{3}{c}{xArm7} & \multicolumn{3}{c}{UR5e} \\
  & & Success & Path & Reconf. & Success & Path & Reconf. \\
 \midrule
 \multirow{3}{*}{Bunny}
- & Full    & 27/27 & -- & -- & 26/27 & -- & -- \\
- & w/o KME & 24/27 & +1\% & +27\%$^*$ & 11/27 & +9\% & +39\%$^*$ \\
- & w/o CPD & 27/27 & +6\% & +12\% & 27/27 & +9\%$^*$ & +33\%$^*$ \\
+ & Full    & 27/27 & -- & -- & 27/27 & -- & -- \\
+ & w/o KME & 26/27 & +10\%$^*$ & +77\%$^*$ & 13/27 & +5\% & +26\% \\
+ & w/o CPD & 27/27 & +19\%$^*$ & +66\%$^*$ & 26/27 & +13\%$^*$ & +15\% \\
 \midrule
 \multirow{3}{*}{Armadillo}
  & Full    & 27/27 & -- & -- & 27/27 & -- & -- \\
- & w/o KME & 27/27 & +6\% & +32\% & 13/27 & +7\% & +19\% \\
- & w/o CPD & 27/27 & +4\% & +9\% & 27/27 & +16\%$^*$ & +28\%$^*$ \\
+ & w/o KME & 25/27 & $-$4\% & +16\% & 14/27 & $-$8\% & $-$12\% \\
+ & w/o CPD & 27/27 & +8\% & +5\% & 26/27 & +10\% & +8\% \\
 \bottomrule
 \end{tabular}}
 \end{table}
