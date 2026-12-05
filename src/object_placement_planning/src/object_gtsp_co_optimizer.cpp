@@ -219,14 +219,6 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		return false;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
-	// TEMP debug: joints (deg) and gap of each missed viewpoint's pose.
-	for (size_t viewpoint_index : missed_viewpoints)
-	{
-		std::string joints_text;
-		for (double joint : solution.placement_ik.ik_solutions[viewpoint_index].joints)
-			joints_text += " " + std::to_string(static_cast<int>(std::lround(joint * degrees_per_radian)));
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d missed viewpoint %zu: gap %.4f m, joints (deg)%s", iteration, viewpoint_index, solution.placement_ik.ik_solutions[viewpoint_index].gap, joints_text.c_str());
-	}
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= smallest_reach_step - 1e-9; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
@@ -248,25 +240,6 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
-		// TEMP debug: each missed pose carried with the move, and its new IK (deg).
-		for (size_t viewpoint_index : missed_viewpoints)
-		{
-			const Joints carried_joints = this->carryPose(solution.placement_ik.ik_solutions[viewpoint_index].joints, object_step_size * direction, this->getCarryAngleWeight(solution.placement_ik, viewpoint_index));
-			std::string carried_text;
-			std::string new_ik_text;
-			for (size_t joint_index = 0; joint_index < carried_joints.size(); ++joint_index)
-			{
-				carried_text += " " + std::to_string(static_cast<int>(std::lround(carried_joints[joint_index] * degrees_per_radian)));
-				new_ik_text += " " + std::to_string(static_cast<int>(std::lround(all_viewpoint_ik_after_move.ik_solutions[viewpoint_index].joints[joint_index] * degrees_per_radian)));
-			}
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d step %.4f m missed viewpoint %zu: carried joints (deg)%s; new IK joints (deg)%s, gap %.4f m", iteration, object_step_size, viewpoint_index, carried_text.c_str(), new_ik_text.c_str(), all_viewpoint_ik_after_move.ik_solutions[viewpoint_index].gap);
-		}
-		// TEMP debug: which margin is tightest after the move.
-		const auto is_tighter = [](const room_margins::Margin& first, const room_margins::Margin& second) { return first.value / first.floor < second.value / second.floor; };
-		const auto tightest_before = std::min_element(margins_before.begin(), margins_before.end(), is_tighter);
-		const auto tightest_after = std::min_element(margins_after.begin(), margins_after.end(), is_tighter);
-		if (tightest_before != margins_before.end() && tightest_after != margins_after.end())
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach debug: tightest before viewpoint %d '%s' %.4f (floor %.4f); after viewpoint %d '%s' %.4f (floor %.4f); %zu margins before, %zu after", iteration, tightest_before->viewpoint_index, tightest_before->name.c_str(), tightest_before->value, tightest_before->floor, tightest_after->viewpoint_index, tightest_after->name.c_str(), tightest_after->value, tightest_after->floor, margins_before.size(), margins_after.size());
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
@@ -800,16 +773,6 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 			if (!result.exact && !closest_results.empty())
 			{
 				placement_ik.closest_ik_candidates[viewpoint_index] = this->keepSolutionsNearBestGap(thread_state, closest_results);
-				// TEMP debug: every closest-IK result of this missed viewpoint (failed starts are skipped).
-				for (size_t result_index = 0; result_index < closest_results.size(); ++result_index)
-				{
-					std::string joints_text;
-					for (double joint : closest_results[result_index].q)
-						joints_text += " " + std::to_string(static_cast<int>(std::lround(joint * degrees_per_radian)));
-					const IkSolution scored = this->scoreIkResult(thread_state, closest_results[result_index]);
-					const bool kept = closest_results[result_index].q == placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
-					RCLCPP_INFO(this->node->get_logger(), "closest IK at abs (%.4f, %.4f, %.4f) viewpoint %zu result %zu: found %d, cost %.4f, gap %.4f m, joints (deg)%s%s", object_position.x(), object_position.y(), object_position.z(), viewpoint_index, result_index, closest_results[result_index].found ? 1 : 0, closest_results[result_index].weighted_cost, scored.gap, joints_text.c_str(), kept ? "  <-- chosen" : "");
-				}
 				result = closest_ik::Result();
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
