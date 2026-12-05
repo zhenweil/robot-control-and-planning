@@ -28,7 +28,7 @@ constexpr double reached_blocking_multiple = 2.0;
 constexpr double smallest_reach_step = 0.005;  // m
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double radians_per_degree = M_PI / 180.0;
-constexpr double smallest_kept_share = 0.3;  // TODO: check if this is needed.
+constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls KME (checked 2026-12-05).
 
 // Safe distances that one KME margin unit stands for.
 constexpr double joint_safe_distance = 0.05;  // rad
@@ -219,6 +219,14 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		return false;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
+	// TEMP debug: joints (deg) and gap of each missed viewpoint's pose.
+	for (size_t viewpoint_index : missed_viewpoints)
+	{
+		std::string joints_text;
+		for (double joint : solution.placement_ik.ik_solutions[viewpoint_index].joints)
+			joints_text += " " + std::to_string(static_cast<int>(std::lround(joint * degrees_per_radian)));
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d missed viewpoint %zu: gap %.4f m, joints (deg)%s", iteration, viewpoint_index, solution.placement_ik.ik_solutions[viewpoint_index].gap, joints_text.c_str());
+	}
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= smallest_reach_step - 1e-9; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
@@ -240,6 +248,19 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
+		// TEMP debug: each missed pose carried with the move, and its new IK (deg).
+		for (size_t viewpoint_index : missed_viewpoints)
+		{
+			const Joints carried_joints = this->carryPose(solution.placement_ik.ik_solutions[viewpoint_index].joints, object_step_size * direction, this->getCarryAngleWeight(solution.placement_ik, viewpoint_index));
+			std::string carried_text;
+			std::string new_ik_text;
+			for (size_t joint_index = 0; joint_index < carried_joints.size(); ++joint_index)
+			{
+				carried_text += " " + std::to_string(static_cast<int>(std::lround(carried_joints[joint_index] * degrees_per_radian)));
+				new_ik_text += " " + std::to_string(static_cast<int>(std::lround(all_viewpoint_ik_after_move.ik_solutions[viewpoint_index].joints[joint_index] * degrees_per_radian)));
+			}
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d step %.4f m missed viewpoint %zu: carried joints (deg)%s; new IK joints (deg)%s, gap %.4f m", iteration, object_step_size, viewpoint_index, carried_text.c_str(), new_ik_text.c_str(), all_viewpoint_ik_after_move.ik_solutions[viewpoint_index].gap);
+		}
 		// TEMP debug: which margin is tightest after the move.
 		const auto is_tighter = [](const room_margins::Margin& first, const room_margins::Margin& second) { return first.value / first.floor < second.value / second.floor; };
 		const auto tightest_before = std::min_element(margins_before.begin(), margins_before.end(), is_tighter);
@@ -558,11 +579,11 @@ Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& m
 // ---------------------------------------------------------------- KME margins
 
 // Joint-limit, stretch and collision margins of one pose that are near blocking.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple)
+std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
 {
 	const int viewpoint = static_cast<int>(viewpoint_index);
 	const int num_joints = static_cast<int>(joints.size());
-	const Eigen::MatrixXd joint_rate_per_object_move = scene_geometry::DampedPinv(manipulability::ToolJacobian(*this->state, this->group, this->tool, joints), this->settings.ik_settings.jacobian_damping).leftCols<3>();
+	const Eigen::MatrixXd joint_rate_per_object_move = this->getJointRatePerObjectMove(joints, this->settings.ik_settings.jacobian_damping, angle_weight);
 	std::vector<room_margins::Margin> margins;
 	for (int joint_index = 0; joint_index < num_joints; ++joint_index)
 	{
@@ -609,7 +630,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const Placem
 	std::vector<room_margins::Margin> margins;
 	for (size_t viewpoint_index : viewpoint_indices)
 	{
-		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, placement_ik.ik_solutions[viewpoint_index].joints, blocking_multiple);
+		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, placement_ik.ik_solutions[viewpoint_index].joints, blocking_multiple, this->getCarryAngleWeight(placement_ik, viewpoint_index));
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
 	}
 	return margins;
@@ -622,14 +643,74 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedPoses(const Plac
 	std::vector<room_margins::Margin> margins;
 	for (size_t viewpoint_index : viewpoint_indices)
 	{
-		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, this->carryPose(placement_ik.ik_solutions[viewpoint_index].joints, object_move), blocking_multiple);
+		const double angle_weight = this->getCarryAngleWeight(placement_ik, viewpoint_index);
+		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, this->carryPose(placement_ik.ik_solutions[viewpoint_index].joints, object_move, angle_weight), blocking_multiple, angle_weight);
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
 	}
 	return margins;
 }
 
+// Joint change per object move: the tool follows, its angle weighted by angle_weight (1 = exactly).
+Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const
+{
+	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, joints);
+	Eigen::VectorXd row_weights = Eigen::VectorXd::Ones(jacobian.rows());
+	row_weights.tail(3).setConstant(angle_weight);
+	Eigen::MatrixXd normal_matrix = jacobian.transpose() * row_weights.asDiagonal() * jacobian;
+	normal_matrix.diagonal().array() += damping * damping;
+	const Eigen::MatrixXd joint_rate = normal_matrix.ldlt().solve(jacobian.transpose() * row_weights.asDiagonal());
+	return joint_rate.leftCols<3>();
+}
+
+// A missed pose comes from closest IK, which weights the angle like this; a reached one is exact.
+double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const
+{
+	if (placement_ik.is_reached[viewpoint_index])
+		return 1.0;
+	const closest_ik::SolveSettings& closest_settings = this->settings.ik_settings.closest_solve_settings;
+	return closest_settings.angle_weight / closest_settings.position_weight;
+}
+
+// The pose with its wrist flipped, its elbow flipped (6 joints) or swung (7), and both; the tool stays about put.
+std::vector<Joints> Optimizer::getFlippedArmShapes(const Joints& pose) const
+{
+	const size_t num_joints = pose.size();
+	const auto flip_wrist = [num_joints](Joints shape)
+	{
+		shape[num_joints - 3] += M_PI;
+		shape[num_joints - 2] = -shape[num_joints - 2];
+		shape[num_joints - 1] += M_PI;
+		return shape;
+	};
+	Joints elbow_flipped = pose;
+	if (num_joints == 6)
+	{
+		// Shoulder, elbow and first wrist joint of a UR-type arm; exact for equal upper and fore arms.
+		elbow_flipped[1] = pose[1] + pose[2];
+		elbow_flipped[2] = -pose[2];
+		elbow_flipped[3] = pose[3] + pose[2];
+	}
+	else
+		elbow_flipped[2] = pose[2] + M_PI / 2.0;  // the elbow swings about the shoulder-wrist line
+	std::vector<Joints> shapes = {flip_wrist(pose), elbow_flipped, flip_wrist(elbow_flipped)};
+	for (Joints& shape : shapes)
+		for (size_t joint_index = 0; joint_index < num_joints; ++joint_index)
+		{
+			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+			if (!bounds.position_bounded_)
+				continue;
+			// Whole turns first, then clamp, so the start is within the limits.
+			while (shape[joint_index] > bounds.max_position_ && shape[joint_index] - 2.0 * M_PI >= bounds.min_position_)
+				shape[joint_index] -= 2.0 * M_PI;
+			while (shape[joint_index] < bounds.min_position_ && shape[joint_index] + 2.0 * M_PI <= bounds.max_position_)
+				shape[joint_index] += 2.0 * M_PI;
+			shape[joint_index] = std::clamp(shape[joint_index], bounds.min_position_, bounds.max_position_);
+		}
+	return shapes;
+}
+
 // Pose moved to first order so the tool follows an object move.
-Joints Optimizer::carryPose(const Joints& joints, const Eigen::Vector3d& object_move)
+Joints Optimizer::carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight)
 {
 	if (joints.empty() || object_move.isZero())
 		return joints;
@@ -638,14 +719,14 @@ Joints Optimizer::carryPose(const Joints& joints, const Eigen::Vector3d& object_
 	// Damping grows near a singularity so the carried pose doesn't blow up.
 	const double extra_damping_squared = std::max(0.0, stretch_safe_distance * stretch_safe_distance - stretch * stretch);
 	const double damping = std::sqrt(this->settings.ik_settings.jacobian_damping * this->settings.ik_settings.jacobian_damping + extra_damping_squared);
-	return AddToJoints(joints, scene_geometry::DampedPinv(jacobian, damping).leftCols<3>() * object_move);
+	return AddToJoints(joints, this->getJointRatePerObjectMove(joints, damping, angle_weight) * object_move);
 }
 
 std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move)
 {
 	std::vector<Joints> carried_poses;
 	for (const IkSolution& ik_solution : placement_ik.ik_solutions)
-		carried_poses.push_back(this->carryPose(ik_solution.joints, object_move));
+		carried_poses.push_back(this->carryPose(ik_solution.joints, object_move, this->getCarryAngleWeight(placement_ik, carried_poses.size())));
 	return carried_poses;
 }
 
@@ -660,7 +741,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 	{
 		if (end_poses[tour_position].empty())
 			continue;
-		const std::vector<room_margins::Margin> edge_margins = this->getMarginsOfPose(static_cast<size_t>(solution.order[tour_position]), this->carryPose(end_poses[tour_position], object_move), blocking_multiple);
+		const std::vector<room_margins::Margin> edge_margins = this->getMarginsOfPose(static_cast<size_t>(solution.order[tour_position]), this->carryPose(end_poses[tour_position], object_move, 1.0), blocking_multiple, 1.0);
 		margins.insert(margins.end(), edge_margins.begin(), edge_margins.end());
 	}
 	return margins;
@@ -668,7 +749,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 
 // ---------------------------------------------------------------- IK
 
-// Exact IK per viewpoint from given then random starts; else closest IK.
+// Exact IK per viewpoint from given, flipped, then random starts; else closest IK.
 PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses)
 {
 	this->placeObjectAt(object_position);
@@ -693,22 +774,24 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, start_poses[viewpoint_index], ik_settings.exact_solve_settings);
 		if (!result.exact && viewpoint_index < fallback_start_poses.size())
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, fallback_start_poses[viewpoint_index], ik_settings.exact_solve_settings);
+		// Other arm shapes of the start pose come before random starts.
+		const std::vector<Joints> flipped_starts = this->getFlippedArmShapes(start_poses[viewpoint_index]);
+		for (size_t flip_index = 0; flip_index < flipped_starts.size() && !result.exact; ++flip_index)
+			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, flipped_starts[flip_index], ik_settings.exact_solve_settings);
 		// Seeded by viewpoint and object position, so a rerun gives the same starts.
 		random_numbers::RandomNumberGenerator viewpoint_rng(this->getRandomIkSeed(object_position, viewpoint_index));
-		std::vector<Joints> random_starts;
 		for (int attempt = 0; attempt < ik_settings.exact_ik_random_attempts && !result.exact; ++attempt)
 		{
 			Joints random_start;
 			thread_state.setToRandomPositions(this->group, viewpoint_rng);
 			thread_state.copyJointGroupPositions(this->group, random_start);
-			random_starts.push_back(random_start);
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, random_start, ik_settings.exact_solve_settings);
 		}
 		if (!result.exact)
 		{
+			// The start pose and its other arm shapes, so the closest poses differ in shape.
 			std::vector<Joints> closest_starts = {start_poses[viewpoint_index]};
-			for (size_t random_index = 0; random_index < random_starts.size() && static_cast<int>(closest_starts.size()) <= ik_settings.closest_ik_random_attempts; ++random_index)
-				closest_starts.push_back(random_starts[random_index]);
+			closest_starts.insert(closest_starts.end(), flipped_starts.begin(), flipped_starts.end());
 			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, closest_starts, true);
 			result = closest_ik::Result();
 			for (const closest_ik::Result& closest_result : closest_results)
@@ -717,6 +800,16 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 			if (!result.exact && !closest_results.empty())
 			{
 				placement_ik.closest_ik_candidates[viewpoint_index] = this->keepSolutionsNearBestGap(thread_state, closest_results);
+				// TEMP debug: every closest-IK result of this missed viewpoint (failed starts are skipped).
+				for (size_t result_index = 0; result_index < closest_results.size(); ++result_index)
+				{
+					std::string joints_text;
+					for (double joint : closest_results[result_index].q)
+						joints_text += " " + std::to_string(static_cast<int>(std::lround(joint * degrees_per_radian)));
+					const IkSolution scored = this->scoreIkResult(thread_state, closest_results[result_index]);
+					const bool kept = closest_results[result_index].q == placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
+					RCLCPP_INFO(this->node->get_logger(), "closest IK at abs (%.4f, %.4f, %.4f) viewpoint %zu result %zu: found %d, cost %.4f, gap %.4f m, joints (deg)%s%s", object_position.x(), object_position.y(), object_position.z(), viewpoint_index, result_index, closest_results[result_index].found ? 1 : 0, closest_results[result_index].weighted_cost, scored.gap, joints_text.c_str(), kept ? "  <-- chosen" : "");
+				}
 				result = closest_ik::Result();
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
@@ -1272,7 +1365,8 @@ bool Optimizer::isStraightJointMoveCollisionFree(moveit::core::RobotState& state
 	const double check_step = 0.02;  // rad
 	const int num_checks = std::max(1, static_cast<int>(std::ceil(GetLargestJointChange(from_pose, to_pose) / check_step)));
 	Joints interpolated_pose(from_pose.size());
-	for (int check_index = 1; check_index < num_checks; ++check_index)
+	// From the start pose on: home is not an IK pose and may touch the object.
+	for (int check_index = 0; check_index < num_checks; ++check_index)
 	{
 		const double fraction = static_cast<double>(check_index) / num_checks;
 		for (size_t joint_index = 0; joint_index < from_pose.size(); ++joint_index)

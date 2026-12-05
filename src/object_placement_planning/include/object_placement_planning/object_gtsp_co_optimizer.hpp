@@ -115,7 +115,6 @@ struct IkSettings
 	int random_ik_seed = 42;
 	double jacobian_damping = 1e-3;
 	int exact_ik_random_attempts = 10;  // exact IK from random starts when the current pose fails
-	int closest_ik_random_attempts = 3;  // exact-IK random starts reused by closest IK
 	double max_gap_above_best_closest_ik_pose = 0.005;  // TODO: check if this is needed
 	double max_closest_ik_gap_to_retry_exact_ik = 0.05;  // m; closer closest poses get an exact IK try
 	closest_ik::SolveSettings exact_solve_settings;
@@ -196,11 +195,14 @@ private:
 	Eigen::Vector3d removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const;
 
 	// KME margins
-	std::vector<room_margins::Margin> getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple);
+	std::vector<room_margins::Margin> getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, const Eigen::Vector3d& object_move, double blocking_multiple);
-	Joints carryPose(const Joints& joints, const Eigen::Vector3d& object_move);
+	Joints carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
+	std::vector<Joints> getFlippedArmShapes(const Joints& pose) const;
+	Eigen::MatrixXd getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const;
+	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
 	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);
 
 	// IK
