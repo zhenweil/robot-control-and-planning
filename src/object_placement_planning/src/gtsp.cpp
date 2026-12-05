@@ -89,7 +89,7 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 		{
 			if (k == 0)
 			{
-				best[k][j] = joint_travel::EdgeCost(this->start_pose, poses[v][j], this->edge, this->travel_joints) + this->GetExtraEdgeCost({-1, -1}, {static_cast<int>(v), static_cast<int>(j)});
+				best[k][j] = 0.0;  // the move from the start pose is free
 				continue;
 			}
 			const size_t u = static_cast<size_t>(order[k - 1]);
@@ -119,13 +119,13 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 
 double Solver::EdgeCost(const Stop* from, const Stop& to) const
 {
+	// The tour starts at its first viewpoint; the move from the start pose is free.
+	if (!from)
+		return 0.0;
 	const joint_travel::Joints& to_pose =
 		this->viewpoint_ik_poses[static_cast<size_t>(to.viewpoint)][static_cast<size_t>(to.pose)];
-	const joint_travel::Joints& from_pose = from
-		? this->viewpoint_ik_poses[static_cast<size_t>(from->viewpoint)][static_cast<size_t>(from->pose)]
-		: this->start_pose;
-	const std::pair<int, int> from_key = from ? std::make_pair(from->viewpoint, from->pose) : std::make_pair(-1, -1);
-	return joint_travel::EdgeCost(from_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost(from_key, {to.viewpoint, to.pose});
+	const joint_travel::Joints& from_pose = this->viewpoint_ik_poses[static_cast<size_t>(from->viewpoint)][static_cast<size_t>(from->pose)];
+	return joint_travel::EdgeCost(from_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({from->viewpoint, from->pose}, {to.viewpoint, to.pose});
 }
 
 double Solver::TourCost(const std::vector<Stop>& stops) const
@@ -154,7 +154,8 @@ std::vector<Stop> Solver::NearestNeighborTour() const
 				for (size_t j = 0; j < this->viewpoint_ik_poses[v].size(); ++j)
 				{
 					const Stop cand{static_cast<int>(v), static_cast<int>(j)};
-					const double cost = this->EdgeCost(stops.empty() ? nullptr : &stops.back(), cand);
+					// The first stop is the one nearest the start pose; its move is still free in the tour cost.
+					const double cost = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) : this->EdgeCost(&stops.back(), cand);
 					if (!picked || cost < best)
 					{
 						best = cost;

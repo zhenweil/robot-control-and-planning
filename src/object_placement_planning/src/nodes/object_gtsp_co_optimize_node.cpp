@@ -184,15 +184,15 @@ private:
 	}
 
 	// Plans every edge; a failed edge is retried with the execution budget.
-	std::vector<double> planEdgesWithRetry(const std::vector<Joints>& tour_poses, const EdgePlanner& plan_edges)
+	std::vector<double> planEdgesWithRetry(const Joints& first_pose, const std::vector<Joints>& later_poses, const EdgePlanner& plan_edges)
 	{
-		std::vector<double> edge_values = plan_edges(tour_poses, this->home_pose, this->planning_time, this->planning_attempts);
-		for (size_t edge_index = 0; edge_index < tour_poses.size() && edge_index < edge_values.size(); ++edge_index)
+		std::vector<double> edge_values = plan_edges(later_poses, first_pose, this->planning_time, this->planning_attempts);
+		for (size_t edge_index = 0; edge_index < later_poses.size() && edge_index < edge_values.size(); ++edge_index)
 		{
 			if (edge_values[edge_index] >= 0.0)
 				continue;
-			const Joints& start_pose = edge_index == 0 ? this->home_pose : tour_poses[edge_index - 1];
-			const std::vector<double> retry = plan_edges({tour_poses[edge_index]}, start_pose, this->execution_planning_time, this->execution_planning_attempts);
+			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];
+			const std::vector<double> retry = plan_edges({later_poses[edge_index]}, start_pose, this->execution_planning_time, this->execution_planning_attempts);
 			if (!retry.empty())
 				edge_values[edge_index] = retry[0];
 		}
@@ -205,17 +205,22 @@ private:
 		const rclcpp::Node::SharedPtr node = this->shared_from_this();
 		const EdgePlanner plan_lengths = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgeLengths(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts, /*count_last_joint=*/false); };
 		const EdgePlanner plan_times = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgeTimes(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts); };
-		const std::vector<double> edge_lengths = this->planEdgesWithRetry(tour_poses, plan_lengths);
-		const std::vector<double> edge_times = this->planEdgesWithRetry(tour_poses, plan_times);
 		PlannedTour planned_tour;
-		for (size_t edge_index = 0; edge_index < tour_poses.size(); ++edge_index)
+		if (tour_poses.empty())
+			return planned_tour;
+		// The planned path starts at the first viewpoint; the move from home is not part of it.
+		const Joints& first_pose = tour_poses.front();
+		const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
+		const std::vector<double> edge_lengths = this->planEdgesWithRetry(first_pose, later_poses, plan_lengths);
+		const std::vector<double> edge_times = this->planEdgesWithRetry(first_pose, later_poses, plan_times);
+		for (size_t edge_index = 0; edge_index < later_poses.size(); ++edge_index)
 		{
-			const Joints& start_pose = edge_index == 0 ? this->home_pose : tour_poses[edge_index - 1];
+			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];
 			const bool length_planned = edge_index < edge_lengths.size() && edge_lengths[edge_index] >= 0.0;
 			planned_tour.num_failed_edges += length_planned ? 0 : 1;
-			planned_tour.length += length_planned ? edge_lengths[edge_index] : joint_travel::JointDistance(start_pose, tour_poses[edge_index], counted_joints) + this->unreachable_length_penalty;
+			planned_tour.length += length_planned ? edge_lengths[edge_index] : joint_travel::JointDistance(start_pose, later_poses[edge_index], counted_joints) + this->unreachable_length_penalty;
 			const bool time_planned = edge_index < edge_times.size() && edge_times[edge_index] >= 0.0;
-			planned_tour.time += time_planned ? edge_times[edge_index] : joint_travel::StraightMoveTime(start_pose, tour_poses[edge_index], edge_weights.max_velocity, edge_weights.max_acceleration) + this->unreachable_time_penalty;
+			planned_tour.time += time_planned ? edge_times[edge_index] : joint_travel::StraightMoveTime(start_pose, later_poses[edge_index], edge_weights.max_velocity, edge_weights.max_acceleration) + this->unreachable_time_penalty;
 		}
 		return planned_tour;
 	}

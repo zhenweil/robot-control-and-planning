@@ -830,6 +830,23 @@ std::vector<double> PlanTourEdgeLengths(
 		goal_state.update();
 		if (!scene->isStateValid(start_state, group_name) || !scene->isStateValid(goal_state, group_name))
 		{
+			// TEMP debug: which pose is invalid and what it touches.
+			const auto log_invalid_pose = [&](const moveit::core::RobotState& state, const char* which)
+			{
+				collision_detection::CollisionRequest request;
+				request.contacts = true;
+				request.max_contacts = 10;
+				collision_detection::CollisionResult result;
+				scene->checkCollision(request, result, state);
+				std::string pairs;
+				for (const auto& contact : result.contacts)
+					pairs += " [" + contact.first.first + " | " + contact.first.second + "]";
+				RCLCPP_WARN(node->get_logger(), "edge %zu invalid %s pose: colliding %d, within bounds %d, contacts:%s", lengths.size(), which, result.collision ? 1 : 0, state.satisfiesBounds(jmg) ? 1 : 0, pairs.c_str());
+			};
+			if (!scene->isStateValid(start_state, group_name))
+				log_invalid_pose(start_state, "start");
+			if (!scene->isStateValid(goal_state, group_name))
+				log_invalid_pose(goal_state, "goal");
 			lengths.push_back(-1.0);
 			start_joints = &goal_joints;
 			continue;
