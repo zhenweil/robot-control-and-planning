@@ -552,6 +552,8 @@ Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& m
 // ---------------------------------------------------------------- KME margins
 
 // Joint-limit, stretch and collision margins of one pose that are near blocking.
+// TODO: counting flaw: the blocking window changes which margins count before vs after a move.
+// TODO: fix: count every margin, tightness (softplus(k(T - x)) / k)^2 with x = margin / safe distance, T = blocking multiple; KME descends the sum.
 std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
 {
 	const int viewpoint = static_cast<int>(viewpoint_index);
@@ -772,7 +774,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 					result = closest_result;
 			if (!result.exact && !closest_results.empty())
 			{
-				placement_ik.closest_ik_candidates[viewpoint_index] = this->keepSolutionsNearBestGap(thread_state, closest_results);
+				placement_ik.closest_ik_candidates[viewpoint_index] = this->scoreClosestIkSolutions(thread_state, closest_results);
 				result = closest_ik::Result();
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
@@ -881,36 +883,23 @@ closest_ik::Result Optimizer::pushArmToExactClearance(moveit::core::RobotState& 
 	return closest_result;
 }
 
-// Closest poses within max_gap_above_best_closest_ik_pose of the best.
-std::vector<IkSolution> Optimizer::keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
+// Every closest pose, scored; the cheapest first.
+std::vector<IkSolution> Optimizer::scoreClosestIkSolutions(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
 {
-	const IkSettings& ik_settings = this->settings.ik_settings;
-	std::vector<IkSolution> all_solutions;
-	double best_gap = std::numeric_limits<double>::max();
-	for (const closest_ik::Result& result : closest_results)
+	size_t cheapest_index = 0;
+	for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
 	{
-		const IkSolution pose = this->scoreIkResult(state, result);
-		best_gap = std::min(best_gap, pose.gap);
-		all_solutions.push_back(pose);
+		// The weighted cost already counts room and clearance.
+		if (this->settings.ik_settings.closest_solve_settings.use_weighted_cost && closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
+			cheapest_index = result_index;
+		if (!this->settings.ik_settings.closest_solve_settings.use_weighted_cost && closest_results[result_index].gap < closest_results[cheapest_index].gap)
+			cheapest_index = result_index;
 	}
-	if (ik_settings.closest_solve_settings.use_weighted_cost)
-	{
-		// The weighted cost already counts room and clearance: start from its cheapest.
-		size_t cheapest_index = 0;
-		for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
-			if (closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
-				cheapest_index = result_index;
-		std::vector<IkSolution> near_solutions = {all_solutions[cheapest_index]};
-		for (size_t pose_index = 0; pose_index < all_solutions.size(); ++pose_index)
-			if (pose_index != cheapest_index && all_solutions[pose_index].gap <= all_solutions[cheapest_index].gap + ik_settings.max_gap_above_best_closest_ik_pose)
-				near_solutions.push_back(all_solutions[pose_index]);
-		return near_solutions;
-	}
-	std::vector<IkSolution> near_solutions;
-	for (const IkSolution& pose : all_solutions)
-		if (pose.gap <= best_gap + ik_settings.max_gap_above_best_closest_ik_pose)
-			near_solutions.push_back(pose);
-	return near_solutions;
+	std::vector<IkSolution> solutions = {this->scoreIkResult(state, closest_results[cheapest_index])};
+	for (size_t result_index = 0; result_index < closest_results.size(); ++result_index)
+		if (result_index != cheapest_index)
+			solutions.push_back(this->scoreIkResult(state, closest_results[result_index]));
+	return solutions;
 }
 
 IkSolution Optimizer::scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const
@@ -958,7 +947,22 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 	const TourSettings& tour_settings = this->settings.tour_settings;
 	gtsp::Solver solver(ik_pose_candidates, this->home_pose, tour_settings.edge_weights, tour_settings.two_opt_rounds);
 	solver.SetTravelJoints(this->counted_joints);
+	// A missed viewpoint's pose also costs its gap, weighted as in the total cost.
+	const double gap_penalty = this->settings.cost_weights.gap_penalty;
+	for (size_t viewpoint_index = 0; viewpoint_index < ik_pose_candidates.size(); ++viewpoint_index)
+	{
+		if (placement_ik.is_reached[viewpoint_index])
+			continue;
+		solver.AddPoseCost({static_cast<int>(viewpoint_index), 0}, gap_penalty * placement_ik.ik_solutions[viewpoint_index].gap);
+		for (const IkSolution& closest_ik_candidate : placement_ik.closest_ik_candidates[viewpoint_index])
+		{
+			const int pose_index = FindPoseIndex(ik_pose_candidates[viewpoint_index], closest_ik_candidate.joints);
+			if (pose_index > 0)
+				solver.AddPoseCost({static_cast<int>(viewpoint_index), pose_index}, gap_penalty * closest_ik_candidate.gap);
+		}
+	}
 	gtsp::Tour tour = solver.Solve(order);
+	// TODO: charge every reconfiguration and blocked edge up front, as the total cost does; not found by rounds.
 	for (int round = 0; round < tour_settings.gtsp_penalty_rounds; ++round)
 	{
 		PlacementIkSolutions tour_placement = placement_ik;
@@ -979,6 +983,30 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		}
 		tour = solver.Solve(tour.order);
 	}
+	// TEMP: which closest-IK candidate the GTSP picks per miss.
+	int temp_misses = 0;
+	int temp_other_picks = 0;
+	double temp_chosen_gap = 0.0;
+	double temp_cheapest_gap = 0.0;
+	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
+	{
+		const size_t viewpoint_index = static_cast<size_t>(tour.order[tour_position]);
+		if (placement_ik.is_reached[viewpoint_index] || placement_ik.closest_ik_candidates[viewpoint_index].empty())
+			continue;
+		const IkSolution& cheapest = placement_ik.closest_ik_candidates[viewpoint_index].front();
+		temp_misses += 1;
+		temp_cheapest_gap += cheapest.gap;
+		for (const IkSolution& candidate : placement_ik.closest_ik_candidates[viewpoint_index])
+		{
+			if (candidate.joints != tour.poses[tour_position])
+				continue;
+			temp_chosen_gap += candidate.gap;
+			if (candidate.joints != cheapest.joints)
+				temp_other_picks += 1;
+		}
+	}
+	if (temp_misses > 0)
+		RCLCPP_INFO(this->node->get_logger(), "TEMP gtsp misses %d, not cheapest %d; gap chosen %.3f vs cheapest %.3f m", temp_misses, temp_other_picks, temp_chosen_gap, temp_cheapest_gap);
 	// Take the tour's poses; a missed viewpoint also takes its closest-IK candidate's gap.
 	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 	{

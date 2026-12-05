@@ -63,7 +63,6 @@
     co_max_step: 0.05                     # m: largest object move
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
-    co_max_gap_above_best_closest_ik_pose: 0.005  # m: closest poses this near the best gap are GTSP choices
 
     # Reach step: kept if it reaches more viewpoints, or as many with smaller gaps; else room-then-reach frees what blocks the misses.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.

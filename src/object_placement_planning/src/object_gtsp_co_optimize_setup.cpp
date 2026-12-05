@@ -123,7 +123,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	ik_settings.max_closest_ik_gap_to_retry_exact_ik = GetParameter<double>(node, "co_max_closest_ik_gap_to_retry_exact_ik", 0.05);
 	ik_settings.random_ik_seed = GetIntParameter(node, "random_seed", 42);
 	ik_settings.exact_ik_random_attempts = GetIntParameter(node, "co_exact_ik_random_attempts", 10);
-	ik_settings.max_gap_above_best_closest_ik_pose = GetParameter<double>(node, "co_max_gap_above_best_closest_ik_pose", 0.005);
 	return ik_settings;
 }
 

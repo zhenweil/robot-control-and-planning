@@ -43,6 +43,9 @@ public:
 	// index in its IK poses); the start pose is (-1, -1).
 	void AddEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost);
 
+	// Extra cost whenever this pose is visited (e.g. a missed viewpoint's gap).
+	void AddPoseCost(std::pair<int, int> pose, double cost);
+
 	// Order and poses: nearest neighbour, then 2-opt. initial_order (e.g. the previous tour's): when it lists exactly
 	// the reachable viewpoints, 2-opt also runs from it and the cheaper tour is kept. Deterministic.
 	Tour Solve(const std::vector<int>& initial_order = {}) const;
@@ -56,6 +59,8 @@ private:
 	double EdgeCost(const Stop* from, const Stop& to) const;
 	// Extra cost added with AddEdgeCost between two poses (either order), else 0.
 	double GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to) const;
+	// Extra cost added with AddPoseCost on this pose, else 0. Kept out of EdgeCost so 2-opt reversals stay exact.
+	double GetPoseCost(std::pair<int, int> pose) const;
 	double TourCost(const std::vector<Stop>& stops) const;
 	std::vector<Stop> NearestNeighborTour() const;
 	// Rounds of segment reversals, then each stop's best pose with its neighbours held fixed.
@@ -69,6 +74,7 @@ private:
 	std::vector<int> travel_joints;  // indices of the joints that count as travel
 	std::vector<std::vector<joint_travel::Joints>> viewpoint_ik_poses;
 	std::map<std::pair<std::pair<int, int>, std::pair<int, int>>, double> extra_edge_costs;  // keyed with the smaller end first
+	std::map<std::pair<int, int>, double> pose_costs;
 };
 
 }  // namespace gtsp
