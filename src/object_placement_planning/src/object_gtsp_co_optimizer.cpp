@@ -182,7 +182,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, double& reconfiguration_
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
-		moved = this->expandMarginsOfReconfigurations(solution, reconfiguration_step_size, iteration) || moved; // TODO: check if we can use soft-margin here.
+		moved = this->expandMarginsOfReconfigurations(solution, reconfiguration_step_size, iteration) || moved;
 	return moved;
 }
 
@@ -244,7 +244,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		const auto tightest_after = std::min_element(margins_after.begin(), margins_after.end(), is_tighter);
 		if (tightest_before != margins_before.end() && tightest_after != margins_after.end())
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach debug: tightest before viewpoint %d '%s' %.4f (floor %.4f); after viewpoint %d '%s' %.4f (floor %.4f); %zu margins before, %zu after", iteration, tightest_before->viewpoint_index, tightest_before->name.c_str(), tightest_before->value, tightest_before->floor, tightest_after->viewpoint_index, tightest_after->name.c_str(), tightest_after->value, tightest_after->floor, margins_before.size(), margins_after.size());
-		// TODO: check if we can solve IK after move using the carried over poses.
+		// TODO: start the new IK from the carried poses; old poses as fallback.
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
@@ -265,21 +265,22 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration)
 {
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfReconfigurations(solution, miss_blocking_multiple);
-	const double tightest_before = room_margins::Tightest(margins_before);
+	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
 		const Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
 		if (direction.isZero())
 			break;
+		// TODO: start the new IK from the carried poses; old poses as fallback.
 		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
 		const std::vector<room_margins::Margin> margins_after = tour_after_move.num_reconfigurations > 0 ? this->getMarginsOfReconfigurations(tour_after_move, miss_blocking_multiple) : std::vector<room_margins::Margin>();
-		const double tightest_after = margins_after.empty() ? std::numeric_limits<double>::infinity() : room_margins::Tightest(margins_after);
+		const double smooth_minimum_after = margins_after.empty() ? std::numeric_limits<double>::infinity() : room_margins::SmoothMinimum(margins_after);
 		const bool keeps_all_reached = tour_after_move.placement_ik.num_reached == solution.placement_ik.num_reached;
 		const bool fewer_reconfigurations = tour_after_move.num_reconfigurations < solution.num_reconfigurations;
-		const bool same_reconfigurations_more_room = tour_after_move.num_reconfigurations == solution.num_reconfigurations && tightest_after > tightest_before + 1e-3;
+		const bool same_reconfigurations_more_room = tour_after_move.num_reconfigurations == solution.num_reconfigurations && smooth_minimum_after > smooth_minimum_before + 1e-3;
 		const bool kept = keeps_all_reached && (fewer_reconfigurations || same_reconfigurations_more_room);
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  tightest margin %.2f -> %.2f floors  tour length %.2f  reached viewpoint margins protected: %s%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, tightest_before, tightest_after, tour_after_move.tour_length, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  smooth minimum margin %.2f -> %.2f floors  tour length %.2f  reached viewpoint margins protected: %s%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, smooth_minimum_before, smooth_minimum_after, tour_after_move.tour_length, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
 		solution = tour_after_move;
