@@ -103,6 +103,7 @@ public:
 		ik_options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);
 		ik_options.ignore_roll = this->GetParameter<bool>("ignore_camera_roll", false);
 		ik_options.exact_margin = this->GetParameter<double>("exact_ik_margin", 0.0);
+		ik_options.exact_stretch_margin = this->GetParameter<double>("exact_ik_stretch_margin", 0.0);
 		ik_options.try_exact_first = true;
 		// The same closest IK as object_gtsp_co_optimize, so the comparison is between the methods only.
 		ik_options.use_weighted_cost = this->GetParameter<bool>("closest_ik_weighted_cost", false);

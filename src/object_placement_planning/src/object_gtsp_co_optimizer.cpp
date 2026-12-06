@@ -21,7 +21,7 @@ namespace object_gtsp_co_optimize
 namespace
 {
 
-// A margin blocks if closer than this many safe distances.
+// A margin blocks if its room above the clearance is under this many safe distances.
 // TODO: 6 and 2 were never tuned; check other values on the hard cases.
 constexpr double miss_blocking_multiple = 6.0; //TODO: this magic numbers are stupid.
 constexpr double reached_blocking_multiple = 2.0;
@@ -553,7 +553,6 @@ Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& m
 
 // Joint-limit, stretch and collision margins of one pose that are near blocking.
 // TODO: counting flaw: the blocking window changes which margins count before vs after a move.
-// TODO: fix: count every margin, tightness (softplus(k(T - x)) / k)^2 with x = margin / safe distance, T = blocking multiple; KME descends the sum.
 std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
 {
 	const int viewpoint = static_cast<int>(viewpoint_index);
@@ -575,7 +574,9 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_i
 			margins.push_back({viewpoint, joint_name + " high limit", room_to_upper_limit, joint_safe_distance, joint_rate_per_object_move.transpose() * -joint_direction, -joint_direction});
 	}
 	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(*this->state, this->group, this->tool, joints)).singularValues().minCoeff();
-	if (stretch < blocking_multiple * stretch_safe_distance)
+	// Stretch room is measured from the exact-IK stretch clearance.
+	const double stretch_room = stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin;
+	if (stretch_room < blocking_multiple * stretch_safe_distance)
 	{
 		const double delta = 1e-5;  // rad
 		Eigen::VectorXd stretch_slope(num_joints);
@@ -585,16 +586,24 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_i
 			shifted[static_cast<size_t>(joint_index)] += delta;
 			stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(*this->state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
 		}
-		margins.push_back({viewpoint, "stretch", stretch, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope, stretch_slope});
+		margins.push_back({viewpoint, "stretch", stretch_room, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope, stretch_slope});
 	}
-	const double window = this->settings.ik_settings.closest_solve_settings.margin + blocking_multiple * collision_safe_distance;  // m
+	// Collision room is measured from the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
+	const double arm_clearance = this->settings.ik_settings.exact_solve_settings.exact_margin;  // m
+	const double window = arm_clearance + blocking_multiple * collision_safe_distance;  // m
 	this->state->setJointGroupPositions(this->group, joints);
 	this->state->update();
 	const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, *this->state, this->group, closest_ik::CloseRequest(*this->state, this->group, window), window);
 	for (size_t pair_index = 0; pair_index < close_pairs.dists.size(); ++pair_index)
 	{
+		double clearance = arm_clearance;
+		if (closest_ik::PairHasAnyLink(close_pairs.names[pair_index], this->camera_links))
+			clearance = 0.0;
+		const double room = close_pairs.dists[pair_index] - clearance;
+		if (room >= blocking_multiple * collision_safe_distance)
+			continue;
 		const Eigen::VectorXd joint_slope = close_pairs.gradients[pair_index].transpose();
-		margins.push_back({viewpoint, "collision " + close_pairs.names[pair_index], close_pairs.dists[pair_index], collision_safe_distance, joint_rate_per_object_move.transpose() * joint_slope + close_pairs.object_slopes[pair_index], joint_slope});
+		margins.push_back({viewpoint, "collision " + close_pairs.names[pair_index], room, collision_safe_distance, joint_rate_per_object_move.transpose() * joint_slope + close_pairs.object_slopes[pair_index], joint_slope});
 	}
 	return margins;
 }
@@ -774,7 +783,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 					result = closest_result;
 			if (!result.exact && !closest_results.empty())
 			{
-				placement_ik.closest_ik_candidates[viewpoint_index] = this->scoreClosestIkSolutions(thread_state, closest_results);
+				placement_ik.closest_ik_candidates[viewpoint_index] = this->keepSolutionsNearBestGap(thread_state, closest_results);
 				result = closest_ik::Result();
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
@@ -883,23 +892,36 @@ closest_ik::Result Optimizer::pushArmToExactClearance(moveit::core::RobotState& 
 	return closest_result;
 }
 
-// Every closest pose, scored; the cheapest first.
-std::vector<IkSolution> Optimizer::scoreClosestIkSolutions(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
+// Closest poses within max_gap_above_best_closest_ik_pose of the best.
+std::vector<IkSolution> Optimizer::keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
 {
-	size_t cheapest_index = 0;
-	for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
+	const IkSettings& ik_settings = this->settings.ik_settings;
+	std::vector<IkSolution> all_solutions;
+	double best_gap = std::numeric_limits<double>::max();
+	for (const closest_ik::Result& result : closest_results)
 	{
-		// The weighted cost already counts room and clearance.
-		if (this->settings.ik_settings.closest_solve_settings.use_weighted_cost && closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
-			cheapest_index = result_index;
-		if (!this->settings.ik_settings.closest_solve_settings.use_weighted_cost && closest_results[result_index].gap < closest_results[cheapest_index].gap)
-			cheapest_index = result_index;
+		const IkSolution pose = this->scoreIkResult(state, result);
+		best_gap = std::min(best_gap, pose.gap);
+		all_solutions.push_back(pose);
 	}
-	std::vector<IkSolution> solutions = {this->scoreIkResult(state, closest_results[cheapest_index])};
-	for (size_t result_index = 0; result_index < closest_results.size(); ++result_index)
-		if (result_index != cheapest_index)
-			solutions.push_back(this->scoreIkResult(state, closest_results[result_index]));
-	return solutions;
+	if (ik_settings.closest_solve_settings.use_weighted_cost)
+	{
+		// The weighted cost already counts room and clearance: start from its cheapest.
+		size_t cheapest_index = 0;
+		for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
+			if (closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
+				cheapest_index = result_index;
+		std::vector<IkSolution> near_solutions = {all_solutions[cheapest_index]};
+		for (size_t pose_index = 0; pose_index < all_solutions.size(); ++pose_index)
+			if (pose_index != cheapest_index && all_solutions[pose_index].gap <= all_solutions[cheapest_index].gap + ik_settings.max_gap_above_best_closest_ik_pose)
+				near_solutions.push_back(all_solutions[pose_index]);
+		return near_solutions;
+	}
+	std::vector<IkSolution> near_solutions;
+	for (const IkSolution& pose : all_solutions)
+		if (pose.gap <= best_gap + ik_settings.max_gap_above_best_closest_ik_pose)
+			near_solutions.push_back(pose);
+	return near_solutions;
 }
 
 IkSolution Optimizer::scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const
@@ -947,20 +969,6 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 	const TourSettings& tour_settings = this->settings.tour_settings;
 	gtsp::Solver solver(ik_pose_candidates, this->home_pose, tour_settings.edge_weights, tour_settings.two_opt_rounds);
 	solver.SetTravelJoints(this->counted_joints);
-	// A missed viewpoint's pose also costs its gap, weighted as in the total cost.
-	const double gap_penalty = this->settings.cost_weights.gap_penalty;
-	for (size_t viewpoint_index = 0; viewpoint_index < ik_pose_candidates.size(); ++viewpoint_index)
-	{
-		if (placement_ik.is_reached[viewpoint_index])
-			continue;
-		solver.AddPoseCost({static_cast<int>(viewpoint_index), 0}, gap_penalty * placement_ik.ik_solutions[viewpoint_index].gap);
-		for (const IkSolution& closest_ik_candidate : placement_ik.closest_ik_candidates[viewpoint_index])
-		{
-			const int pose_index = FindPoseIndex(ik_pose_candidates[viewpoint_index], closest_ik_candidate.joints);
-			if (pose_index > 0)
-				solver.AddPoseCost({static_cast<int>(viewpoint_index), pose_index}, gap_penalty * closest_ik_candidate.gap);
-		}
-	}
 	gtsp::Tour tour = solver.Solve(order);
 	// TODO: charge every reconfiguration and blocked edge up front, as the total cost does; not found by rounds.
 	for (int round = 0; round < tour_settings.gtsp_penalty_rounds; ++round)
@@ -983,30 +991,6 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		}
 		tour = solver.Solve(tour.order);
 	}
-	// TEMP: which closest-IK candidate the GTSP picks per miss.
-	int temp_misses = 0;
-	int temp_other_picks = 0;
-	double temp_chosen_gap = 0.0;
-	double temp_cheapest_gap = 0.0;
-	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
-	{
-		const size_t viewpoint_index = static_cast<size_t>(tour.order[tour_position]);
-		if (placement_ik.is_reached[viewpoint_index] || placement_ik.closest_ik_candidates[viewpoint_index].empty())
-			continue;
-		const IkSolution& cheapest = placement_ik.closest_ik_candidates[viewpoint_index].front();
-		temp_misses += 1;
-		temp_cheapest_gap += cheapest.gap;
-		for (const IkSolution& candidate : placement_ik.closest_ik_candidates[viewpoint_index])
-		{
-			if (candidate.joints != tour.poses[tour_position])
-				continue;
-			temp_chosen_gap += candidate.gap;
-			if (candidate.joints != cheapest.joints)
-				temp_other_picks += 1;
-		}
-	}
-	if (temp_misses > 0)
-		RCLCPP_INFO(this->node->get_logger(), "TEMP gtsp misses %d, not cheapest %d; gap chosen %.3f vs cheapest %.3f m", temp_misses, temp_other_picks, temp_chosen_gap, temp_cheapest_gap);
 	// Take the tour's poses; a missed viewpoint also takes its closest-IK candidate's gap.
 	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 	{
@@ -1519,7 +1503,8 @@ void Optimizer::logMissedViewpoints(const PlacementIkSolutions& placement_ik)
 {
 	this->placeObjectAt(placement_ik.object_position);
 	const double limit_band = 0.02;  // rad
-	const double contact_band = this->settings.ik_settings.closest_solve_settings.margin + 0.002;  // m
+	const double arm_clearance = this->settings.ik_settings.exact_solve_settings.exact_margin;  // m, the exact-IK rule
+	const double contact_band = 0.002;  // m of room under which a pair blocks
 	const size_t num_joints = this->group->getActiveJointModels().size();
 	for (size_t viewpoint_index : this->getMissedViewpointIndices(placement_ik))
 	{
@@ -1534,9 +1519,15 @@ void Optimizer::logMissedViewpoints(const PlacementIkSolutions& placement_ik)
 		}
 		this->state->setJointGroupPositions(this->group, pose.joints);
 		this->state->update();
-		const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, *this->state, this->group, closest_ik::CloseRequest(*this->state, this->group, contact_band), contact_band);
+		const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, *this->state, this->group, closest_ik::CloseRequest(*this->state, this->group, arm_clearance + contact_band), arm_clearance + contact_band);
 		for (size_t pair_index = 0; pair_index < close_pairs.names.size(); ++pair_index)
-			blockers += " " + close_pairs.names[pair_index] + " " + std::to_string(static_cast<int>(std::round(close_pairs.dists[pair_index] * 1000.0))) + " mm;";
+		{
+			double clearance = arm_clearance;
+			if (closest_ik::PairHasAnyLink(close_pairs.names[pair_index], this->camera_links))
+				clearance = 0.0;
+			if (close_pairs.dists[pair_index] - clearance < contact_band)
+				blockers += " " + close_pairs.names[pair_index] + " " + std::to_string(static_cast<int>(std::round(close_pairs.dists[pair_index] * 1000.0))) + " mm;";
+		}
 		const bool valid = scene_geometry::IsStateValid(this->scene, this->state.get(), this->group, pose.joints.data());
 		RCLCPP_INFO(this->node->get_logger(), "  missed viewpoint %zu: gap %.2f mm (position %.2f mm, angle %.3f deg, clearance short %.2f mm, closest pose %s), blocked by:%s", viewpoint_index, 1000.0 * pose.gap, 1000.0 * pose.position_error.norm(), pose.angle_error * degrees_per_radian, 1000.0 * pose.clearance_shortfall, valid ? "valid" : "INVALID", blockers.empty() ? " nothing (reach)" : blockers.c_str());
 	}

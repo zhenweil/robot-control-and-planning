@@ -92,6 +92,7 @@ public:
 		options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);
 		options.ignore_roll = this->GetParameter<bool>("ignore_camera_roll", false);
 		options.exact_margin = this->GetParameter<double>("exact_ik_margin", 0.0);
+		options.exact_stretch_margin = this->GetParameter<double>("exact_ik_stretch_margin", 0.0);
 
 		std::vector<Eigen::Isometry3d> viewpoints = LoadTourTcpPoses(tour_input_dir);
 		for (Eigen::Isometry3d& viewpoint : viewpoints)

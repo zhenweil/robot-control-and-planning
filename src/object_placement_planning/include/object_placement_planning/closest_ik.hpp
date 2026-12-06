@@ -71,6 +71,7 @@ struct SolveSettings
 	bool exact_only = false;  // skip the closest stage
 	int exact_iters = 100;
 	double exact_margin = 0.0;  // m an exact pose keeps from collisions; 0 = collision-free only
+	double exact_stretch_margin = 0.0;  // smallest tool-Jacobian singular value an exact pose keeps; 0 = none
 	double exact_position_tolerance = 1e-4;  // m
 	double exact_rotation_tolerance = 1e-3;  // rad
 };

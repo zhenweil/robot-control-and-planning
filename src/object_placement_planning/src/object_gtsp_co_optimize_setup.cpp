@@ -114,6 +114,7 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	options.limit_sharpness = GetParameter<double>(node, "manipulability_limit_sharpness", 20.0);
 	options.ignore_roll = GetParameter<bool>(node, "ignore_camera_roll", false);
 	options.exact_margin = GetParameter<double>(node, "exact_ik_margin", 0.0);
+	options.exact_stretch_margin = GetParameter<double>(node, "exact_ik_stretch_margin", 0.0);
 	IkSettings ik_settings;
 	ik_settings.exact_solve_settings = options;
 	ik_settings.exact_solve_settings.exact_only = true;
@@ -123,6 +124,7 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	ik_settings.max_closest_ik_gap_to_retry_exact_ik = GetParameter<double>(node, "co_max_closest_ik_gap_to_retry_exact_ik", 0.05);
 	ik_settings.random_ik_seed = GetIntParameter(node, "random_seed", 42);
 	ik_settings.exact_ik_random_attempts = GetIntParameter(node, "co_exact_ik_random_attempts", 10);
+	ik_settings.max_gap_above_best_closest_ik_pose = GetParameter<double>(node, "co_max_gap_above_best_closest_ik_pose", 0.005);
 	return ik_settings;
 }
 

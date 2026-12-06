@@ -222,9 +222,28 @@ bool HasArmClearance(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	return std::all_of(pairs.names.begin(), pairs.names.end(), [&](const std::string& pair_name) { return PairHasAnyLink(pair_name, camera_links); });
 }
 
+// Arm not too close to straight: the tool Jacobian's smallest singular value keeps the margin.
+bool HasStretchClearance(const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, double margin)
+{
+	if (margin <= 0.0)
+		return true;
+	moveit::core::RobotState stretch_state(state);
+	std::vector<double> joints;
+	stretch_state.copyJointGroupPositions(group, joints);
+	return Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(stretch_state, group, tool, joints)).singularValues().minCoeff() >= margin;
+}
+
+// A pair's clearance under the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
+double GetPairClearance(const std::string& pair_name, const std::set<std::string>& camera_links, const SolveSettings& options)
+{
+	if (PairHasAnyLink(pair_name, camera_links))
+		return 0.0;
+	return options.exact_margin;
+}
+
 bool IsExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const scene_geometry::Vector6d& pose_error, const SolveSettings& options)
 {
-	return IsWithinExactTolerance(pose_error, options) && (options.exact_margin <= 0.0 || HasArmClearance(scene, state, group, tool, options.exact_margin));
+	return IsWithinExactTolerance(pose_error, options) && (options.exact_margin <= 0.0 || HasArmClearance(scene, state, group, tool, options.exact_margin)) && HasStretchClearance(state, group, tool, options.exact_stretch_margin);
 }
 
 // Stops once the best gap improved under stall_gain over stall_window steps.
@@ -252,6 +271,8 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 			if (!scene_geometry::IsStateValid(scene, &state, group, joints.data()))
 				return {};
 			if (options.exact_margin > 0.0 && !HasArmClearance(scene, state, group, tool, options.exact_margin))
+				return {};
+			if (!HasStretchClearance(state, group, tool, options.exact_stretch_margin))
 				return {};
 			return {true, true, pose_error, scene_geometry::PoseGap(pose_error, options.rot_scale), joints};
 		}
@@ -302,7 +323,9 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 	for (Eigen::Index row = 0; row < 6; ++row)
 		add_residual(std::sqrt(row < 3 ? options.position_weight : options.angle_weight), cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
 	// Self pairs need the wider self-distance window; separate queries keep the world one small.
-	const double self_window = options.self_distance_weight > 0.0 ? std::max(options.margin, options.self_distance_margin) : options.margin;
+	// Closest-IK margins sit on top of each pair's clearance; queries reach the widest one.
+	const double world_window = options.exact_margin + options.margin;
+	const double self_window = options.exact_margin + (options.self_distance_weight > 0.0 ? std::max(options.margin, options.self_distance_margin) : options.margin);
 	collision_detection::DistanceResult self_distances, world_distances;
 	{
 		planning_scene_monitor::LockedPlanningSceneRO locked_scene(context.scene);
@@ -310,25 +333,28 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 		self_request.acm = &locked_scene->getAllowedCollisionMatrix();
 		self_request.enableGroup(locked_scene->getRobotModel());
 		locked_scene->getCollisionEnv()->distanceSelf(self_request, self_distances, state);
-		collision_detection::DistanceRequest world_request = CloseRequest(state, context.group, options.margin);
+		collision_detection::DistanceRequest world_request = CloseRequest(state, context.group, world_window);
 		world_request.acm = &locked_scene->getAllowedCollisionMatrix();
 		world_request.enableGroup(locked_scene->getRobotModel());
 		locked_scene->getCollisionEnv()->distanceRobot(world_request, world_distances, state);
 	}
-	const ClosePairs world_pairs = ClosePairGradients(world_distances, state, context.group, options.margin);
+	const ClosePairs world_pairs = ClosePairGradients(world_distances, state, context.group, world_window);
 	for (size_t pair_index = 0; pair_index < world_pairs.names.size(); ++pair_index)
 	{
+		const double room = world_pairs.dists[pair_index] - GetPairClearance(world_pairs.names[pair_index], context.camera_links, options);
+		if (room >= options.margin)
+			continue;
 		const double weight = IsCameraObjectPair(world_pairs.names[pair_index], context.camera_links) ? options.camera_object_weight : options.collision_weight;
-		add_residual(std::sqrt(weight), options.margin - world_pairs.dists[pair_index], -world_pairs.gradients[pair_index]);
+		add_residual(std::sqrt(weight), options.margin - room, -world_pairs.gradients[pair_index]);
 	}
 	const ClosePairs self_pairs = ClosePairGradients(self_distances, state, context.group, self_window);
 	for (size_t pair_index = 0; pair_index < self_pairs.names.size(); ++pair_index)
 	{
-		const double distance = self_pairs.dists[pair_index];
-		if (distance < options.margin)
-			add_residual(std::sqrt(options.collision_weight), options.margin - distance, -self_pairs.gradients[pair_index]);
-		if (options.self_distance_weight > 0.0 && distance < options.self_distance_margin)
-			add_residual(std::sqrt(options.self_distance_weight), options.self_distance_margin - distance, -self_pairs.gradients[pair_index]);
+		const double room = self_pairs.dists[pair_index] - GetPairClearance(self_pairs.names[pair_index], context.camera_links, options);
+		if (room < options.margin)
+			add_residual(std::sqrt(options.collision_weight), options.margin - room, -self_pairs.gradients[pair_index]);
+		if (options.self_distance_weight > 0.0 && room < options.self_distance_margin)
+			add_residual(std::sqrt(options.self_distance_weight), options.self_distance_margin - room, -self_pairs.gradients[pair_index]);
 	}
 	// Joint room s^2 / (1 - s^2), s = offset from mid-range in half ranges.
 	const double room_scale = std::sqrt(options.joint_room_weight);
@@ -426,7 +452,9 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	const double max_joint_step = 0.1;  // rad
 	const double manipulability_step = 0.02;  // rad
 	const int num_joints = static_cast<int>(group->getVariableCount());
-	const collision_detection::DistanceRequest request = CloseRequest(state, group, options.margin);
+	const double window = options.exact_margin + options.margin;  // closest-IK margin on top of each pair's clearance
+	const collision_detection::DistanceRequest request = CloseRequest(state, group, window);
+	const std::set<std::string> camera_links = GetCameraLinks(tool);
 	std::vector<double> lower, upper;
 	GetJointBounds(state, group, lower, upper);
 	const std::set<std::string> tool_side = ToolSideLinks(tool);
@@ -440,7 +468,7 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 		state.update();
 		const scene_geometry::Vector6d pose_error = GetPoseError(target, state.getGlobalLinkTransform(tool), options.ignore_roll);
 		const double gap = scene_geometry::PoseGap(pose_error, options.rot_scale);
-		const ClosePairs pairs = FindClosePairs(scene, state, group, request, options.margin);
+		const ClosePairs pairs = FindClosePairs(scene, state, group, request, window);
 		// Full validity check: the distance query misses self-collisions near the base.
 		if (gap < best.gap && scene_geometry::IsStateValid(scene, &state, group, joints.data()) && ClearPathToTarget(scene, state, tool, target.translation(), tool_side))
 		{
@@ -456,8 +484,15 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 		Eigen::VectorXd pair_push(num_pairs);
 		for (Eigen::Index pair_index = 0; pair_index < num_pairs; ++pair_index)
 		{
+			const double room = pairs.dists[static_cast<size_t>(pair_index)] - GetPairClearance(pairs.names[static_cast<size_t>(pair_index)], camera_links, options);
 			pair_jacobian.row(pair_index) = pairs.gradients[static_cast<size_t>(pair_index)];
-			pair_push(pair_index) = options.margin - pairs.dists[static_cast<size_t>(pair_index)];
+			pair_push(pair_index) = options.margin - room;
+			// Pairs with enough room don't push.
+			if (room >= options.margin)
+			{
+				pair_jacobian.row(pair_index).setZero();
+				pair_push(pair_index) = 0.0;
+			}
 		}
 		const Eigen::VectorXd manipulability_gradient = manipulability::Gradient(state, group, tool, joints, options.limit_sharpness);
 		auto get_step_with_free_joints = [&](const Eigen::VectorXd& free_joints)

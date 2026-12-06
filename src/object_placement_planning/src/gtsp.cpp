@@ -35,19 +35,6 @@ double Solver::GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to
 	return found == this->extra_edge_costs.end() ? 0.0 : found->second;
 }
 
-void Solver::AddPoseCost(std::pair<int, int> pose, double cost)
-{
-	this->pose_costs[pose] += cost;
-}
-
-double Solver::GetPoseCost(std::pair<int, int> pose) const
-{
-	const auto found = this->pose_costs.find(pose);
-	if (found == this->pose_costs.end())
-		return 0.0;
-	return found->second;
-}
-
 Tour Solver::Solve(const std::vector<int>& initial_order) const
 {
 	Tour tour;
@@ -102,15 +89,14 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 		{
 			if (k == 0)
 			{
-				best[k][j] = this->GetPoseCost({static_cast<int>(v), static_cast<int>(j)});  // the move from the start pose is free
+				best[k][j] = 0.0;  // the move from the start pose is free
 				continue;
 			}
 			const size_t u = static_cast<size_t>(order[k - 1]);
-			const Stop to_stop{static_cast<int>(v), static_cast<int>(j)};
 			for (size_t i = 0; i < poses[u].size(); ++i)
 			{
-				const Stop from_stop{static_cast<int>(u), static_cast<int>(i)};
-				const double c = best[k - 1][i] + this->EdgeCost(&from_stop, to_stop) + this->GetPoseCost({to_stop.viewpoint, to_stop.pose});
+				const double c =
+					best[k - 1][i] + joint_travel::EdgeCost(poses[u][i], poses[v][j], this->edge, this->travel_joints) + this->GetExtraEdgeCost({static_cast<int>(u), static_cast<int>(i)}, {static_cast<int>(v), static_cast<int>(j)});
 				if (c < best[k][j])
 				{
 					best[k][j] = c;
@@ -146,7 +132,7 @@ double Solver::TourCost(const std::vector<Stop>& stops) const
 {
 	double total = 0.0;
 	for (size_t k = 0; k < stops.size(); ++k)
-		total += this->EdgeCost(k == 0 ? nullptr : &stops[k - 1], stops[k]) + this->GetPoseCost({stops[k].viewpoint, stops[k].pose});
+		total += this->EdgeCost(k == 0 ? nullptr : &stops[k - 1], stops[k]);
 	return total;
 }
 
@@ -169,8 +155,7 @@ std::vector<Stop> Solver::NearestNeighborTour() const
 				{
 					const Stop cand{static_cast<int>(v), static_cast<int>(j)};
 					// The first stop is the one nearest the start pose; its move is still free in the tour cost.
-					const double travel = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) : this->EdgeCost(&stops.back(), cand);
-					const double cost = travel + this->GetPoseCost({cand.viewpoint, cand.pose});
+					const double cost = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) : this->EdgeCost(&stops.back(), cand);
 					if (!picked || cost < best)
 					{
 						best = cost;
@@ -223,7 +208,7 @@ std::vector<Stop> Solver::TwoOpt(std::vector<Stop> stops) const
 			for (size_t j = 0; j < this->viewpoint_ik_poses[static_cast<size_t>(v)].size(); ++j)
 			{
 				const Stop cand{v, static_cast<int>(j)};
-				double cost = edge_after(pos, cand) + this->GetPoseCost({cand.viewpoint, cand.pose});
+				double cost = edge_after(pos, cand);
 				if (pos + 1 < stops.size())
 					cost += this->EdgeCost(&cand, stops[pos + 1]);
 				if (cost < best_cost)
