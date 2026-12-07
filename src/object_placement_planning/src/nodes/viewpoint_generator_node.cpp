@@ -35,6 +35,7 @@ public:
 		settings.angle_threshold_deg = this->GetParameter<double>("angle_threshold_deg", settings.angle_threshold_deg);
 		settings.max_rays_per_view = static_cast<int>(this->GetParameter<int64_t>("max_rays_per_view", settings.max_rays_per_view));
 		settings.target_area_visibility = this->GetParameter<double>("target_area_visibility", settings.target_area_visibility);
+		settings.min_new_area = this->GetParameter<double>("min_new_area", settings.min_new_area);
 		settings.use_turntable = this->GetParameter<bool>("use_turntable", settings.use_turntable);
 		settings.base_plane_tolerance = this->GetParameter<double>("base_plane_tolerance", settings.base_plane_tolerance);
 		settings.turntable_radius = this->GetParameter<double>("turntable_radius", settings.turntable_radius);

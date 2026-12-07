@@ -7,9 +7,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -93,6 +95,50 @@ public:
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
+		// A new best that reaches every viewpoint is refined (frozen object) and planned, as for SGD; the cheapest plannable tour is kept.
+		const double planning_time = this->getParameter<double>("real_cost_planning_time", 0.5);
+		const int planning_attempts = static_cast<int>(this->getParameter<int64_t>("real_cost_attempts", 3));
+		const double retry_planning_time = this->getParameter<double>("baseline_retry_planning_time", 5.0);	// s per OMPL attempt on a failed edge
+		const int retry_planning_attempts = static_cast<int>(this->getParameter<int64_t>("baseline_retry_attempts", 1));
+		const double refine_time_budget = this->getParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
+		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
+		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
+		{
+			object_gtsp_co_optimize::Settings refine_settings = settings;
+			refine_settings.method_switches.freeze_object = true;
+			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
+			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, object_rotation, home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
+			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
+			if (solution.placement_ik.num_reached < num_viewpoint)
+				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
+			// The path starts at the first viewpoint, as the final check.
+			const std::vector<Joints> tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
+			const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, object_rotation));
+			const std::vector<double> edges = PlanTourEdgeLengths(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, planning_time, planning_attempts, /*count_last_joint=*/false);
+			int num_failed = 0;
+			double planned_length = 0.0;
+			for (size_t k = 0; k < later_poses.size(); ++k)
+			{
+				if (k < edges.size() && edges[k] >= 0.0)
+				{
+					planned_length += edges[k];
+					continue;
+				}
+				const std::vector<double> retry = PlanTourEdgeLengths(this->shared_from_this(), model, scene, {later_poses[k]}, k == 0 ? tour_poses.front() : later_poses[k - 1], group_name, retry_planning_time, retry_planning_attempts, /*count_last_joint=*/false);
+				const bool retry_failed = retry.empty() || retry[0] < 0.0;
+				num_failed += retry_failed ? 1 : 0;
+				if (!retry_failed)
+					planned_length += retry[0];
+			}
+			return std::make_tuple(num_failed, solution.total_cost, planned_length, solution.num_reconfigurations);
+		};
+		bool has_plannable_tour = false;
+		double best_tour_cost = std::numeric_limits<double>::max();
+		double best_planned_length = -1.0;  // rad, of the kept refined tour
+		int best_reconfigurations = -1;
+		Eigen::Vector3d best_tour_position = best_solution.placement_ik.object_position;
+
 		cmaes::Cmaes search(best_solution.placement_ik.object_position, initial_step_size, static_cast<unsigned int>(random_seed), population_size);
 		int num_generations = 0;
 		while (rclcpp::ok() && GetElapsedSeconds() < time_budget)
@@ -101,16 +147,12 @@ public:
 			std::vector<object_gtsp_co_optimize::TourSolution> generation;
 			for (const Eigen::VectorXd& point : search.askGeneration())
 			{
-				if (GetElapsedSeconds() >= time_budget)
-					break;
 				std::vector<Joints> start_poses(viewpoints.size());
 				for (size_t viewpoint_index = 0; viewpoint_index < viewpoints.size(); ++viewpoint_index)
 					start_poses[viewpoint_index] = best_solution.placement_ik.ik_solutions[viewpoint_index].joints;
 				generation.push_back(optimizer.solveTourAtPosition(Eigen::Vector3d(point), start_poses, {}, best_solution.order));
 				++num_evaluations;
 			}
-			if (static_cast<int>(generation.size()) < search.getPopulationSize())
-				break;  // the budget ended mid-generation
 			std::sort(generation.begin(), generation.end(), IsBetterSolution);
 			// Told the clamped positions the candidates were scored at.
 			std::vector<Eigen::VectorXd> ranked_points;
@@ -121,11 +163,26 @@ public:
 			const bool improved = IsBetterSolution(generation.front(), best_solution);
 			if (improved)
 				best_solution = generation.front();
+			if (improved && best_solution.placement_ik.num_reached == num_viewpoint)
+			{
+				const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_solution.placement_ik.object_position);
+				const bool is_cheapest = num_failed_edges == 0 && tour_cost < best_tour_cost;
+				if (is_cheapest)
+				{
+					has_plannable_tour = true;
+					best_tour_cost = tour_cost;
+					best_planned_length = planned_length;
+					best_reconfigurations = num_reconfigurations;
+					best_tour_position = best_solution.placement_ik.object_position;
+				}
+				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.1f deg, %d reconfigurations (best plannable cost %.2f)%s", num_generations, num_failed_edges, tour_cost, planned_length * 180.0 / M_PI, num_reconfigurations, best_tour_cost, is_cheapest ? "  <-- kept" : "");
+			}
 			const Eigen::VectorXd& mean = search.getMean();
 			RCLCPP_INFO(this->get_logger(), "generation %d: best of generation reached %d/%d  gap sum %.4f m  reconfigurations %d  tour length %.2f  cost %.2f%s | mean abs (%.4f, %.4f, %.4f)  step %.4f m  %d evaluations  %.0f s", num_generations, generation.front().placement_ik.num_reached, num_viewpoint, generation.front().placement_ik.gap_sum, generation.front().num_reconfigurations, generation.front().tour_length, generation.front().total_cost, improved ? "  <-- new best" : "", mean(0), mean(1), mean(2), search.getStepSize(), num_evaluations, GetElapsedSeconds());
 		}
 		const double seconds = GetElapsedSeconds();
-		const bool all_reached = best_solution.placement_ik.num_reached == num_viewpoint;
+		// Success needs a refined tour that plans; the result is the kept tour's position.
+		const bool all_reached = has_plannable_tour;
 		this->logSolution("best", best_solution, num_viewpoint);
 		RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches %d/%d poses, %d generations, %d evaluations (%.1f s).", best_solution.placement_ik.object_position.x(), best_solution.placement_ik.object_position.y(), best_solution.placement_ik.object_position.z(), best_solution.placement_ik.num_reached, num_viewpoint, num_generations, num_evaluations, seconds);
 
@@ -134,9 +191,9 @@ public:
 		out["ok"] = all_reached;
 		out["num_reachable"] = best_solution.placement_ik.num_reached;
 		out["num_total"] = num_viewpoint;
-		out["x"] = best_solution.placement_ik.object_position.x();
-		out["y"] = best_solution.placement_ik.object_position.y();
-		out["z"] = best_solution.placement_ik.object_position.z();
+		out["x"] = best_tour_position.x();
+		out["y"] = best_tour_position.y();
+		out["z"] = best_tour_position.z();
 		out["gap_sum"] = best_solution.placement_ik.gap_sum;
 		out["straight_tour_cost"] = best_solution.tour_length;
 		out["reconfigurations"] = best_solution.num_reconfigurations;
@@ -144,6 +201,10 @@ public:
 		out["generations"] = num_generations;
 		out["evaluations"] = num_evaluations;
 		out["seconds"] = seconds;
+		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
+		out["has_refined_tour"] = has_plannable_tour;
+		out["refined_planned_length_deg"] = best_planned_length * 180.0 / M_PI;
+		out["refined_reconfigurations"] = best_reconfigurations;
 		std::ofstream(output_dir + "/cmaes_placement_result.json") << out;
 	}
 

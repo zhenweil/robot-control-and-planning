@@ -255,6 +255,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	return false;
 }
 
+// TODO: halve steps from 2 cm like KME on misses, instead of growing x1.5.
 // KME on reconfigurations: kept if none are lost and reconfigurations drop or free up.
 bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration)
 {

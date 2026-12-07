@@ -155,7 +155,7 @@ GeneratedViewpoints GenerateViewpoints(const Settings& settings)
 		candidates = RemoveFacesHiddenByTurntable(simplified_mesh, std::move(candidates), base_plane_height, settings.turntable_radius);
 	result.num_visible_candidates = static_cast<int>(candidates.size());
 
-	const std::vector<const ViewpointCandidate*> selected = GreedySelectViewpoints(simplified_mesh, candidates, settings.target_area_visibility);
+	const std::vector<const ViewpointCandidate*> selected = GreedySelectViewpoints(simplified_mesh, candidates, settings.target_area_visibility, settings.min_new_area);
 	result.area_visibility = ComputeAreaVisibility(simplified_mesh, selected);
 	for (const ViewpointCandidate* candidate : selected)
 	{

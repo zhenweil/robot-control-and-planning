@@ -85,7 +85,25 @@ public:
 		auto get_elapsed_seconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
-		const object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
+		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
+		// Optional: the descent again from the best spot with fresh IK, while it improves and time is left.
+		const bool restart_from_best = this->getParameter<bool>("co_restart_from_best", false);
+		while (restart_from_best && rclcpp::ok())
+		{
+			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
+			if (time_left < 1.0)
+				break;
+			object_gtsp_co_optimize::Settings restart_settings = settings;
+			restart_settings.descent_limits.time_budget = time_left;
+			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
+			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(solution.placement_ik.object_position);
+			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
+			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
+			RCLCPP_INFO(this->get_logger(), "restart from best: reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
+			if (!reaches_more && !cheaper)
+				break;
+			solution = restarted;
+		}
 		const double search_seconds = get_elapsed_seconds();
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;

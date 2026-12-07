@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates the viewpoints for each object (no reachability check) into a folder that survives a reboot.
-# Usage: src/object_placement_planning/scripts/generate_viewpoints.sh [bunny|bunny_0.8x|bunny_full|armadillo|armadillo_1.5x|all] [output_root]
+# Usage: src/object_placement_planning/scripts/generate_viewpoints.sh [bunny|bunny_0.8x|bunny_full|bunny_8cm|armadillo|armadillo_1.5x|armadillo_12cm|dragon_16cm|all] [output_root]
 set -eo pipefail
 
 WORKSPACE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -26,13 +26,16 @@ case "$OBJECT" in
 	bunny) generate bunny viewpoint_generator_stanford_bunny.yaml ;;
 	bunny_0.8x) generate bunny_0.8x viewpoint_generator_stanford_bunny_0.8x.yaml ;;
 	bunny_full) generate bunny_full viewpoint_generator_stanford_bunny_full.yaml ;;
+	bunny_8cm) generate bunny_8cm viewpoint_generator_stanford_bunny_8cm.yaml ;;
 	armadillo) generate armadillo viewpoint_generator_armadillo.yaml ;;
 	armadillo_1.5x) generate armadillo_1.5x viewpoint_generator_armadillo_1.5x.yaml ;;
+	armadillo_12cm) generate armadillo_12cm viewpoint_generator_armadillo_12cm.yaml ;;
+	dragon_16cm) generate dragon_16cm viewpoint_generator_dragon_16cm.yaml ;;
 	all)
 		generate bunny viewpoint_generator_stanford_bunny.yaml
 		generate armadillo viewpoint_generator_armadillo.yaml
 		;;
-	*) echo "unknown object: $OBJECT (bunny, bunny_0.8x, bunny_full, armadillo, armadillo_1.5x or all)" >&2; exit 1 ;;
+	*) echo "unknown object: $OBJECT (bunny, bunny_0.8x, bunny_full, bunny_8cm, armadillo, armadillo_1.5x, armadillo_12cm, dragon_16cm or all)" >&2; exit 1 ;;
 esac
 
 grep -h "selected" "$OUTPUT_ROOT"/*/generation.log

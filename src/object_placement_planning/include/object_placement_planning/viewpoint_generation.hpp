@@ -27,6 +27,7 @@ struct Settings
 	double angle_threshold_deg = 70.0;
 	int max_rays_per_view = 2000;
 	double target_area_visibility = 0.9;
+	double min_new_area = 0.0;  // fraction of the area: stop when the best view adds less; 0 = off
 	bool use_turntable = false;  // the object sits on a turntable (with a stand below) at its lowest z
 	double base_plane_tolerance = 0.002;  // m: faces this near the turntable top, facing down, are not covered
 	double turntable_radius = 0.075;  // m: same as the planning scene's turntable and stand

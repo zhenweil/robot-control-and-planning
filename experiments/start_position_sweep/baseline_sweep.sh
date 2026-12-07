@@ -83,8 +83,19 @@ worker() {
 			placement_reached="$(json_value "$result_json" num_reachable)/$(json_value "$result_json" num_total)"
 		fi
 		local reached="$placement_reached" failed_edges="" path_deg="" reconfigurations="" path_seconds="" path_log=""
+		# SGD and CMA-ES refine and plan their own tour: the result is final, no stage 2; no plannable tour is a failure.
+		if [ "$METHOD" = sgd_placement ] || [ "$METHOD" = cmaes_placement ]; then
+			local has_refined_tour=""; [ -n "$result_json" ] && has_refined_tour=$(json_value "$result_json" has_refined_tour)
+			path_seconds=0
+			if [ "$has_refined_tour" = "True" ]; then
+				failed_edges=0
+				path_deg=$(json_value "$result_json" refined_planned_length_deg)
+				reconfigurations=$(json_value "$result_json" refined_reconfigurations)
+			elif [ "$ok" = "True" ]; then
+				failed_edges=1
+			fi
 		# Stage 2: arm poses and tour at the frozen placement.
-		if [ "$ok" = "True" ]; then
+		elif [ "$ok" = "True" ]; then
 			local path_yaml=$WORK/path_$tag.yaml
 			sed -e "s/initial_x: .*/initial_x: $px/" -e "s/initial_y: .*/initial_y: $py/" -e "s/initial_z: .*/initial_z: $pz/" "$BASE" > "$path_yaml"
 			echo "    co_freeze_object: true" >> "$path_yaml"

@@ -441,7 +441,8 @@ std::vector<ViewpointCandidate> GenerateViewCandidates(
 std::vector<const ViewpointCandidate*> GreedySelectViewpoints(
 	const MeshData& mesh,
 	const std::vector<ViewpointCandidate>& candidates,
-	double target_area_visibility)
+	double target_area_visibility,
+	double min_new_area)
 {
 	const size_t n_faces = mesh.NumFaces();
 	std::vector<uint8_t> uncovered(n_faces, 1);
@@ -475,6 +476,9 @@ std::vector<const ViewpointCandidate*> GreedySelectViewpoints(
 		double new_area_ratio = best_gain_area / mesh.total_area;
 
 		if (current_visibility >= target_area_visibility)
+			break;
+		// Diminishing returns: the best view adds too little new area.
+		if (new_area_ratio < min_new_area)
 			break;
 
 		selected.push_back(best);
