@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -103,6 +104,26 @@ public:
 			if (!reaches_more && !cheaper)
 				break;
 			solution = restarted;
+		}
+		// Optional: descents from random spots near the best one while time is left, as SGD's restarts.
+		const double random_restart_radius = this->getParameter<double>("co_random_restart_radius", 0.0);  // m per axis; 0 = off
+		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
+		std::uniform_real_distribution<double> restart_offset(-random_restart_radius, random_restart_radius);
+		while (random_restart_radius > 0.0 && rclcpp::ok())
+		{
+			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
+			if (time_left < 1.0)
+				break;
+			const Eigen::Vector3d restart_spot = solution.placement_ik.object_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng));
+			object_gtsp_co_optimize::Settings restart_settings = settings;
+			restart_settings.descent_limits.time_budget = time_left;
+			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
+			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
+			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
+			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
+			RCLCPP_INFO(this->get_logger(), "random restart from abs (%.4f, %.4f, %.4f): reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
+			if (reaches_more || cheaper)
+				solution = restarted;
 		}
 		const double search_seconds = get_elapsed_seconds();
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
