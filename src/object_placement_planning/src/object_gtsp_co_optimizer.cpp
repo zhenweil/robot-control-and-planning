@@ -133,7 +133,6 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	const Eigen::Vector3d clamped_start = this->clampToSearchBox(start);
 	// Solve exact IK and closest IK, and run GTSP. 
 	TourSolution solution = this->solveTourAtPosition(clamped_start, std::vector<Joints>(this->viewpoints.size(), this->home_pose), {}, {});
-	double cpd_step_size = this->settings.step_sizes.initial_step;
 	double reconfiguration_step_size = this->settings.step_sizes.initial_step;
 	this->object_trail.assign(1, clamped_start);
 	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
@@ -155,8 +154,6 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
 		if (is_retrying_misses)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
-		if (switches.use_cpd && !object_frozen)
-			any_step_kept = this->runCpdStep(solution, cpd_step_size, iteration) || any_step_kept;
 		// A frozen object with misses keeps retrying their IK until the budget ends.
 		if (!any_step_kept && !is_retrying_misses)
 			break;
@@ -322,31 +319,6 @@ bool Optimizer::retryIkOfMisses(TourSolution& solution, int iteration)
 	return true;
 }
 
-// CPD: object step down the tour length, adding no reconfigurations and losing no viewpoint.
-bool Optimizer::runCpdStep(TourSolution& solution, double& object_step_size, int iteration)
-{
-	const Eigen::Vector3d direction = this->computeCpdDirection(solution);
-	if (direction.isZero())
-		return false;
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
-	{
-		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
-		const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
-		// CPD never gives up a reached viewpoint; reach belongs to KME.
-		const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
-		const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length * degrees_per_radian, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
-		if (!kept)
-			continue;
-		solution = tour_after_move;
-		this->recordObjectMove(solution, direction);
-		object_step_size = std::min(this->settings.step_sizes.max_step, object_step_size * 1.5);
-		return true;
-	}
-	object_step_size = this->settings.step_sizes.initial_step;
-	return false;
-}
-
 void Optimizer::recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction)
 {
 	this->object_trail.push_back(solution.placement_ik.object_position);
@@ -424,22 +396,6 @@ Eigen::Vector3d Optimizer::computeMoveTowardMisses(const PlacementIkSolutions& p
 	if (num_missed == 0)
 		return Eigen::Vector3d::Zero();
 	return move / num_missed;
-}
-
-// Unit object direction down the tour length; poses follow by IK.
-Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
-{
-	const std::vector<Eigen::VectorXd> length_gradients = this->computeTourLengthGradientPerViewpoint(solution.placement_ik, solution.order);
-	Eigen::Vector3d move = Eigen::Vector3d::Zero();
-	for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
-	{
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
-		const Eigen::MatrixXd joint_rate_per_object_move = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping).leftCols<3>();
-		move -= joint_rate_per_object_move.transpose() * length_gradients[viewpoint_index];
-	}
-	if (move.norm() <= 1e-12)
-		return Eigen::Vector3d::Zero();
-	return move.normalized();
 }
 
 // Self-motion slide per reached pose, down the tour length; largest is 1.

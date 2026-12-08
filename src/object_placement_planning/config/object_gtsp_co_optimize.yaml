@@ -57,7 +57,7 @@
     unreachable_time_penalty_sec: 50.0    # s added to the planned time for an edge that fails to plan
 
     # Descent
-    co_max_steps: 200                     # iterations of the one descent (each: reach step, IK in place, tour step)
+    co_max_steps: 200                     # iterations of the one descent (each: reach step, pose slides)
     co_max_line_search_tries: 4           # tries per sub-step (step halves on a failed try)
     co_initial_step: 0.02                 # m: first object move
     co_min_step: 0.001                    # m: below this the descent has settled
@@ -67,7 +67,6 @@
     co_max_gap_above_best_closest_ik_pose: 0.005  # m: closest poses this near the best gap are GTSP choices
 
     # Reach step: kept if it reaches more viewpoints, or as many with smaller gaps; else room-then-reach frees what blocks the misses.
-    # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
     co_room: true                         # room-then-reach: moves that free what blocks the misses (then, once all are reached, the reconfiguration edges as misses), steered off what blocks the reached ones
@@ -83,5 +82,4 @@
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
-    co_tour_object_move: true             # false: the object moves only for reach, never for the tour
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

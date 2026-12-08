@@ -1,6 +1,6 @@
 #pragma once
 // Object placement and coverage tour, optimized together in one descent.
-// Each iteration: reach step and KME, pose slides, then CPD.
+// Each iteration: reach step and KME, then pose slides.
 
 #include <set>
 #include <map>
@@ -84,7 +84,6 @@ struct DescentLimits
 struct MethodSwitches
 {
 	bool use_kme = true;  // KME on misses, then on reconfigurations
-	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
@@ -176,7 +175,6 @@ public:
 private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, double& reconfiguration_step_size, int iteration);
-	bool runCpdStep(TourSolution& solution, double& object_step_size, int iteration);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
@@ -192,7 +190,6 @@ private:
 	// Step directions
 	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
 	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
-	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
