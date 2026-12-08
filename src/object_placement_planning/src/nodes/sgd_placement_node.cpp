@@ -124,10 +124,8 @@ public:
 		const double learning_rate = this->GetParameter<double>("sgd_learning_rate", 0.02);	// m
 		const double beta1 = this->GetParameter<double>("sgd_beta1", 0.9);
 		const double beta2 = this->GetParameter<double>("sgd_beta2", 0.999);
-		const double restart_radius = this->GetParameter<double>("sgd_restart_radius", 0.1);	// m per axis around the best position
-		// Restarts sampled around where the last descent ended instead: a normal distribution, so nearer spots are likelier.
-		const bool restart_near_last = this->GetParameter<bool>("sgd_restart_near_last", false);
-		const double restart_sigma = this->GetParameter<double>("sgd_restart_sigma", 0.1);	// m per axis
+		// The same restart rule and setting as object_gtsp_co_optimize.
+		const double restart_radius = this->GetParameter<double>("co_random_restart_radius", 0.1);	// m from where the last descent ended
 		const double adam_epsilon = 1e-8;
 		// Tour at the solution: object_placement's names and defaults.
 		const int two_opt_rounds = static_cast<int>(this->GetParameter<int64_t>("gtsp_two_opt_rounds", 5));
@@ -140,7 +138,6 @@ public:
 		// Each all-reached spot is refined (frozen object) and planned; SGD keeps searching and keeps the cheapest plannable tour.
 		const bool require_plannable_tour = this->GetParameter<bool>("sgd_require_plannable_tour", true);
 		const double refine_time_budget = this->GetParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
-		const bool refine_flip = this->GetParameter<bool>("baseline_refine_flip", false);	// flipped arm shapes as GTSP choices in the refinement
 		// false: as published, stop at the first all-reached spot; its refined tour plans or the run fails.
 		const bool keep_searching = this->GetParameter<bool>("sgd_keep_searching", true);
 		const double retry_planning_time = this->GetParameter<double>("baseline_retry_planning_time", 5.0);	// s per OMPL attempt on a failed edge
@@ -218,20 +215,7 @@ public:
 		};
 
 		std::mt19937 rng(static_cast<unsigned int>(seed));
-		std::uniform_real_distribution<double> restart_offset(-restart_radius, restart_radius);
-		std::normal_distribution<double> normal_offset(0.0, restart_sigma);
-		// A restart spot near `center`, resampled until inside the box (clamped if that keeps failing).
-		auto SampleNear = [&](const Eigen::Vector3d& center)
-		{
-			Eigen::Vector3d sample = center;
-			for (int tries = 0; tries < 100; ++tries)
-			{
-				sample = center + Eigen::Vector3d(normal_offset(rng), normal_offset(rng), normal_offset(rng));
-				if ((sample.array() >= lo.array()).all() && (sample.array() <= hi.array()).all())
-					return sample;
-			}
-			return Eigen::Vector3d(sample.cwiseMax(lo).cwiseMin(hi));
-		};
+		std::normal_distribution<double> restart_direction(0.0, 1.0);	// three of these give a uniform direction
 		const auto start_time = std::chrono::steady_clock::now();
 		auto GetElapsedSeconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		// Tour edges at `position` that fail to plan after the frozen-object refinement (as the baselines' path stage).
@@ -244,7 +228,6 @@ public:
 		{
 			object_gtsp_co_optimize::Settings refine_settings = base_settings;
 			refine_settings.method_switches.freeze_object = true;
-			refine_settings.method_switches.use_flip = refine_flip;
 			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
@@ -291,9 +274,9 @@ public:
 		Eigen::Vector3d unplannable_fallback_position = Eigen::Vector3d::Zero();
 		while (!all_reached && !stop_search && rclcpp::ok() && GetElapsedSeconds() < time_budget)
 		{
-			// The first descent starts at the given start (as object_placement), later ones at a random offset from the best position
-			// (or near where the last descent ended).
-			Eigen::Vector3d position = restart == 0 ? start.cwiseMax(lo).cwiseMin(hi) : restart_near_last ? SampleNear(last_position) : Eigen::Vector3d(Eigen::Vector3d(best_position + Eigen::Vector3d(restart_offset(rng), restart_offset(rng), restart_offset(rng))).cwiseMax(lo).cwiseMin(hi));
+			// The first descent starts at the given start, later ones a fixed distance from where the last one ended.
+			Eigen::Vector3d position = restart == 0 ? start : Eigen::Vector3d(last_position + restart_radius * Eigen::Vector3d(restart_direction(rng), restart_direction(rng), restart_direction(rng)).normalized());
+			position = position.cwiseMax(lo).cwiseMin(hi);
 			std::vector<Joints> seeds(viewpoints.size(), home);
 			Eigen::Vector3d first_moment = Eigen::Vector3d::Zero(), second_moment = Eigen::Vector3d::Zero();
 			for (int step_index = 1; step_index <= max_steps && rclcpp::ok() && GetElapsedSeconds() < time_budget; ++step_index)
@@ -379,7 +362,6 @@ public:
 		{
 			object_gtsp_co_optimize::Settings cause_settings = base_settings;
 			cause_settings.method_switches.freeze_object = true;
-			cause_settings.method_switches.use_flip = refine_flip;
 			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, cause_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			cause_checker.logReconfigurationCauses(kept_refined_solution);
 		}

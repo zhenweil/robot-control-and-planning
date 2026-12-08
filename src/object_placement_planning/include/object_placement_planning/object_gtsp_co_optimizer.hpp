@@ -78,6 +78,8 @@ struct DescentLimits
 	Eigen::Vector3d search_box_upper_bound = Eigen::Vector3d::Zero();  // abs, m
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
+	int stop_after_iterations = 2;  // all reached: stop if the best cost barely dropped over these; 0 = off
+	double stop_min_gain = 0.01;  // share of the cost that counts as a drop
 };
 
 // Method parts that can be switched off for ablations.
@@ -90,13 +92,12 @@ struct MethodSwitches
 	bool use_flip = true;  // GTSP also gets each reached pose's flipped arm shapes
 };
 
-// Cost terms and the KME keep rule.
+// Cost terms.
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
 	double reconfiguration_cost = 2.0;  // per reconfiguration
 	double blocked_edge_charge = 4.0;  // x edge length when home gives no free detour; 0 = off
-	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 };
 
 // Object step and pose slide sizes.
@@ -106,7 +107,7 @@ struct StepSizes
 	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
-	int max_line_search_tries = 4;  // halvings per step
+	int max_line_search_tries = 2;  // halvings per step
 	double initial_slide_scale_deg = 17.18873;  // first-try scale on the normalized pose slides
 	double slide_joint_margin_deg = 2.86479;  // kept from each joint limit
 };
@@ -221,7 +222,7 @@ private:
 	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
 	std::vector<std::pair<size_t, double>> getBlockedEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
@@ -267,6 +268,11 @@ private:
 
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
+	std::vector<std::vector<Joints>> extra_ik_cache;  // per viewpoint: IK from the reference postures
+	std::vector<char> is_extra_ik_cached;  // char, not bool: written from several threads
+	Eigen::Vector3d extra_ik_cache_position = Eigen::Vector3d::Zero();
+	double seconds_replanning = 0.0;  // GTSP replans in total, for the timing log
+	double seconds_collecting_gtsp_poses = 0.0;  // the IK part of those
 	bool log_straight_path_failures = false;  // diagnostic: say why a straight camera path fails
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	std::set<std::pair<std::string, int>> published_marker_keys;

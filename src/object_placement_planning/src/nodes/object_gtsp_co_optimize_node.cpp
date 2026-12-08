@@ -87,17 +87,17 @@ public:
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
-		// Optional: descents from random spots near where the last one finished, while time is left.
-		const double random_restart_radius = this->getParameter<double>("co_random_restart_radius", 0.0);  // m per axis; 0 = off
+		// Optional: descents from spots a fixed distance, in a random direction, from where the last one finished.
+		const double random_restart_radius = this->getParameter<double>("co_random_restart_radius", 0.0);  // m from the last end; 0 = off
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
-		std::uniform_real_distribution<double> restart_offset(-random_restart_radius, random_restart_radius);
+		std::normal_distribution<double> restart_direction(0.0, 1.0);  // three of these give a uniform direction
 		Eigen::Vector3d last_end_position = optimizer.getLastObjectPosition();
 		while (random_restart_radius > 0.0 && rclcpp::ok())
 		{
 			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
 				break;
-			const Eigen::Vector3d restart_spot = last_end_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng));
+			const Eigen::Vector3d restart_spot = last_end_position + random_restart_radius * Eigen::Vector3d(restart_direction(restart_rng), restart_direction(restart_rng), restart_direction(restart_rng)).normalized();
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);

@@ -59,6 +59,8 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	limits.search_box_upper_bound = Eigen::Vector3d(GetParameter<double>(node, "x_max", 0.6), GetParameter<double>(node, "y_max", 0.6), GetParameter<double>(node, "z_max", 0.2));
 	limits.time_budget = GetParameter<double>(node, "co_time_budget_sec", 300.0);
 	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
+	limits.stop_after_iterations = GetIntParameter(node, "co_stop_after_iterations", 2);
+	limits.stop_min_gain = GetParameter<double>(node, "co_stop_min_gain", 0.01);
 	return limits;
 }
 
@@ -77,7 +79,6 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
-	weights.allowed_reach_loss = GetParameter<double>(node, "co_allowed_reach_loss", 0.15);
 	weights.reconfiguration_cost = GetParameter<double>(node, "co_reconfiguration_cost", 2.0);
 	weights.blocked_edge_charge = GetParameter<double>(node, "co_blocked_edge_charge", 4.0);
 	return weights;
@@ -86,7 +87,7 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 StepSizes ReadStepSizes(rclcpp::Node& node)
 {
 	StepSizes steps;
-	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
+	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 2);
 	steps.initial_step = GetParameter<double>(node, "co_initial_step", 0.02);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
 	steps.max_step = GetParameter<double>(node, "co_max_step", 0.05);

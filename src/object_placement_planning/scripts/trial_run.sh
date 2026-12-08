@@ -22,10 +22,9 @@ declare -A MESHES=(
 MESH_FILE=${MESHES[$OBJECT]}
 [ -z "$MESH_FILE" ] && { echo "unknown object: $OBJECT (${!MESHES[*]})" >&2; exit 1; }
 
-# Base config with the start spot set and the restarts on.
+# Base config with the start spot set.
 PARAMS=$(mktemp /tmp/trial_run_XXXX.yaml)
 sed -e "s/^\(    initial_x:\) *[-0-9.]*/\1 $X/" -e "s/^\(    initial_y:\) *[-0-9.]*/\1 $Y/" -e "s/^\(    initial_z:\) *[-0-9.]*/\1 $Z/" "$WORKSPACE/src/object_placement_planning/config/object_gtsp_co_optimize.yaml" > "$PARAMS"
-printf '    co_random_restart_radius: 0.1\n' >> "$PARAMS"
 
 echo "robot=$ROBOT start abs ($X, $Y, $Z) object=$OBJECT seed=$SEED budget=${BUDGET}s params=$PARAMS"
 ros2 launch object_placement_planning object_gtsp_co_optimize.launch.py \
