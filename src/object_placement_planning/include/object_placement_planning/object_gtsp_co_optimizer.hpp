@@ -87,6 +87,8 @@ struct MethodSwitches
 	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
+	bool use_slide = true;  // pose slides along self-motion
+	bool use_flip = false;  // GTSP also gets each reached pose's flipped arm shapes (SGD only)
 };
 
 // Cost terms and the KME keep rule.
@@ -160,6 +162,8 @@ public:
 
 	// The one descent from start (abs, clamped to the search box).
 	TourSolution runDescent(const Eigen::Vector3d& start);
+	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
+	void logReconfigurationCauses(const TourSolution& solution);
 
 	const std::vector<int>& getCountedJoints() const;
 	const joint_travel::EdgeWeights& getEdgeWeights() const;

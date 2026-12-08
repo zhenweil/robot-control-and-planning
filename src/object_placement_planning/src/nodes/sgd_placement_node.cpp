@@ -140,6 +140,7 @@ public:
 		// Each all-reached spot is refined (frozen object) and planned; SGD keeps searching and keeps the cheapest plannable tour.
 		const bool require_plannable_tour = this->GetParameter<bool>("sgd_require_plannable_tour", true);
 		const double refine_time_budget = this->GetParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
+		const bool refine_flip = this->GetParameter<bool>("baseline_refine_flip", false);	// flipped arm shapes as GTSP choices in the refinement
 		// false: as published, stop at the first all-reached spot; its refined tour plans or the run fails.
 		const bool keep_searching = this->GetParameter<bool>("sgd_keep_searching", true);
 		const double retry_planning_time = this->GetParameter<double>("baseline_retry_planning_time", 5.0);	// s per OMPL attempt on a failed edge
@@ -235,14 +236,19 @@ public:
 		auto GetElapsedSeconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		// Tour edges at `position` that fail to plan after the frozen-object refinement (as the baselines' path stage).
 		const object_gtsp_co_optimize::Settings base_settings = object_gtsp_co_optimize::ReadSettings(*this);
+		// Diagnostic: the latest and the kept refined tours, for the reconfiguration cause log.
+		object_gtsp_co_optimize::TourSolution latest_refined_solution;
+		object_gtsp_co_optimize::TourSolution kept_refined_solution;
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
 			object_gtsp_co_optimize::Settings refine_settings = base_settings;
 			refine_settings.method_switches.freeze_object = true;
+			refine_settings.method_switches.use_flip = refine_flip;
 			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
+			latest_refined_solution = solution;
 			if (solution.placement_ik.num_reached < num_viewpoint)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// The path starts at the first viewpoint, as the final check.
@@ -317,6 +323,7 @@ public:
 						if (is_cheapest)
 						{
 							has_plannable_tour = true;
+							kept_refined_solution = latest_refined_solution;
 							best_tour_cost = tour_cost;
 							best_planned_length = planned_length;
 							best_reconfigurations = num_reconfigurations;
@@ -368,6 +375,14 @@ public:
 			best_position = unplannable_fallback_position;
 		}
 		const double search_seconds = GetElapsedSeconds();
+		if (has_plannable_tour)
+		{
+			object_gtsp_co_optimize::Settings cause_settings = base_settings;
+			cause_settings.method_switches.freeze_object = true;
+			cause_settings.method_switches.use_flip = refine_flip;
+			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, cause_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
+			cause_checker.logReconfigurationCauses(kept_refined_solution);
+		}
 
 		// Tour at the result: GTSP over the exact poses, OMPL-planned travel once all are reached.
 		std::vector<std::vector<Joints>> exact_poses(viewpoints.size());

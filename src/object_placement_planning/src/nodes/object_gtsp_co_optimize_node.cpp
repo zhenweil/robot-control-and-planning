@@ -136,6 +136,8 @@ public:
 		const double seconds = get_elapsed_seconds();
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_tour.length * degrees_per_radian, planned_tour.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_tour.time, seconds);
+		if (all_reached)
+			optimizer.logReconfigurationCauses(solution);
 		else
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s).", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds);
 
@@ -238,6 +240,7 @@ private:
 		return edge_values;
 	}
 
+	// TODO: also count reconfigurations on the planned OMPL path (large joint swings).
 	// Planned length and time of the tour; a failed edge is penalized.
 	PlannedTour planTour(const std::vector<Joints>& tour_poses, const std::vector<int>& counted_joints, const joint_travel::EdgeWeights& edge_weights)
 	{
