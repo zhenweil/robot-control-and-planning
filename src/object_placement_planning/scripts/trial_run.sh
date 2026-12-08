@@ -1,5 +1,5 @@
 #!/bin/bash
-# One trial of the co-optimize method (restart-from-best + random restarts), with RViz.
+# One trial of the co-optimize method (random restarts near where the last descent finished), with RViz.
 # Usage: src/object_placement_planning/scripts/trial_run.sh [robot] [x y z] [object]
 #   robot: ur5e (default) or xarm7; x y z: start, abs (base frame), default 0.283 0.0 0.308
 #   object: viewpoint set under experiments/viewpoints, default armadillo_original
@@ -25,7 +25,7 @@ MESH_FILE=${MESHES[$OBJECT]}
 # Base config with the start spot set and the restarts on.
 PARAMS=$(mktemp /tmp/trial_run_XXXX.yaml)
 sed -e "s/^\(    initial_x:\) *[-0-9.]*/\1 $X/" -e "s/^\(    initial_y:\) *[-0-9.]*/\1 $Y/" -e "s/^\(    initial_z:\) *[-0-9.]*/\1 $Z/" "$WORKSPACE/src/object_placement_planning/config/object_gtsp_co_optimize.yaml" > "$PARAMS"
-printf '    co_restart_from_best: true\n    co_random_restart_radius: 0.1\n' >> "$PARAMS"
+printf '    co_random_restart_radius: 0.1\n' >> "$PARAMS"
 
 echo "robot=$ROBOT start abs ($X, $Y, $Z) object=$OBJECT seed=$SEED budget=${BUDGET}s params=$PARAMS"
 ros2 launch object_placement_planning object_gtsp_co_optimize.launch.py \

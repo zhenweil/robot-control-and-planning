@@ -60,14 +60,16 @@
     co_max_steps: 200                     # iterations of the one descent (each: reach step, pose slides)
     co_max_line_search_tries: 4           # tries per sub-step (step halves on a failed try)
     co_initial_step: 0.02                 # m: first object move
+    co_min_step: 0.001                    # m: below this the descent has settled
+    co_max_step: 0.05                     # m: largest object move
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
     co_max_gap_above_best_closest_ik_pose: 0.005  # m: closest poses this near the best gap are GTSP choices
 
-    # Reach step: kept if no fewer viewpoints are reached. KME: kept if misses + reconfigurations drop, or stay equal with more margin.
+    # Reach step: kept if it reaches more viewpoints, or as many with smaller gaps; else room-then-reach frees what blocks the misses.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
-    co_room: true                         # KME: moves that free the margins of misses and reconfigurations together, steered off what blocks the reached ones
+    co_room: true                         # room-then-reach: moves that free what blocks the misses (then, once all are reached, the reconfiguration edges as misses), steered off what blocks the reached ones
     co_allowed_reach_loss: 0.10           # share of the reached viewpoints a room-then-reach move may lose
 
     # Reconfigurations

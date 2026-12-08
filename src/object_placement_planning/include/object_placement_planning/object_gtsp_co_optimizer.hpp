@@ -83,7 +83,7 @@ struct DescentLimits
 // Method parts that can be switched off for ablations.
 struct MethodSwitches
 {
-	bool use_kme = true;  // KME on misses and reconfigurations together
+	bool use_kme = true;  // KME on misses, then on reconfigurations
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
@@ -102,6 +102,8 @@ struct CostWeights
 // Object step and pose slide sizes.
 struct StepSizes
 {
+	double max_step = 0.05;  // m
+	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
@@ -159,6 +161,8 @@ public:
 
 	// The one descent from start (abs, clamped to the search box).
 	TourSolution runDescent(const Eigen::Vector3d& start);
+	// Where the last descent finished (abs); its best tour may be elsewhere.
+	Eigen::Vector3d getLastObjectPosition() const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
 	void logReconfigurationCauses(const TourSolution& solution);
 
@@ -172,10 +176,11 @@ public:
 
 private:
 	// Descent steps
-	bool runKmeReachStep(TourSolution& solution, int iteration);
+	bool runKmeReachStep(TourSolution& solution, double& reconfiguration_step_size, int iteration);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMargins(TourSolution& solution, const Eigen::Vector3d& kept_reach_direction, int iteration);
+	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
+	bool expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
@@ -196,8 +201,7 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfStuckPoses(const TourSolution& solution, const std::vector<size_t>& reconfiguration_edges, const std::vector<Joints>& stuck_poses, const Eigen::Vector3d& object_move, double blocking_multiple);
-	std::vector<size_t> getReconfigurationEdgesBetweenReached(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* stuck_poses = nullptr);
+	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, const Eigen::Vector3d& object_move, double blocking_multiple);
 	Joints carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	std::vector<Joints> getFlippedArmShapes(const Joints& pose) const;
 	Eigen::MatrixXd getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const;
