@@ -225,6 +225,8 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
 		moved = this->expandMarginsOfReconfigurations(solution, iteration) || moved;
+	if (switches.use_reconfiguration_slide && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
+		moved = this->runReconfigurationSlideStep(solution, iteration) || moved;
 	return moved;
 }
 
@@ -348,6 +350,51 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 			continue;
 		solution = tour_after_slide;
 		return true;
+	}
+	return false;
+}
+
+// Swings the elbow (self-motion) of the poses at both ends of every reconfiguration edge, both ways; kept if the cost drops.
+// Lives in the object-moving step, so the frozen-object refinement of the baseline never runs it. Needs a redundant arm.
+bool Optimizer::runReconfigurationSlideStep(TourSolution& solution, int iteration)
+{
+	std::vector<Eigen::VectorXd> slides(this->viewpoints.size());
+	bool has_slide = false;
+	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
+	{
+		for (size_t end_position : {tour_position - 1, tour_position})
+		{
+			const size_t viewpoint_index = static_cast<size_t>(solution.order[end_position]);
+			if (!solution.placement_ik.is_reached[viewpoint_index])
+				continue;
+			const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
+			const Eigen::MatrixXd projector = GetSelfMotionProjector(jacobian);
+			Eigen::Index widest_column = 0;
+			const double widest_norm = projector.colwise().norm().maxCoeff(&widest_column);
+			if (widest_norm < 1e-6)
+				continue;
+			slides[viewpoint_index] = projector.col(widest_column) / widest_norm;
+			has_slide = true;
+		}
+	}
+	double slide_scale = this->settings.step_sizes.initial_slide_scale_deg * radians_per_degree;
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && has_slide; ++attempt, slide_scale *= 0.5)
+	{
+		for (const double sign : {1.0, -1.0})
+		{
+			std::vector<Eigen::VectorXd> signed_slides = slides;
+			for (Eigen::VectorXd& slide : signed_slides)
+				slide *= sign;
+			TourSolution tour_after_slide = solution;
+			tour_after_slide.placement_ik = this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, signed_slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik);
+			tour_after_slide = this->refinePosesAndScore(tour_after_slide);
+			const bool kept = tour_after_slide.placement_ik.num_reached >= solution.placement_ik.num_reached && tour_after_slide.total_cost < solution.total_cost - this->settings.step_sizes.min_slide_gain;
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration slide: scale %.2f deg  direction %+.0f  reached %d/%zu  reconfigurations %d vs %d  blocked edges %d  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, sign, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, solution.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
+			if (!kept)
+				continue;
+			solution = tour_after_slide;
+			return true;
+		}
 	}
 	return false;
 }

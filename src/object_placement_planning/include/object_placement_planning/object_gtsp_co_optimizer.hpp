@@ -91,6 +91,7 @@ struct MethodSwitches
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
+	bool use_reconfiguration_slide = false;  // 7-DOF: the object-moving step also swings the elbow at the ends of reconfiguration edges
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
@@ -184,6 +185,7 @@ private:
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
+	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position

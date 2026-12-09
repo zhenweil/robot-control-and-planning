@@ -82,6 +82,7 @@
 
     # Pose slides (tour length + joint room)
     co_slide: true                        # each step also slides poses along their self-motion
+    co_reconfiguration_slide: true        # 7-DOF: after the room move, also swing the elbow at the ends of reconfiguration edges (self-motion slide); kept if the cost drops
     co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
