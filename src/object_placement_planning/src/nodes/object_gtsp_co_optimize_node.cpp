@@ -114,7 +114,8 @@ public:
 			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
 				break;
-			const Eigen::Vector3d restart_spot = solution.placement_ik.object_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng));
+			// Capped to the search box, so the logged spot is where the descent really starts.
+			const Eigen::Vector3d restart_spot = Eigen::Vector3d(solution.placement_ik.object_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng))).cwiseMax(settings.descent_limits.search_box_lower_bound).cwiseMin(settings.descent_limits.search_box_upper_bound);
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
@@ -230,6 +231,8 @@ private:
 		this->start_position = Eigen::Vector3d(this->getParameter<double>("initial_x", 0.5), this->getParameter<double>("initial_y", 0.0), this->getParameter<double>("initial_z", 0.15));
 		this->planning_time = this->getParameter<double>("real_cost_planning_time", 0.5);
 		this->planning_attempts = static_cast<int>(this->getParameter<int64_t>("real_cost_attempts", 3));
+		this->retry_planning_time = this->getParameter<double>("co_retry_planning_time", 5.0);
+		this->retry_planning_attempts = static_cast<int>(this->getParameter<int64_t>("co_retry_attempts", 1));
 		this->unreachable_length_penalty = this->getParameter<double>("unreachable_length_penalty_deg", 2864.789) * M_PI / 180.0;
 		this->unreachable_time_penalty = this->getParameter<double>("unreachable_time_penalty_sec", 50.0);
 		this->keep_alive = this->getParameter<bool>("keep_alive", false);  // keep republishing markers for RViz
@@ -238,7 +241,7 @@ private:
 		this->execution_planning_attempts = static_cast<int>(this->getParameter<int64_t>("execution_planning_attempts", 5));
 	}
 
-	// Plans every edge; a failed edge is retried with the execution budget.
+	// Plans every edge; a failed edge is retried once with the longer retry budget, as the SGD baseline does.
 	std::vector<double> planEdgesWithRetry(const Joints& first_pose, const std::vector<Joints>& later_poses, const EdgePlanner& plan_edges)
 	{
 		std::vector<double> edge_values = plan_edges(later_poses, first_pose, this->planning_time, this->planning_attempts);
@@ -247,7 +250,7 @@ private:
 			if (edge_values[edge_index] >= 0.0)
 				continue;
 			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];
-			const std::vector<double> retry = plan_edges({later_poses[edge_index]}, start_pose, this->execution_planning_time, this->execution_planning_attempts);
+			const std::vector<double> retry = plan_edges({later_poses[edge_index]}, start_pose, this->retry_planning_time, this->retry_planning_attempts);
 			if (!retry.empty())
 				edge_values[edge_index] = retry[0];
 		}
@@ -317,6 +320,8 @@ private:
 	Eigen::Vector3d start_position = Eigen::Vector3d::Zero();  // abs
 	double planning_time = 0.5;  // s per OMPL attempt
 	int planning_attempts = 3;
+	double retry_planning_time = 5.0;  // s per OMPL attempt on an edge that failed the first pass
+	int retry_planning_attempts = 1;
 	double unreachable_length_penalty = 50.0;  // rad per failed edge
 	double unreachable_time_penalty = 50.0;  // s per failed edge
 	bool keep_alive = false;

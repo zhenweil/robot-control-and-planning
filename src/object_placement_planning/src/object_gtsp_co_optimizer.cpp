@@ -228,7 +228,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	return moved;
 }
 
-// Object step along the mean miss error; kept if no fewer are reached.
+// Object step along the mean miss error; kept if more are reached, or as many with the gap sum not larger.
 bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration)
 {
 	const Eigen::Vector3d reach_move = this->computeMoveTowardMisses(solution.placement_ik);
@@ -243,7 +243,9 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= this->settings.step_sizes.min_step; ++attempt, step *= 0.5)
 	{
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
-		const bool kept = all_viewpoint_ik_after_move.num_reached >= solution.placement_ik.num_reached;
+		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
+		const bool same_reach_gaps_not_larger = all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached && all_viewpoint_ik_after_move.gap_sum <= solution.placement_ik.gap_sum;
+		const bool kept = reaches_more || same_reach_gaps_not_larger;
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m vs %.4f%s", iteration, step, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -363,28 +365,56 @@ bool Optimizer::retryIkOfMisses(TourSolution& solution, int iteration)
 	return true;
 }
 
-// CPD: object step down the tour length, adding no reconfigurations and losing no viewpoint.
+// CPD: one object step down the tour length, no line search. The direction drops the part against the last kept move, the
+// step comes from a parabola through the carried-pose tour length, and the single solve is kept if it adds no reconfiguration,
+// loses no viewpoint and lowers the cost.
 bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 {
-	double object_step_size = this->settings.step_sizes.initial_step;
-	const Eigen::Vector3d direction = this->computeCpdDirection(solution);
+	const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeCpdDirection(solution));
 	if (direction.isZero())
 		return false;
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
+	const double object_step_size = this->computeCpdStepSize(solution, direction);
+	if (object_step_size <= 0.0)
+		return false;
+	const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
+	const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
+	// CPD never gives up a reached viewpoint; reach belongs to KME.
+	const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
+	const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
+	RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length * degrees_per_radian, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
+	if (!kept)
+		return false;
+	solution = tour_after_move;
+	this->recordObjectMove(solution, direction);
+	return true;
+}
+
+// Object step along a direction from a parabola through the joint travel of the carried poses at three small moves; zero if
+// no gain is predicted. Joint arithmetic only: no IK, no collision checks.
+double Optimizer::computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction)
+{
+	const double probe = 0.25 * this->settings.step_sizes.initial_step;
+	const auto get_carried_travel = [&](double distance)
 	{
-		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
-		const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
-		// CPD never gives up a reached viewpoint; reach belongs to KME.
-		const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
-		const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length * degrees_per_radian, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
-		if (!kept)
-			continue;
-		solution = tour_after_move;
-		this->recordObjectMove(solution, direction);
-		return true;
-	}
-	return false;
+		const std::vector<Joints> carried_poses = this->carryPoses(solution.placement_ik, distance * direction);
+		std::vector<Joints> tour_poses;
+		for (int viewpoint : solution.order)
+			tour_poses.push_back(carried_poses[static_cast<size_t>(viewpoint)]);
+		return joint_travel::TravelCost(tour_poses, this->settings.tour_settings.edge_weights, this->counted_joints);
+	};
+	const double travel_here = get_carried_travel(0.0);
+	const double travel_near = get_carried_travel(probe);
+	const double travel_far = get_carried_travel(2.0 * probe);
+	const double slope = (-3.0 * travel_here + 4.0 * travel_near - travel_far) / (2.0 * probe);
+	const double curvature = (travel_far - 2.0 * travel_near + travel_here) / (probe * probe);
+	if (slope >= 0.0)
+		return 0.0;
+	if (curvature <= 0.0)
+		return this->settings.step_sizes.initial_step;
+	const double minimum_step = -slope / curvature;
+	if (minimum_step < this->settings.step_sizes.min_step)
+		return 0.0;
+	return std::min(minimum_step, this->settings.step_sizes.initial_step);
 }
 
 // The part of a move direction that does not point against the last kept move; zero if less than smallest_kept_share is left.

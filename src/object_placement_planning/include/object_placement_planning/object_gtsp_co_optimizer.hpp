@@ -178,6 +178,7 @@ private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, int iteration);
 	bool runCpdStep(TourSolution& solution, int iteration);
+	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);

@@ -52,6 +52,10 @@
     # Final check of the result (measures only, changes nothing): planned length, and time for reference
     real_cost_planning_time: 0.5          # s per OMPL attempt on an edge
     real_cost_attempts: 3                 # OMPL attempts per edge; the shortest (fastest for time) is kept
+    co_retry_planning_time: 5.0           # s per OMPL attempt on an edge that failed the first pass (SGD: baseline_retry_planning_time)
+    co_retry_attempts: 1                  # OMPL attempts on such an edge (SGD: baseline_retry_attempts)
+    baseline_retry_planning_time: 5.0     # SGD baseline, same retry as co_retry_planning_time
+    baseline_retry_attempts: 1            # SGD baseline, same retry as co_retry_attempts
     unreachable_length_penalty_deg: 2864.789  # deg added to the planned length for an edge that fails to plan
     unreachable_time_penalty_sec: 50.0    # s added to the planned time for an edge that fails to plan
 
@@ -85,4 +89,7 @@
 
     # Ablation switches
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour
+    co_restart_from_best: true            # descent again from the best spot with fresh IK while it improves
+    co_random_restart_radius: 0.15        # m per axis: random restarts around the best spot until the budget ends (0 = off); capped to the search box
+    sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_random_restart_radius
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)
