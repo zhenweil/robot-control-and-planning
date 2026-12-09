@@ -201,7 +201,10 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, double& reconfiguration_
 	// Reach and KME change IK only; the tour is scored once here.
 	if (moved)
 	{
-		solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
+		// Viewpoint order only once all are reached; before, score the old order.
+		solution = this->refinePosesAndScore(solution);
+		if (this->isAllReached(solution.placement_ik))
+			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)

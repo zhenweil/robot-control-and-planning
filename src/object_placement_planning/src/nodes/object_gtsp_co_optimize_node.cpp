@@ -131,7 +131,10 @@ public:
 
 		const std::vector<Joints> tour_poses = optimizer.getPosesInTourOrder(solution.placement_ik, solution.order);
 		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, this->object_rotation));
-		const PlannedTour planned_tour = this->planTour(tour_poses, optimizer.getCountedJoints(), optimizer.getEdgeWeights());
+		// A tour that misses viewpoints is a failure: skip the slow OMPL planning.
+		PlannedTour planned_tour;
+		if (all_reached)
+			planned_tour = this->planTour(tour_poses, optimizer.getCountedJoints(), optimizer.getEdgeWeights());
 		const double smallest_margin = optimizer.computeSmallestJointMargin(tour_poses);
 		const double seconds = get_elapsed_seconds();
 		if (all_reached)
