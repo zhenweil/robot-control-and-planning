@@ -140,6 +140,9 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	this->logTourSolution("start", solution);
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool object_frozen = switches.freeze_object;
+	std::vector<double> best_costs;  // per iteration since all were reached
+	int most_reached = solution.placement_ik.num_reached;
+	int iterations_without_more_reached = 0;
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
 	{
 		bool any_step_kept = false; // If there is nothing left to improve, stop iteration.
@@ -160,6 +163,25 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 		// A frozen object with misses keeps retrying their IK until the budget ends.
 		if (!any_step_kept && !is_retrying_misses)
 			break;
+		const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
+		iterations_without_more_reached = solution.placement_ik.num_reached > most_reached ? 0 : iterations_without_more_reached + 1;
+		most_reached = std::max(most_reached, solution.placement_ik.num_reached);
+		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(solution.placement_ik) && iterations_without_more_reached >= reach_window)
+		{
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; descent stops", iteration, reach_window);
+			break;
+		}
+		const int window = this->settings.descent_limits.stop_after_iterations;
+		if (window <= 0 || switches.freeze_object || !this->isAllReached(solution.placement_ik))
+			continue;
+		best_costs.push_back(best_costs.empty() ? solution.total_cost : std::min(best_costs.back(), solution.total_cost));
+		if (static_cast<int>(best_costs.size()) <= window)
+			continue;
+		const double earlier_cost = best_costs[best_costs.size() - 1 - static_cast<size_t>(window)];
+		if (earlier_cost - best_costs.back() >= this->settings.descent_limits.stop_min_gain * earlier_cost)
+			continue;
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d: little gain over %d iterations; descent stops", iteration, window);
+		break;
 	}
 	this->logTourSolution("end", solution);
 	this->logMissedViewpoints(solution.placement_ik);
@@ -967,7 +989,7 @@ uint32_t Optimizer::getRandomIkSeed(const Eigen::Vector3d& object_position, size
 // GTSP over each viewpoint's IK pose candidates, re-solved with blocked and reconfiguration edges charged.
 std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
-	const std::vector<std::vector<Joints>> ik_pose_candidates = this->collectIkPoseCandidatesPerViewpointForGtsp(placement_ik, order);
+	const std::vector<std::vector<Joints>> ik_pose_candidates = this->collectIkPoseCandidatesPerViewpointForGtsp(placement_ik);
 	const TourSettings& tour_settings = this->settings.tour_settings;
 	gtsp::Solver solver(ik_pose_candidates, this->home_pose, tour_settings.edge_weights, tour_settings.two_opt_rounds);
 	solver.SetTravelJoints(this->counted_joints);
@@ -1027,7 +1049,7 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 }
 
 // Per viewpoint: its pose, closest-IK candidates, IK from neighbours and reference postures.
-std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order)
+std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik)
 {
 	const size_t num_viewpoints = this->viewpoints.size();
 	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
@@ -1045,30 +1067,10 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 				ik_pose_candidates[viewpoint_index].push_back(closest_ik_candidate.joints);
 		}
 	}
-	if (order.size() == num_viewpoints)
-	{
-		this->placeObjectAt(placement_ik.object_position);
-		this->runInParallel(order.size(), [&](moveit::core::RobotState& thread_state, size_t tour_position)
-		{
-			const size_t viewpoint_index = static_cast<size_t>(order[tour_position]);
-			if (!placement_ik.is_reached[viewpoint_index])
-				return;
-			const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
-			std::vector<const Joints*> neighbor_poses = {&(tour_position == 0 ? this->home_pose : placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints)};
-			if (tour_position + 1 < order.size())
-				neighbor_poses.push_back(&placement_ik.ik_solutions[static_cast<size_t>(order[tour_position + 1])].joints);
-			for (const Joints* neighbor_pose : neighbor_poses)
-			{
-				const closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, *neighbor_pose, exact_solve_settings);
-				if (result.exact)
-					ik_pose_candidates[viewpoint_index].push_back(result.q);
-			}
-		});
-	}
-	// Where each viewpoint's choices end per source, for the choice log.
-	std::vector<size_t> num_choices_after_neighbors(num_viewpoints);
+	// Where each viewpoint's own choices end, for the choice log.
+	std::vector<size_t> num_own_choices(num_viewpoints);
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
-		num_choices_after_neighbors[viewpoint_index] = ik_pose_candidates[viewpoint_index].size();
+		num_own_choices[viewpoint_index] = ik_pose_candidates[viewpoint_index].size();
 	if (!this->extra_ik_starts_for_gtsp.empty())
 	{
 		this->placeObjectAt(placement_ik.object_position);
@@ -1160,7 +1162,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 			distinct_choices.push_back(ik_pose_candidate);
 			if (choice_index == 0)
 				continue;
-			if (choice_index < num_choices_after_neighbors[viewpoint_index])
+			if (choice_index < num_own_choices[viewpoint_index])
 				++num_distinct_from_neighbors;
 			else if (choice_index < num_choices_after_random_starts[viewpoint_index])
 				++num_distinct_from_random_starts;
@@ -1342,7 +1344,7 @@ void Optimizer::logReconfigurationCauses(const TourSolution& solution)
 	PlacementIkSolutions placement_ik = solution.placement_ik;
 	const std::vector<int>& order = solution.order;
 	const std::vector<size_t> reconfiguration_edges = this->getReconfigurationEdges(placement_ik, order);
-	const std::vector<std::vector<Joints>> gtsp_choices = this->collectIkPoseCandidatesPerViewpointForGtsp(placement_ik, order);
+	const std::vector<std::vector<Joints>> gtsp_choices = this->collectIkPoseCandidatesPerViewpointForGtsp(placement_ik);
 	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
 	const int num_wide_ik_starts = 50;
 	const double same_pose_distance = 0.1;  // rad

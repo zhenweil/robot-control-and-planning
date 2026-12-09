@@ -1,4 +1,4 @@
-"""Per-robot settings shared by the launch files: robot:=panda (default), kinova (Kinova Gen3 7-DOF), xarm7 (UFactory xArm7), ur5e or ur3e (Universal Robots, 6-DOF)."""
+"""Per-robot settings shared by the launch files: robot:=panda (default), kinova (Kinova Gen3 7-DOF), xarm7 (UFactory xArm7), ur5e or ur3e (Universal Robots, 6-DOF), kinova6 (Kinova Gen3 6-DOF), m0609 and a0509 (Doosan, 6-DOF)."""
 import math
 import xml.etree.ElementTree as ElementTree
 
@@ -38,6 +38,36 @@ ROBOTS = {
         "group": "xarm7",
         "base_link": "link_base",
         "home": {"joint1": 0.0, "joint2": -0.5638, "joint3": 0.0, "joint4": 1.2697, "joint5": 0.0, "joint6": 1.744, "joint7": 0.0},
+    },
+    "kinova6": {
+        "name": "gen3",
+        "package": "kinova_arm_moveit",
+        "urdf": "urdf/gen3_6dof.urdf.xacro",
+        "srdf": "config/gen3_6dof.srdf",
+        "controllers": "config/moveit_controllers_6dof.yaml",
+        "group": "manipulator",
+        "base_link": None,
+        "home": {"joint_1": 0.0051, "joint_2": -0.0815, "joint_3": -1.3619, "joint_4": -0.0005, "joint_5": -1.7717, "joint_6": 0.0054},
+    },
+    "m0609": {
+        "name": "m0609",
+        "package": "doosan_arm_moveit",
+        "urdf": "urdf/m0609.urdf",
+        "srdf": "config/m0609.srdf",
+        "controllers": "config/moveit_controllers.yaml",
+        "group": "manipulator",
+        "base_link": "base_link",
+        "home": {"joint_1": -0.0232, "joint_2": -0.0998, "joint_3": 1.116, "joint_4": 0.0028, "joint_5": 2.0357, "joint_6": 3.1192},
+    },
+    "a0509": {
+        "name": "a0509",
+        "package": "doosan_arm_moveit",
+        "urdf": "urdf/a0509.urdf",
+        "srdf": "config/a0509.srdf",
+        "controllers": "config/moveit_controllers.yaml",
+        "group": "manipulator",
+        "base_link": "base_link",
+        "home": {"joint_1": -0.0004, "joint_2": -0.1204, "joint_3": 1.1843, "joint_4": 0.0005, "joint_5": 1.9881, "joint_6": 3.1408},
     },
     # 6 joints: no self-motion, so tour-placement's self-motion steps and the roomier-pose nudges do nothing.
     "ur5e": {

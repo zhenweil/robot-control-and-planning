@@ -58,7 +58,10 @@
 
     # Descent
     co_max_steps: 200                     # iterations of the one descent (each: reach step, IK in place, tour step)
-    co_max_line_search_tries: 4           # tries per sub-step (step halves on a failed try)
+    co_stop_after_iterations: 2           # all reached: a descent stops if little gain over this many iterations (0 = off)
+    co_stop_min_gain: 0.01                # share of the cost that counts as gain
+    co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
+    co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_initial_step: 0.02                 # m: first object move
     co_min_step: 0.001                    # m: below this the descent has settled
     co_max_step: 0.05                     # m: largest object move
@@ -77,11 +80,12 @@
     co_reconfiguration_cost: 2.0          # cost per reconfiguration
 
     # Pose slides (tour length + joint room)
+    co_flip: true                         # GTSP also gets each reached pose's flipped arm shapes (wrist, elbow, both)
     co_slide: true                        # each step also slides poses along their self-motion
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
-    co_tour_object_move: true             # false: the object moves only for reach, never for the tour
+    co_tour_object_move: false             # false: the object moves only for reach, never for the tour
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

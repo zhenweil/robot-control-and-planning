@@ -78,6 +78,9 @@ struct DescentLimits
 	Eigen::Vector3d search_box_upper_bound = Eigen::Vector3d::Zero();  // abs, m
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
+	int stop_after_iterations = 0;  // all reached: stop if little gain over this many iterations (0 = off)
+	double stop_min_gain = 0.01;  // share of the cost that counts as gain
+	int stop_reach_after_iterations = 0;  // with misses: stop if none newly reached over this many iterations (0 = off)
 };
 
 // Method parts that can be switched off for ablations.
@@ -88,7 +91,7 @@ struct MethodSwitches
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_flip = false;  // GTSP also gets each reached pose's flipped arm shapes (SGD only)
+	bool use_flip = false;  // GTSP also gets each reached pose's flipped arm shapes
 };
 
 // Cost terms and the KME keep rule.
@@ -222,7 +225,7 @@ private:
 	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
 	std::vector<std::pair<size_t, double>> getBlockedEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);

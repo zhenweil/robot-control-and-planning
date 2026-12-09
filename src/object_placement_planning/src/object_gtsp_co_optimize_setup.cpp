@@ -59,6 +59,9 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	limits.search_box_upper_bound = Eigen::Vector3d(GetParameter<double>(node, "x_max", 0.6), GetParameter<double>(node, "y_max", 0.6), GetParameter<double>(node, "z_max", 0.2));
 	limits.time_budget = GetParameter<double>(node, "co_time_budget_sec", 300.0);
 	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
+	limits.stop_after_iterations = GetIntParameter(node, "co_stop_after_iterations", 0);
+	limits.stop_min_gain = GetParameter<double>(node, "co_stop_min_gain", 0.01);
+	limits.stop_reach_after_iterations = GetIntParameter(node, "co_stop_reach_after_iterations", 0);
 	return limits;
 }
 
@@ -70,6 +73,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
 	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
+	switches.use_flip = GetParameter<bool>(node, "co_flip", false);
 	return switches;
 }
 
