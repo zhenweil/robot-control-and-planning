@@ -137,8 +137,14 @@ public:
 			planned_tour = this->planTour(tour_poses, optimizer.getCountedJoints(), optimizer.getEdgeWeights());
 		const double smallest_margin = optimizer.computeSmallestJointMargin(tour_poses);
 		const double seconds = get_elapsed_seconds();
+		// Independent count, after the timed search: MoveIt Cartesian paths along each edge.
+		int num_cartesian_reconfigurations = -1;
+		if (all_reached)
+			num_cartesian_reconfigurations = CountStraightLineReconfigurations(this->model, this->scene, this->group_name, "tool0", tour_poses, settings.tour_settings.reconfiguration_check_camera_move_per_step, settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg / degrees_per_radian, settings.tour_settings.path_check_max_joint_jump_deg / degrees_per_radian);
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_tour.length * degrees_per_radian, planned_tour.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_tour.time, seconds);
+		if (all_reached)
+			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (this node counted %d)", num_cartesian_reconfigurations, solution.num_reconfigurations);
 		if (all_reached)
 			optimizer.logReconfigurationCauses(solution);
 		else
@@ -156,6 +162,7 @@ public:
 		result_json["straight_tour_cost_deg"] = solution.tour_length * degrees_per_radian;
 		result_json["failed_edges"] = planned_tour.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
+		result_json["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
 		result_json["smallest_joint_margin_deg"] = smallest_margin * degrees_per_radian;
 		result_json["search_seconds"] = search_seconds;
 		result_json["seconds"] = seconds;
@@ -170,6 +177,10 @@ public:
 		}
 		std::filesystem::create_directories(this->output_dir);
 		std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result.json") << result_json;
+		// One file per start, so later checks need no rerun.
+		char start_label[64];
+		std::snprintf(start_label, sizeof(start_label), "%.3f_%.3f_%.3f", this->start_position.x(), this->start_position.y(), this->start_position.z());
+		std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result_" + start_label + ".json") << result_json;
 
 		// Final markers, drawn as object_placement draws them.
 		ObjectPlacementResult placement_result;

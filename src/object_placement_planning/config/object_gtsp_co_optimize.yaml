@@ -79,7 +79,6 @@
     co_reconfiguration_cost: 2.0          # cost per reconfiguration
 
     # Pose slides (tour length + joint room)
-    co_flip: true                         # GTSP also gets each reached pose's flipped arm shapes (wrist, elbow, both)
     co_slide: true                        # each step also slides poses along their self-motion
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit

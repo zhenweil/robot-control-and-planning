@@ -26,7 +26,7 @@ sed -e "s/^\(    initial_x:\) *[-0-9.]*/\1 $X/" -e "s/^\(    initial_y:\) *[-0-9
 
 case "$METHOD" in
 	ours) LAUNCH=object_gtsp_co_optimize.launch.py; EXTRA=use_rviz:=true; printf '    co_restart_from_best: true\n    co_random_restart_radius: 0.1\n' >> "$PARAMS" ;;
-	sgd) LAUNCH=sgd_placement.launch.py; EXTRA=; printf '    baseline_refine_flip: true\n' >> "$PARAMS" ;;
+	sgd) LAUNCH=sgd_placement.launch.py; EXTRA= ;;
 	*) echo "unknown method: $METHOD (ours or sgd)" >&2; exit 1 ;;
 esac
 

@@ -12,6 +12,7 @@
 #include <geometric_shapes/shapes.h>
 #include <moveit/kinematic_constraints/utils.h>
 #include <moveit/planning_pipeline/planning_pipeline.h>
+#include <moveit/robot_state/cartesian_interpolator.h>
 #include <moveit/robot_state/conversions.h>
 #include <moveit/robot_trajectory/robot_trajectory.h>
 #include <moveit/trajectory_processing/time_optimal_trajectory_generation.h>
@@ -1081,4 +1082,39 @@ void ExecuteTourOnRobot(
 	RCLCPP_INFO(node->get_logger(), "Finished executing %zu-leg tour on robot, returning to home...", legs.size());
 	if (!MoveToHome(move_group, start_reference_joints))
 		RCLCPP_ERROR(node->get_logger(), "Failed to return to home after executing tour");
+}
+
+int CountStraightLineReconfigurations(
+	const moveit::core::RobotModelConstPtr& robot_model,
+	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor, const std::string& group_name,
+	const std::string& link_name, const std::vector<std::vector<double>>& tour_poses, double max_move_per_step,
+	double max_turn_per_step, double max_joint_jump)
+{
+	moveit::core::RobotState state(robot_model);
+	state.setToDefaultValues();
+	const moveit::core::JointModelGroup* group = state.getJointModelGroup(group_name);
+	const moveit::core::LinkModel* link = robot_model->getLinkModel(link_name);
+	if (group->getSolverInstance() == nullptr)
+		return -1;
+	const planning_scene::PlanningSceneConstPtr scene = planning_scene_monitor->getPlanningScene();
+	const moveit::core::GroupStateValidityCallbackFn is_valid = [&](moveit::core::RobotState* checked_state, const moveit::core::JointModelGroup* checked_group, const double* joint_values)
+	{
+		checked_state->setJointGroupPositions(checked_group, joint_values);
+		checked_state->update();
+		return scene->isStateValid(*checked_state, checked_group->getName());
+	};
+	int num_reconfigurations = 0;
+	for (size_t tour_position = 1; tour_position < tour_poses.size(); ++tour_position)
+	{
+		state.setJointGroupPositions(group, tour_poses[tour_position]);
+		state.update();
+		const Eigen::Isometry3d target = state.getGlobalLinkTransform(link);
+		state.setJointGroupPositions(group, tour_poses[tour_position - 1]);
+		state.update();
+		std::vector<moveit::core::RobotStatePtr> path;
+		const double followed_share = moveit::core::CartesianInterpolator::computeCartesianPath(&state, group, path, link, target, true, moveit::core::MaxEEFStep(max_move_per_step, max_turn_per_step), moveit::core::JumpThreshold(max_joint_jump, 0.0), is_valid).value;
+		if (followed_share < 1.0 - 1e-6)
+			++num_reconfigurations;
+	}
+	return num_reconfigurations;
 }

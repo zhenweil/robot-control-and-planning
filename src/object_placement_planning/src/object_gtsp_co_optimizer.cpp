@@ -682,44 +682,6 @@ double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, 
 	return closest_settings.angle_weight / closest_settings.position_weight;
 }
 
-// The pose with its wrist flipped, its elbow flipped (6 joints) or swung (7), and both; the tool stays about put.
-std::vector<Joints> Optimizer::getFlippedArmShapes(const Joints& pose) const
-{
-	const size_t num_joints = pose.size();
-	const auto flip_wrist = [num_joints](Joints shape)
-	{
-		shape[num_joints - 3] += M_PI;
-		shape[num_joints - 2] = -shape[num_joints - 2];
-		shape[num_joints - 1] += M_PI;
-		return shape;
-	};
-	Joints elbow_flipped = pose;
-	if (num_joints == 6)
-	{
-		// Shoulder, elbow and first wrist joint of a UR-type arm; exact for equal upper and fore arms.
-		elbow_flipped[1] = pose[1] + pose[2];
-		elbow_flipped[2] = -pose[2];
-		elbow_flipped[3] = pose[3] + pose[2];
-	}
-	else
-		elbow_flipped[2] = pose[2] + M_PI / 2.0;  // the elbow swings about the shoulder-wrist line
-	std::vector<Joints> shapes = {flip_wrist(pose), elbow_flipped, flip_wrist(elbow_flipped)};
-	for (Joints& shape : shapes)
-		for (size_t joint_index = 0; joint_index < num_joints; ++joint_index)
-		{
-			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
-			if (!bounds.position_bounded_)
-				continue;
-			// Whole turns first, then clamp, so the start is within the limits.
-			while (shape[joint_index] > bounds.max_position_ && shape[joint_index] - 2.0 * M_PI >= bounds.min_position_)
-				shape[joint_index] -= 2.0 * M_PI;
-			while (shape[joint_index] < bounds.min_position_ && shape[joint_index] + 2.0 * M_PI <= bounds.max_position_)
-				shape[joint_index] += 2.0 * M_PI;
-			shape[joint_index] = std::clamp(shape[joint_index], bounds.min_position_, bounds.max_position_);
-		}
-	return shapes;
-}
-
 // Pose moved to first order so the tool follows an object move.
 Joints Optimizer::carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight)
 {
@@ -760,7 +722,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 
 // ---------------------------------------------------------------- IK
 
-// Exact IK per viewpoint from given, flipped, then random starts; else closest IK.
+// Exact IK per viewpoint from given, then random starts; else closest IK.
 PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses)
 {
 	this->placeObjectAt(object_position);
@@ -785,10 +747,6 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, start_poses[viewpoint_index], ik_settings.exact_solve_settings);
 		if (!result.exact && viewpoint_index < fallback_start_poses.size())
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, fallback_start_poses[viewpoint_index], ik_settings.exact_solve_settings);
-		// Other arm shapes of the start pose come before random starts.
-		const std::vector<Joints> flipped_starts = this->getFlippedArmShapes(start_poses[viewpoint_index]);
-		for (size_t flip_index = 0; flip_index < flipped_starts.size() && !result.exact; ++flip_index)
-			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, flipped_starts[flip_index], ik_settings.exact_solve_settings);
 		// Seeded by viewpoint and object position, so a rerun gives the same starts.
 		random_numbers::RandomNumberGenerator viewpoint_rng(this->getRandomIkSeed(object_position, viewpoint_index));
 		for (int attempt = 0; attempt < ik_settings.exact_ik_random_attempts && !result.exact; ++attempt)
@@ -800,9 +758,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		}
 		if (!result.exact)
 		{
-			// The start pose and its other arm shapes, so the closest poses differ in shape.
-			std::vector<Joints> closest_starts = {start_poses[viewpoint_index]};
-			closest_starts.insert(closest_starts.end(), flipped_starts.begin(), flipped_starts.end());
+			const std::vector<Joints> closest_starts = {start_poses[viewpoint_index]};
 			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, closest_starts, true);
 			result = closest_ik::Result();
 			for (const closest_ik::Result& closest_result : closest_results)
@@ -1095,51 +1051,6 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 			}
 		});
 	}
-	std::vector<size_t> num_choices_after_random_starts(num_viewpoints);
-	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
-		num_choices_after_random_starts[viewpoint_index] = ik_pose_candidates[viewpoint_index].size();
-	// Each reached pose's flipped arm shapes (wrist, elbow, both), so the GTSP has the other shapes too.
-	if (this->settings.method_switches.use_flip)
-	{
-		// Per viewpoint: flips that reached it, and those of them that were new choices.
-		std::vector<int> num_flips_reached(num_viewpoints, 0);
-		std::vector<int> num_flips_added(num_viewpoints, 0);
-		this->placeObjectAt(placement_ik.object_position);
-		this->runInParallel(num_viewpoints, [&](moveit::core::RobotState& thread_state, size_t viewpoint_index)
-		{
-			if (!placement_ik.is_reached[viewpoint_index])
-				return;
-			const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
-			for (const Joints& flipped_start : this->getFlippedArmShapes(placement_ik.ik_solutions[viewpoint_index].joints))
-			{
-				closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, flipped_start, exact_solve_settings);
-				if (!result.exact)
-					continue;
-				++num_flips_reached[viewpoint_index];
-				result.q = this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
-				const bool is_new = std::none_of(ik_pose_candidates[viewpoint_index].begin(), ik_pose_candidates[viewpoint_index].end(), [&](const Joints& ik_pose_candidate) { return joint_travel::JointDistance(ik_pose_candidate, result.q, this->counted_joints) < 0.1; });
-				if (!is_new)
-					continue;
-				ik_pose_candidates[viewpoint_index].push_back(result.q);
-				++num_flips_added[viewpoint_index];
-			}
-		});
-		int num_reached = 0;
-		int num_choices = 0;
-		int total_flips_reached = 0;
-		int total_flips_added = 0;
-		for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
-		{
-			if (!placement_ik.is_reached[viewpoint_index])
-				continue;
-			++num_reached;
-			num_choices += static_cast<int>(ik_pose_candidates[viewpoint_index].size());
-			total_flips_reached += num_flips_reached[viewpoint_index];
-			total_flips_added += num_flips_added[viewpoint_index];
-		}
-		const double per_viewpoint = 1.0 / std::max(1, num_reached);
-		RCLCPP_INFO(this->node->get_logger(), "GTSP choices per reached viewpoint: %.2f (flips tried 3, reached %.2f, new %.2f)", num_choices * per_viewpoint, total_flips_reached * per_viewpoint, total_flips_added * per_viewpoint);
-	}
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 		for (Joints& ik_pose_candidate : ik_pose_candidates[viewpoint_index])
 			ik_pose_candidate = this->unwrapFullTurns(ik_pose_candidate, placement_ik.ik_solutions[viewpoint_index].joints);
@@ -1149,7 +1060,6 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	int num_distinct_choices = 0;
 	int num_distinct_from_neighbors = 0;
 	int num_distinct_from_random_starts = 0;
-	int num_distinct_from_flips = 0;
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 	{
 		if (!placement_ik.is_reached[viewpoint_index])
@@ -1167,15 +1077,13 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 				continue;
 			if (choice_index < num_own_choices[viewpoint_index])
 				++num_distinct_from_neighbors;
-			else if (choice_index < num_choices_after_random_starts[viewpoint_index])
-				++num_distinct_from_random_starts;
 			else
-				++num_distinct_from_flips;
+				++num_distinct_from_random_starts;
 		}
 		num_distinct_choices += static_cast<int>(distinct_choices.size());
 	}
 	const double per_reached_viewpoint = 1.0 / std::max(1, num_reached_viewpoints);
-	RCLCPP_INFO(this->node->get_logger(), "GTSP IK choices per reached viewpoint: %.2f, distinct %.2f = current 1 + neighbors %.2f + random starts %.2f + flips %.2f (%d reached)", num_all_choices * per_reached_viewpoint, num_distinct_choices * per_reached_viewpoint, num_distinct_from_neighbors * per_reached_viewpoint, num_distinct_from_random_starts * per_reached_viewpoint, num_distinct_from_flips * per_reached_viewpoint, num_reached_viewpoints);
+	RCLCPP_INFO(this->node->get_logger(), "GTSP IK choices per reached viewpoint: %.2f, distinct %.2f = current 1 + neighbors %.2f + random starts %.2f (%d reached)", num_all_choices * per_reached_viewpoint, num_distinct_choices * per_reached_viewpoint, num_distinct_from_neighbors * per_reached_viewpoint, num_distinct_from_random_starts * per_reached_viewpoint, num_reached_viewpoints);
 	return ik_pose_candidates;
 }
 

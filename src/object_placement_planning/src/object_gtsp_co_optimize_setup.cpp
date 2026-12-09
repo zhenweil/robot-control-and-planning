@@ -73,7 +73,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
 	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
-	switches.use_flip = GetParameter<bool>(node, "co_flip", false);
 	return switches;
 }
 

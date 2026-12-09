@@ -139,7 +139,6 @@ public:
 		// Each all-reached spot is refined (frozen object) and planned; SGD keeps searching and keeps the cheapest plannable tour.
 		const bool require_plannable_tour = this->GetParameter<bool>("sgd_require_plannable_tour", true);
 		const double refine_time_budget = this->GetParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
-		const bool refine_flip = this->GetParameter<bool>("baseline_refine_flip", false);	// flipped arm shapes as GTSP choices in the refinement
 		// false: as published, stop at the first all-reached spot; its refined tour plans or the run fails.
 		const bool keep_searching = this->GetParameter<bool>("sgd_keep_searching", true);
 		const double retry_planning_time = this->GetParameter<double>("baseline_retry_planning_time", 5.0);	// s per OMPL attempt on a failed edge
@@ -238,12 +237,13 @@ public:
 		// Diagnostic: the latest and the kept refined tours, for the reconfiguration cause log.
 		object_gtsp_co_optimize::TourSolution latest_refined_solution;
 		object_gtsp_co_optimize::TourSolution kept_refined_solution;
+		std::vector<Joints> latest_refined_tour_poses;
+		std::vector<Joints> kept_refined_tour_poses;
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
 			object_gtsp_co_optimize::Settings refine_settings = base_settings;
 			refine_settings.method_switches.freeze_object = true;
-			refine_settings.method_switches.use_flip = refine_flip;
 			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
@@ -252,6 +252,7 @@ public:
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// The path starts at the first viewpoint, as the final check.
 			const std::vector<Joints> tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
+			latest_refined_tour_poses = tour_poses;
 			const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
 			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, rotation));
 			const std::vector<double> edges = PlanTourEdgeLengths(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, planning_time, planning_attempts, /*count_last_joint=*/false);
@@ -323,6 +324,7 @@ public:
 						{
 							has_plannable_tour = true;
 							kept_refined_solution = latest_refined_solution;
+							kept_refined_tour_poses = latest_refined_tour_poses;
 							best_tour_cost = tour_cost;
 							best_planned_length = planned_length;
 							best_reconfigurations = num_reconfigurations;
@@ -378,7 +380,6 @@ public:
 		{
 			object_gtsp_co_optimize::Settings cause_settings = base_settings;
 			cause_settings.method_switches.freeze_object = true;
-			cause_settings.method_switches.use_flip = refine_flip;
 			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, cause_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			cause_checker.logReconfigurationCauses(kept_refined_solution);
 		}
@@ -491,6 +492,22 @@ public:
 		out["has_refined_tour"] = has_plannable_tour;
 		out["refined_planned_length_deg"] = best_planned_length * 180.0 / M_PI;
 		out["refined_reconfigurations"] = best_reconfigurations;
+		// Independent count on the kept tour: MoveIt Cartesian paths along each edge, after the timed search.
+		int num_cartesian_reconfigurations = -1;
+		if (has_plannable_tour)
+		{
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(best_position, rotation));
+			num_cartesian_reconfigurations = CountStraightLineReconfigurations(model, scene, group_name, "tool0", kept_refined_tour_poses, base_settings.tour_settings.reconfiguration_check_camera_move_per_step, base_settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, base_settings.tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);
+			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (refinement counted %d)", num_cartesian_reconfigurations, best_reconfigurations);
+		}
+		out["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
+		for (const Joints& pose : kept_refined_tour_poses)
+		{
+			Json::Value joints_json(Json::arrayValue);
+			for (double value : pose)
+				joints_json.append(value);
+			out["joint_solutions"].append(joints_json);
+		}
 		std::ofstream(output_dir + "/sgd_placement_result.json") << out;
 	}
 
