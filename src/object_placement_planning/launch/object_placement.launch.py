@@ -198,9 +198,8 @@ def generate_launch_description():
         # A missed viewpoint costs the penalty + this * its closest-IK pose gap (m), capped at the cap.
         "miss_gap_weight": miss_gap_weight,
         "miss_gap_cap": 0.15,
-        # Collision-aware closest IK for missed viewpoints: clearance margin (m), iterations, starts.
+        # Collision-aware closest IK for missed viewpoints: clearance margin (m), starts.
         "closest_ik_margin": 0.02,
-        "closest_ik_iters": 60,
         "closest_ik_starts": 5,
         # Cost added per viewpoint left unreachable -- keeps a partial solution from looking cheap.
         "unreachable_penalty": 50.0,

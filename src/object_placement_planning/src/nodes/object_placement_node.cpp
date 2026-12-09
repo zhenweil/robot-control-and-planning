@@ -57,7 +57,6 @@ struct Params
 	double softmin_tau = 0.01;
 	double miss_gap_cap = 0.15;
 	double closest_ik_margin = 0.02;
-	int closest_ik_iters = 60;
 	int closest_ik_starts = 5;
 	double exact_ik_finish_gap = 0.05;
 	std::string ik_solver = "kdl";
@@ -282,7 +281,6 @@ private:
 		this->declareIfNeeded("softmin_tau", this->params.softmin_tau);
 		this->declareIfNeeded("miss_gap_cap", this->params.miss_gap_cap);
 		this->declareIfNeeded("closest_ik_margin", this->params.closest_ik_margin);
-		this->declareIfNeeded("closest_ik_iters", this->params.closest_ik_iters);
 		this->declareIfNeeded("closest_ik_starts", this->params.closest_ik_starts);
 		this->declareIfNeeded("exact_ik_finish_gap", this->params.exact_ik_finish_gap);
 		this->declareIfNeeded("ik_solver", this->params.ik_solver);
@@ -373,7 +371,6 @@ private:
 		this->get_parameter("softmin_tau", this->params.softmin_tau);
 		this->get_parameter("miss_gap_cap", this->params.miss_gap_cap);
 		this->get_parameter("closest_ik_margin", this->params.closest_ik_margin);
-		this->get_parameter("closest_ik_iters", this->params.closest_ik_iters);
 		this->get_parameter("closest_ik_starts", this->params.closest_ik_starts);
 		this->get_parameter("exact_ik_finish_gap", this->params.exact_ik_finish_gap);
 		this->get_parameter("ik_solver", this->params.ik_solver);
@@ -487,7 +484,6 @@ private:
 		bg.softmin_tau = this->params.softmin_tau;
 		bg.miss_gap_cap = this->params.miss_gap_cap;
 		bg.closest_ik_margin = this->params.closest_ik_margin;
-		bg.closest_ik_iters = this->params.closest_ik_iters;
 		bg.closest_ik_starts = this->params.closest_ik_starts;
 		bg.exact_ik_finish_gap = this->params.exact_ik_finish_gap;
 		bg.ik_solver = this->params.ik_solver;

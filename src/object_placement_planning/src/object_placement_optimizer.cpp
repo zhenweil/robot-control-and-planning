@@ -996,7 +996,6 @@ closest_ik::SolveSettings ObjectPlacementOptimizer::GetClosestIkOptions(const Ob
 {
 	const bool use_closest_solver = p.ik_solver == "closest";
 	closest_ik::SolveSettings options;
-	options.iters = p.closest_ik_iters;
 	options.margin = p.closest_ik_margin;
 	options.rot_scale = p.rot_metric_scale;
 	options.limit_sharpness = p.manipulability_limit_sharpness;

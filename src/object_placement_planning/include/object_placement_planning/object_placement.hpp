@@ -45,9 +45,8 @@ struct ObjectPlacementParams
 	double miss_gap_cap = 0.15;
 
 	// Collision-aware closest IK for missed viewpoints: keeps arm-arm and arm-object pairs at least
-	// closest_ik_margin apart; iterations per start, and starts (warm seed + random) per viewpoint.
+	// closest_ik_margin apart; starts (warm seed + random) per viewpoint.
 	double closest_ik_margin = 0.02;
-	int closest_ik_iters = 60;
 	int closest_ik_starts = 5;
 	double exact_ik_finish_gap = 0.05;	 // m (rotation at rot_metric_scale): a miss closer than this gets exact IK from its closest pose
 	// IK for reached viewpoints: "kdl" (MoveIt's KDL plugin) or "closest" (closest_ik's exact stage, same solver as the

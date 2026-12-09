@@ -104,7 +104,6 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 IkSettings ReadIkSettings(rclcpp::Node& node)
 {
 	closest_ik::SolveSettings options;
-	options.iters = GetIntParameter(node, "closest_ik_iters", 60);
 	options.margin = GetParameter<double>(node, "closest_ik_margin", 0.02);
 	options.use_weighted_cost = GetParameter<bool>(node, "closest_ik_weighted_cost", false);
 	options.weighted_iters = GetIntParameter(node, "closest_ik_weighted_iters", 20);

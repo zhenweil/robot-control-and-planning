@@ -20,7 +20,6 @@
     exact_ik_stretch_margin: 0.01         # smallest tool-Jacobian singular value an exact IK pose keeps (arm not straight)
 
     # IK
-    closest_ik_iters: 60                  # closest-IK iterations per solve
     closest_ik_margin: 0.01               # m: room the closest-IK search keeps on top of each pair's clearance
     closest_ik_weighted_cost: true        # closest IK lowers one weighted cost (below) instead of the priority steps
     closest_ik_weighted_iters: 20         # steps per weighted closest-IK solve

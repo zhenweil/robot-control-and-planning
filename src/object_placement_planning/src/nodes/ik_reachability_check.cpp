@@ -86,7 +86,6 @@ public:
 		const int num_closest_starts = static_cast<int>(this->GetParameter<int64_t>("check_closest_starts", 200));
 		const double narrow_margin = this->GetParameter<double>("check_narrow_margin", 0.005);	// m
 		closest_ik::SolveSettings options;
-		options.iters = static_cast<int>(this->GetParameter<int64_t>("closest_ik_iters", 60));
 		options.margin = this->GetParameter<double>("closest_ik_margin", 0.02);
 		options.rot_scale = this->GetParameter<double>("rot_metric_scale", 0.1);
 		options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);

@@ -99,7 +99,6 @@ public:
 		const Eigen::Vector3d start(this->GetParameter<double>("initial_x", 0.5), this->GetParameter<double>("initial_y", 0.0), this->GetParameter<double>("initial_z", 0.15));
 		const int seed = static_cast<int>(this->GetParameter<int64_t>("random_seed", 42));
 		closest_ik::SolveSettings ik_options;
-		ik_options.iters = static_cast<int>(this->GetParameter<int64_t>("closest_ik_iters", 60));
 		ik_options.margin = this->GetParameter<double>("closest_ik_margin", 0.02);
 		ik_options.rot_scale = this->GetParameter<double>("rot_metric_scale", 0.1);
 		ik_options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);
