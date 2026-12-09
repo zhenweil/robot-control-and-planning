@@ -40,7 +40,7 @@
     max_joint_deviation_weight: 0.0       # GTSP edge cost per rad of the largest joint turn
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
-    co_blocked_edge_charge: 4.0           # a blocked edge costs its detour through home if that is free, else this x its length extra (0 = off)
+    co_blocked_edge_charge: 4.0           # each blocked or reconfiguration edge costs this x its straight cost extra (0 = off)
     co_gtsp_blocked_rounds: 2             # GTSP re-solves with the chosen blocked and reconfiguration edges charged
     num_extra_ik_starts_for_gtsp: 4       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
     # Reconfiguration: an edge the arm can't follow with the camera on a straight line and an even turn (one Jacobian update per
@@ -61,9 +61,8 @@
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
-    co_initial_step: 0.02                 # m: first object move
-    co_min_step: 0.001                    # m: below this the descent has settled
-    co_max_step: 0.05                     # m: largest object move
+    co_initial_step: 0.02                 # m: every object move starts at this step; a rejected try halves it
+    co_min_step: 0.001                    # m: no try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
     co_max_gap_above_best_closest_ik_pose: 0.005  # m: closest poses this near the best gap are GTSP choices
@@ -76,10 +75,10 @@
     co_allowed_reach_loss: 0.10           # share of the reached viewpoints a room-then-reach move may lose
 
     # Reconfigurations
-    co_reconfiguration_cost: 2.0          # cost per reconfiguration
 
     # Pose slides (tour length + joint room)
     co_slide: true                        # each step also slides poses along their self-motion
+    co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this

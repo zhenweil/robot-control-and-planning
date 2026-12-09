@@ -91,21 +91,20 @@ struct MethodSwitches
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
+	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
 // Cost terms and the KME keep rule.
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
-	double reconfiguration_cost = 2.0;  // per reconfiguration
-	double blocked_edge_charge = 4.0;  // x edge length when home gives no free detour; 0 = off
+	double blocked_edge_charge = 4.0;  // x the straight edge cost, extra, for each blocked or reconfiguration edge; 0 = off
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 };
 
 // Object step and pose slide sizes.
 struct StepSizes
 {
-	double max_step = 0.05;  // m
 	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
@@ -177,12 +176,12 @@ public:
 
 private:
 	// Descent steps
-	bool runKmeReachStep(TourSolution& solution, double& reconfiguration_step_size, int iteration);
-	bool runCpdStep(TourSolution& solution, double& object_step_size, int iteration);
+	bool runKmeReachStep(TourSolution& solution, int iteration);
+	bool runCpdStep(TourSolution& solution, int iteration);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
-	bool expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration);
+	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
@@ -226,6 +225,7 @@ private:
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
 	std::vector<std::pair<size_t, double>> getBlockedEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	std::vector<std::pair<size_t, double>> getReconfigurationEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const std::vector<std::pair<size_t, double>>& blocked_edges);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	PlacementIkSolutions unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
@@ -269,6 +269,7 @@ private:
 
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
+	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	std::set<std::pair<std::string, int>> published_marker_keys;
 
@@ -276,6 +277,7 @@ private:
 	void logMissedViewpoints(const PlacementIkSolutions& placement_ik);
 	void logTourSolution(const std::string& label, const TourSolution& solution) const;
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
+	Eigen::Vector3d trimAgainstLastKeptMove(const Eigen::Vector3d& direction) const;
 };
 
 }  // namespace object_gtsp_co_optimize

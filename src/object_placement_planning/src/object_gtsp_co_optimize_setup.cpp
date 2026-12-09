@@ -73,6 +73,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
 	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
+	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", false);
 	return switches;
 }
 
@@ -81,7 +82,6 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
 	weights.allowed_reach_loss = GetParameter<double>(node, "co_allowed_reach_loss", 0.15);
-	weights.reconfiguration_cost = GetParameter<double>(node, "co_reconfiguration_cost", 2.0);
 	weights.blocked_edge_charge = GetParameter<double>(node, "co_blocked_edge_charge", 4.0);
 	return weights;
 }
@@ -92,7 +92,6 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
 	steps.initial_step = GetParameter<double>(node, "co_initial_step", 0.02);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
-	steps.max_step = GetParameter<double>(node, "co_max_step", 0.05);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 17.18873);
 	steps.slide_joint_margin_deg = GetParameter<double>(node, "co_slide_joint_margin_deg", 2.86479);
 	steps.min_slide_gain = GetParameter<double>(node, "co_min_slide_gain", 0.05);

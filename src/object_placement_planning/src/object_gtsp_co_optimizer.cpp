@@ -25,7 +25,6 @@ namespace
 // TODO: 6 and 2 were never tuned; check other values on the hard cases.
 constexpr double miss_blocking_multiple = 6.0; //TODO: this magic numbers are stupid.
 constexpr double reached_blocking_multiple = 2.0;
-constexpr double smallest_reach_step = 0.005;  // m
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double radians_per_degree = M_PI / 180.0;
 constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls KME (checked 2026-12-05).
@@ -133,11 +132,20 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	const Eigen::Vector3d clamped_start = this->clampToSearchBox(start);
 	// Solve exact IK and closest IK, and run GTSP. 
 	TourSolution solution = this->solveTourAtPosition(clamped_start, std::vector<Joints>(this->viewpoints.size(), this->home_pose), {}, {});
-	double cpd_step_size = this->settings.step_sizes.initial_step;
-	double reconfiguration_step_size = this->settings.step_sizes.initial_step;
 	this->object_trail.assign(1, clamped_start);
+	this->last_kept_move_direction = Eigen::Vector3d::Zero();
 	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
 	this->logTourSolution("start", solution);
+	// The descent returns its best solution (most reached, then lowest cost), not the last one.
+	const auto is_better = [](const TourSolution& candidate, const TourSolution& incumbent)
+	{
+		if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
+			return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
+		return candidate.total_cost < incumbent.total_cost - 1e-9;
+	};
+	TourSolution best_solution = solution;
+	int best_iteration = 0;
+	int last_iteration = 0;
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool object_frozen = switches.freeze_object;
 	std::vector<double> best_costs;  // per iteration since all were reached
@@ -145,9 +153,10 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	int iterations_without_more_reached = 0;
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
 	{
+		last_iteration = iteration;
 		bool any_step_kept = false; // If there is nothing left to improve, stop iteration.
 		if (!object_frozen)
-			any_step_kept = this->runKmeReachStep(solution, reconfiguration_step_size, iteration) || any_step_kept;
+			any_step_kept = this->runKmeReachStep(solution, iteration) || any_step_kept;
 		if (switches.freeze_object_when_reached && !object_frozen && this->isAllReached(solution.placement_ik))
 		{
 			object_frozen = true;
@@ -159,7 +168,12 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 		if (is_retrying_misses)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
 		if (switches.use_cpd && !object_frozen)
-			any_step_kept = this->runCpdStep(solution, cpd_step_size, iteration) || any_step_kept;
+			any_step_kept = this->runCpdStep(solution, iteration) || any_step_kept;
+		if (is_better(solution, best_solution))
+		{
+			best_solution = solution;
+			best_iteration = iteration;
+		}
 		// A frozen object with misses keeps retrying their IK until the budget ends.
 		if (!any_step_kept && !is_retrying_misses)
 			break;
@@ -183,13 +197,15 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d: little gain over %d iterations; descent stops", iteration, window);
 		break;
 	}
-	this->logTourSolution("end", solution);
-	this->logMissedViewpoints(solution.placement_ik);
-	return solution;
+	if (best_iteration != last_iteration)
+		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
+	this->logTourSolution("end", best_solution);
+	this->logMissedViewpoints(best_solution.placement_ik);
+	return best_solution;
 }
 
 // Reach step and KME on misses; once all are reached, KME on reconfigurations.
-bool Optimizer::runKmeReachStep(TourSolution& solution, double& reconfiguration_step_size, int iteration)
+bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool moved = false;
@@ -208,7 +224,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, double& reconfiguration_
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
-		moved = this->expandMarginsOfReconfigurations(solution, reconfiguration_step_size, iteration) || moved;
+		moved = this->expandMarginsOfReconfigurations(solution, iteration) || moved;
 	return moved;
 }
 
@@ -218,11 +234,13 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 	const Eigen::Vector3d reach_move = this->computeMoveTowardMisses(solution.placement_ik);
 	if (reach_move.norm() < 1e-12)
 		return false;
-	const Eigen::Vector3d direction = reach_move.normalized();
+	const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(reach_move.normalized());
+	if (direction.isZero())
+		return false;
 	double step = this->settings.step_sizes.initial_step;
 
 	// Start reach step with 2cm step size. If rejected, half the step size.
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= smallest_reach_step - 1e-9; ++attempt, step *= 0.5)
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= this->settings.step_sizes.min_step; ++attempt, step *= 0.5)
 	{
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 		const bool kept = all_viewpoint_ik_after_move.num_reached >= solution.placement_ik.num_reached;
@@ -245,10 +263,10 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		return false;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= smallest_reach_step - 1e-9; ++attempt, object_step_size *= 0.5)
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
-		Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
+		Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
 		if (direction.isZero())
 			return false;
 		// Don't undo this iteration's reach move.
@@ -281,16 +299,16 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	return false;
 }
 
-// TODO: halve steps from 2 cm like KME on misses, instead of growing x1.5.
 // KME on reconfigurations: kept if none are lost and reconfigurations drop or free up.
-bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& object_step_size, int iteration)
+bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iteration)
 {
+	double object_step_size = this->settings.step_sizes.initial_step;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfReconfigurations(solution, Eigen::Vector3d::Zero(), miss_blocking_multiple);
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
-		const Eigen::Vector3d direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
+		const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
 		if (direction.isZero())
 			break;
 		// Same stop poses carried with the object, so before and after compare like with like.
@@ -307,10 +325,8 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, double& 
 			continue;
 		solution = tour_after_move;
 		this->recordObjectMove(solution, direction);
-		object_step_size = std::min(this->settings.step_sizes.max_step, object_step_size * 1.5);
 		return true;
 	}
-	object_step_size = this->settings.step_sizes.initial_step;
 	return false;
 }
 
@@ -348,8 +364,9 @@ bool Optimizer::retryIkOfMisses(TourSolution& solution, int iteration)
 }
 
 // CPD: object step down the tour length, adding no reconfigurations and losing no viewpoint.
-bool Optimizer::runCpdStep(TourSolution& solution, double& object_step_size, int iteration)
+bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 {
+	double object_step_size = this->settings.step_sizes.initial_step;
 	const Eigen::Vector3d direction = this->computeCpdDirection(solution);
 	if (direction.isZero())
 		return false;
@@ -365,16 +382,30 @@ bool Optimizer::runCpdStep(TourSolution& solution, double& object_step_size, int
 			continue;
 		solution = tour_after_move;
 		this->recordObjectMove(solution, direction);
-		object_step_size = std::min(this->settings.step_sizes.max_step, object_step_size * 1.5);
 		return true;
 	}
-	object_step_size = this->settings.step_sizes.initial_step;
 	return false;
+}
+
+// The part of a move direction that does not point against the last kept move; zero if less than smallest_kept_share is left.
+Eigen::Vector3d Optimizer::trimAgainstLastKeptMove(const Eigen::Vector3d& direction) const
+{
+	if (!this->settings.method_switches.use_no_reversal || this->last_kept_move_direction.isZero())
+		return direction;
+	const double against_last_move = direction.dot(this->last_kept_move_direction);
+	if (against_last_move >= 0.0)
+		return direction;
+	const Eigen::Vector3d kept_part = direction - against_last_move * this->last_kept_move_direction;
+	if (kept_part.norm() < smallest_kept_share)
+		return Eigen::Vector3d::Zero();
+	return kept_part.normalized();
 }
 
 void Optimizer::recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction)
 {
 	this->object_trail.push_back(solution.placement_ik.object_position);
+	if (direction.norm() > 1e-12)
+		this->last_kept_move_direction = direction.normalized();
 	this->publishProgressMarkers(solution.placement_ik, solution.order, direction);
 }
 
@@ -417,20 +448,22 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 	// Misses first: following camera paths may change poses after.
 	refined_solution.placement_ik = this->solveMissedViewpointIkFromTourNeighbors(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(refined_solution.placement_ik, refined_solution.order);
-	double blocked_charge = 0.0;
+	double edge_charge = 0.0;
 	const std::vector<std::pair<size_t, double>> blocked_edges = this->getBlockedEdgeCharges(refined_solution.placement_ik, refined_solution.order);
 	for (const std::pair<size_t, double>& edge : blocked_edges)
-		blocked_charge += edge.second;
+		edge_charge += edge.second;
+	for (const std::pair<size_t, double>& edge : this->getReconfigurationEdgeCharges(refined_solution.placement_ik, refined_solution.order, blocked_edges))
+		edge_charge += edge.second;
 	refined_solution.num_blocked_edges = static_cast<int>(blocked_edges.size());
 	// The path starts at the first viewpoint; the move from home is free.
 	const std::vector<Joints> tour_poses = this->getPosesInTourOrder(refined_solution.placement_ik, refined_solution.order);
-	refined_solution.tour_length = joint_travel::TravelCost(tour_poses, this->settings.tour_settings.edge_weights, this->counted_joints) + blocked_charge;
+	refined_solution.tour_length = joint_travel::TravelCost(tour_poses, this->settings.tour_settings.edge_weights, this->counted_joints) + edge_charge;
 	std::vector<Joints> reached_poses;
 	for (size_t viewpoint_index : this->getReachedViewpointIndices(refined_solution.placement_ik))
 		reached_poses.push_back(refined_solution.placement_ik.ik_solutions[viewpoint_index].joints);
 	refined_solution.smallest_joint_margin = this->computeSmallestJointMargin(reached_poses);
 	const CostWeights& weights = this->settings.cost_weights;
-	refined_solution.total_cost = refined_solution.tour_length + weights.gap_penalty * refined_solution.placement_ik.gap_sum + weights.reconfiguration_cost * refined_solution.num_reconfigurations;
+	refined_solution.total_cost = refined_solution.tour_length + weights.gap_penalty * refined_solution.placement_ik.gap_sum;
 	return refined_solution;
 }
 
@@ -963,8 +996,8 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			tour_placement.ik_solutions[static_cast<size_t>(tour.order[tour_position])].joints = tour.poses[tour_position];
 		std::vector<std::pair<size_t, double>> charged_edges = this->getBlockedEdgeCharges(tour_placement, tour.order);
 		const std::vector<size_t> reconfiguration_edges = this->getReconfigurationEdges(tour_placement, tour.order);
-		for (size_t tour_position : reconfiguration_edges)
-			charged_edges.push_back({tour_position, this->settings.cost_weights.reconfiguration_cost});
+		for (const std::pair<size_t, double>& edge : this->getReconfigurationEdgeCharges(tour_placement, tour.order, charged_edges))
+			charged_edges.push_back(edge);
 		switches_per_solve += std::to_string(reconfiguration_edges.size()) + " ";
 		if (charged_edges.empty())
 		{
@@ -1420,16 +1453,31 @@ std::vector<std::pair<size_t, double>> Optimizer::getBlockedEdgeCharges(const Pl
 		const Joints& to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints;
 		if (this->isStraightJointMoveCollisionFree(thread_state, from_pose, to_pose))
 			return;
-		const double straight_cost = joint_travel::EdgeCost(from_pose, to_pose, edge_weights, this->counted_joints);
-		const bool via_home = tour_position > 0 && this->isStraightJointMoveCollisionFree(thread_state, from_pose, this->home_pose) && this->isStraightJointMoveCollisionFree(thread_state, this->home_pose, to_pose);
-		const double detour_cost = joint_travel::EdgeCost(from_pose, this->home_pose, edge_weights, this->counted_joints) + joint_travel::EdgeCost(this->home_pose, to_pose, edge_weights, this->counted_joints);
-		charges[tour_position] = via_home ? std::max(0.0, detour_cost - straight_cost) : charge_multiple * straight_cost;
+		charges[tour_position] = charge_multiple * joint_travel::EdgeCost(from_pose, to_pose, edge_weights, this->counted_joints);
 	});
 	std::vector<std::pair<size_t, double>> blocked_edges;
 	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
 		if (charges[tour_position] >= 0.0)
 			blocked_edges.push_back({tour_position, charges[tour_position]});
 	return blocked_edges;
+}
+
+// Reconfiguration edges not already charged as blocked, charged like blocked edges: a multiple of the straight edge cost.
+std::vector<std::pair<size_t, double>> Optimizer::getReconfigurationEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const std::vector<std::pair<size_t, double>>& blocked_edges)
+{
+	std::vector<std::pair<size_t, double>> charges;
+	const double charge_multiple = this->settings.cost_weights.blocked_edge_charge;
+	if (charge_multiple <= 0.0 || order.empty())
+		return charges;
+	for (size_t tour_position : this->getReconfigurationEdges(placement_ik, order))
+	{
+		if (std::any_of(blocked_edges.begin(), blocked_edges.end(), [&](const std::pair<size_t, double>& blocked_edge) { return blocked_edge.first == tour_position; }))
+			continue;
+		const Joints& from_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints;
+		const Joints& to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints;
+		charges.push_back({tour_position, charge_multiple * joint_travel::EdgeCost(from_pose, to_pose, this->settings.tour_settings.edge_weights, this->counted_joints)});
+	}
+	return charges;
 }
 
 bool Optimizer::isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
