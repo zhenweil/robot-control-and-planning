@@ -61,7 +61,7 @@ worker() {
 	source /opt/ros/humble/setup.bash
 	source "$WS/install/setup.bash"
 	set -u
-	export ROS_DOMAIN_ID=$((60 + W))
+	export ROS_DOMAIN_ID=$((${DOMAIN_BASE:-60} + W))
 	export ROS_LOG_DIR=$WORK/logs/w$W
 	mkdir -p "$ROS_LOG_DIR"
 	local n=0

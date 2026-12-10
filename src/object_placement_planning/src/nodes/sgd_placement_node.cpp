@@ -233,26 +233,20 @@ public:
 		const auto start_time = std::chrono::steady_clock::now();
 		auto GetElapsedSeconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		// Tour edges at `position` that fail to plan after the frozen-object refinement (as the baselines' path stage).
+		// With several candidate tours, the last seconds are kept for replanning the chosen one once for the report.
+		const int num_candidate_tours = static_cast<int>(this->GetParameter<int64_t>("baseline_candidate_tours", 1));  // 1 = off
+		const double candidate_cost_window = this->GetParameter<double>("baseline_candidate_cost_window", 0.10);  // share above the cheapest estimated cost
+		const double final_planning_reserve = num_candidate_tours > 1 ? this->GetParameter<double>("baseline_final_planning_reserve_sec", 10.0) : 0.0;
+		const double search_time_budget = time_budget - final_planning_reserve;
 		const object_gtsp_co_optimize::Settings base_settings = object_gtsp_co_optimize::ReadSettings(*this);
 		// Diagnostic: the latest and the kept refined tours, for the reconfiguration cause log.
 		object_gtsp_co_optimize::TourSolution latest_refined_solution;
 		object_gtsp_co_optimize::TourSolution kept_refined_solution;
 		std::vector<Joints> latest_refined_tour_poses;
 		std::vector<Joints> kept_refined_tour_poses;
-		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
-		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
+		// Planned length (rad) and failed edges of a tour: the path starts at the first viewpoint, a failed edge gets one retry.
+		auto PlanTourLength = [&](const Eigen::Vector3d& position, const std::vector<Joints>& tour_poses)
 		{
-			object_gtsp_co_optimize::Settings refine_settings = base_settings;
-			refine_settings.method_switches.freeze_object = true;
-			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
-			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
-			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
-			latest_refined_solution = solution;
-			if (solution.placement_ik.num_reached < num_viewpoint)
-				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
-			// The path starts at the first viewpoint, as the final check.
-			const std::vector<Joints> tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
-			latest_refined_tour_poses = tour_poses;
 			const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
 			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, rotation));
 			const std::vector<double> edges = PlanTourEdgeLengths(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, planning_time, planning_attempts, /*count_last_joint=*/false);
@@ -271,9 +265,49 @@ public:
 				if (!retry_failed)
 					planned_length += retry[0];
 			}
+			return std::make_pair(num_failed, planned_length);
+		};
+		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
+		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
+		{
+			object_gtsp_co_optimize::Settings refine_settings = base_settings;
+			refine_settings.method_switches.freeze_object = true;
+			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, search_time_budget - GetElapsedSeconds()));
+			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
+			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
+			latest_refined_solution = solution;
+			if (solution.placement_ik.num_reached < num_viewpoint)
+				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
+			// The path starts at the first viewpoint, as the final check.
+			const std::vector<Joints> tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
+			latest_refined_tour_poses = tour_poses;
+			const auto [num_failed, planned_length] = PlanTourLength(position, tour_poses);
 			return std::make_tuple(num_failed, solution.total_cost, planned_length, solution.num_reconfigurations);
 		};
 
+		// The cheapest estimated plannable tours, at least 5 mm apart: cost, planned length, spot, step, reconfigurations, tour, poses.
+		using CandidateTour = std::tuple<double, double, Eigen::Vector3d, StepResult, int, object_gtsp_co_optimize::TourSolution, std::vector<Joints>>;
+		std::vector<CandidateTour> candidate_tours;
+		auto AddCandidateTour = [&](double tour_cost, double planned_length, const Eigen::Vector3d& position, const StepResult& step, int num_reconfigurations)
+		{
+			if (num_candidate_tours <= 1)
+				return;
+			const CandidateTour candidate(tour_cost, planned_length, position, step, num_reconfigurations, latest_refined_solution, latest_refined_tour_poses);
+			bool is_known_spot = false;
+			for (CandidateTour& known : candidate_tours)
+			{
+				if ((std::get<2>(known) - position).norm() >= 0.005)
+					continue;
+				is_known_spot = true;
+				if (tour_cost < std::get<0>(known))
+					known = candidate;
+			}
+			if (!is_known_spot)
+				candidate_tours.push_back(candidate);
+			std::sort(candidate_tours.begin(), candidate_tours.end(), [](const CandidateTour& a, const CandidateTour& b) { return std::get<0>(a) < std::get<0>(b); });
+			if (static_cast<int>(candidate_tours.size()) > num_candidate_tours)
+				candidate_tours.resize(static_cast<size_t>(num_candidate_tours));
+		};
 		Eigen::Vector3d best_position = start.cwiseMax(lo).cwiseMin(hi);
 		StepResult best_step;
 		best_step.num_exact = -1;
@@ -289,14 +323,14 @@ public:
 		bool has_unplannable_fallback = false;
 		StepResult unplannable_fallback_step;
 		Eigen::Vector3d unplannable_fallback_position = Eigen::Vector3d::Zero();
-		while (!all_reached && !stop_search && rclcpp::ok() && GetElapsedSeconds() < time_budget)
+		while (!all_reached && !stop_search && rclcpp::ok() && GetElapsedSeconds() < search_time_budget)
 		{
 			// The first descent starts at the given start (as object_placement), later ones at a random offset from the best position
 			// (or near where the last descent ended).
 			Eigen::Vector3d position = restart == 0 ? start.cwiseMax(lo).cwiseMin(hi) : restart_near_last ? SampleNear(last_position) : Eigen::Vector3d(Eigen::Vector3d(best_position + Eigen::Vector3d(restart_offset(rng), restart_offset(rng), restart_offset(rng))).cwiseMax(lo).cwiseMin(hi));
 			std::vector<Joints> seeds(viewpoints.size(), home);
 			Eigen::Vector3d first_moment = Eigen::Vector3d::Zero(), second_moment = Eigen::Vector3d::Zero();
-			for (int step_index = 1; step_index <= max_steps && rclcpp::ok() && GetElapsedSeconds() < time_budget; ++step_index)
+			for (int step_index = 1; step_index <= max_steps && rclcpp::ok() && GetElapsedSeconds() < search_time_budget; ++step_index)
 			{
 				const StepResult step = SolveClosestIk(position, seeds);
 				RCLCPP_INFO(this->get_logger(), "restart %d step %d: abs (%.4f, %.4f, %.4f) m  exact IK %d/%d  mean gap %.4f m", restart + 1, step_index, position.x(), position.y(), position.z(), step.num_exact, num_viewpoint, step.mean_position_gap);
@@ -319,6 +353,7 @@ public:
 					stop_search = !keep_searching;
 					if (num_failed_edges == 0)
 					{
+						AddCandidateTour(tour_cost, planned_length, position, step, num_reconfigurations);
 						const bool is_cheapest = tour_cost < best_tour_cost;
 						if (is_cheapest)
 						{
@@ -365,6 +400,33 @@ public:
 			}
 			last_position = position;
 			++restart;
+		}
+		// The estimated cost is not the real path: of the cheapest few plannable tours keep the shortest planned one, replanned once for the report.
+		if (candidate_tours.size() > 1)
+		{
+			double shortest_planned_length = std::numeric_limits<double>::infinity();
+			size_t chosen = 0;
+			for (size_t candidate_index = 0; candidate_index < candidate_tours.size(); ++candidate_index)
+			{
+				const CandidateTour& candidate = candidate_tours[candidate_index];
+				if (std::get<0>(candidate) > std::get<0>(candidate_tours.front()) * (1.0 + candidate_cost_window))
+					continue;
+				RCLCPP_INFO(this->get_logger(), "candidate tour at abs (%.4f, %.4f, %.4f): estimated cost %.2f, planned length %.1f deg", std::get<2>(candidate).x(), std::get<2>(candidate).y(), std::get<2>(candidate).z(), std::get<0>(candidate), std::get<1>(candidate) * 180.0 / M_PI);
+				if (std::get<1>(candidate) >= shortest_planned_length)
+					continue;
+				shortest_planned_length = std::get<1>(candidate);
+				chosen = candidate_index;
+			}
+			const CandidateTour& chosen_tour = candidate_tours[chosen];
+			const auto [num_failed_replan, replanned_length] = PlanTourLength(std::get<2>(chosen_tour), std::get<6>(chosen_tour));
+			has_plannable_tour = num_failed_replan == 0;
+			best_tour_cost = std::get<0>(chosen_tour);
+			best_planned_length = replanned_length;
+			best_position = std::get<2>(chosen_tour);
+			best_step = std::get<3>(chosen_tour);
+			best_reconfigurations = std::get<4>(chosen_tour);
+			kept_refined_solution = std::get<5>(chosen_tour);
+			kept_refined_tour_poses = std::get<6>(chosen_tour);
 		}
 		if (has_plannable_tour)
 			all_reached = true;

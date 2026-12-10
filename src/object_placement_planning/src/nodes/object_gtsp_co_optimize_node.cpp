@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -85,13 +86,42 @@ public:
 		const auto start_time = std::chrono::steady_clock::now();
 		auto get_elapsed_seconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
-		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
+		// With several candidate tours, the last seconds are kept for planning them with OMPL and picking the shortest real path.
+		const int num_candidate_tours = static_cast<int>(this->getParameter<int64_t>("co_candidate_tours", 1));  // 1 = off
+		const double candidate_cost_window = this->getParameter<double>("co_candidate_cost_window", 0.10);  // share above the cheapest estimated cost
+		const double final_planning_reserve = num_candidate_tours > 1 ? this->getParameter<double>("co_final_planning_reserve_sec", 25.0) : 0.0;
+		const double search_budget = settings.descent_limits.time_budget - final_planning_reserve;
+		object_gtsp_co_optimize::Settings search_settings = settings;
+		search_settings.descent_limits.time_budget = search_budget;
+		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, search_settings, progress_display);
+		std::vector<object_gtsp_co_optimize::TourSolution> candidate_solutions;
+		// The cheapest estimated tours that reach everything, at least 5 mm apart.
+		const auto add_candidate = [&](const object_gtsp_co_optimize::TourSolution& candidate)
+		{
+			if (num_candidate_tours <= 1 || candidate.placement_ik.num_reached != num_viewpoints)
+				return;
+			bool is_known_spot = false;
+			for (object_gtsp_co_optimize::TourSolution& known : candidate_solutions)
+			{
+				if ((known.placement_ik.object_position - candidate.placement_ik.object_position).norm() >= 0.005)
+					continue;
+				is_known_spot = true;
+				if (candidate.total_cost < known.total_cost)
+					known = candidate;
+			}
+			if (!is_known_spot)
+				candidate_solutions.push_back(candidate);
+			std::sort(candidate_solutions.begin(), candidate_solutions.end(), [](const object_gtsp_co_optimize::TourSolution& a, const object_gtsp_co_optimize::TourSolution& b) { return a.total_cost < b.total_cost; });
+			if (static_cast<int>(candidate_solutions.size()) > num_candidate_tours)
+				candidate_solutions.resize(static_cast<size_t>(num_candidate_tours));
+		};
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
+		add_candidate(solution);
 		// Optional: the descent again from the best spot with fresh IK, while it improves and time is left.
 		const bool restart_from_best = this->getParameter<bool>("co_restart_from_best", false);
 		while (restart_from_best && rclcpp::ok())
 		{
-			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
+			const double time_left = search_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
 				break;
 			object_gtsp_co_optimize::Settings restart_settings = settings;
@@ -101,6 +131,7 @@ public:
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
 			RCLCPP_INFO(this->get_logger(), "restart from best: reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
+			add_candidate(restarted);
 			if (!reaches_more && !cheaper)
 				break;
 			solution = restarted;
@@ -111,7 +142,7 @@ public:
 		std::uniform_real_distribution<double> restart_offset(-random_restart_radius, random_restart_radius);
 		while (random_restart_radius > 0.0 && rclcpp::ok())
 		{
-			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
+			const double time_left = search_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
 				break;
 			// Capped to the search box, so the logged spot is where the descent really starts.
@@ -123,10 +154,28 @@ public:
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
 			RCLCPP_INFO(this->get_logger(), "random restart from abs (%.4f, %.4f, %.4f): reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
+			add_candidate(restarted);
 			if (reaches_more || cheaper)
 				solution = restarted;
 		}
 		const double search_seconds = get_elapsed_seconds();
+		// The estimated cost is not the real path: plan the cheapest few with OMPL and keep the shortest planned path.
+		if (candidate_solutions.size() > 1)
+		{
+			double shortest_planned_length = std::numeric_limits<double>::infinity();
+			for (const object_gtsp_co_optimize::TourSolution& candidate : candidate_solutions)
+			{
+				if (candidate.total_cost > candidate_solutions.front().total_cost * (1.0 + candidate_cost_window))
+					continue;
+				scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(candidate.placement_ik.object_position, this->object_rotation));
+				const PlannedTour candidate_plan = this->planTour(optimizer.getPosesInTourOrder(candidate.placement_ik, candidate.order), optimizer.getCountedJoints(), optimizer.getEdgeWeights(), /*with_times=*/false);
+				RCLCPP_INFO(this->get_logger(), "candidate tour at abs (%.4f, %.4f, %.4f): estimated cost %.2f, planned length %.1f deg, %d failed edges", candidate.placement_ik.object_position.x(), candidate.placement_ik.object_position.y(), candidate.placement_ik.object_position.z(), candidate.total_cost, candidate_plan.length * degrees_per_radian, candidate_plan.num_failed_edges);
+				if (candidate_plan.length >= shortest_planned_length)
+					continue;
+				shortest_planned_length = candidate_plan.length;
+				solution = candidate;
+			}
+		}
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
 
@@ -259,7 +308,7 @@ private:
 
 	// TODO: also count reconfigurations on the planned OMPL path (large joint swings).
 	// Planned length and time of the tour; a failed edge is penalized.
-	PlannedTour planTour(const std::vector<Joints>& tour_poses, const std::vector<int>& counted_joints, const joint_travel::EdgeWeights& edge_weights)
+	PlannedTour planTour(const std::vector<Joints>& tour_poses, const std::vector<int>& counted_joints, const joint_travel::EdgeWeights& edge_weights, bool with_times = true)
 	{
 		const rclcpp::Node::SharedPtr node = this->shared_from_this();
 		const EdgePlanner plan_lengths = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgeLengths(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts, /*count_last_joint=*/false); };
@@ -271,7 +320,7 @@ private:
 		const Joints& first_pose = tour_poses.front();
 		const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
 		const std::vector<double> edge_lengths = this->planEdgesWithRetry(first_pose, later_poses, plan_lengths);
-		const std::vector<double> edge_times = this->planEdgesWithRetry(first_pose, later_poses, plan_times);
+		const std::vector<double> edge_times = with_times ? this->planEdgesWithRetry(first_pose, later_poses, plan_times) : std::vector<double>();
 		for (size_t edge_index = 0; edge_index < later_poses.size(); ++edge_index)
 		{
 			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];

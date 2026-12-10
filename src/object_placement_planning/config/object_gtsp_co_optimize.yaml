@@ -7,12 +7,12 @@
     initial_x: 0.342                      # below the home tool0, halfway between the table and the tool
     initial_y: -0.05
     initial_z: 0.207
-    x_min: 0.1
+    x_min: 0.2                            # work cell on a bench in front of the robot: 20 to 60 cm from the base
     x_max: 0.6
-    y_min: -0.6
-    y_max: 0.6
-    z_min: -0.7
-    z_max: 0.7
+    y_min: -0.3                           # 60 cm wide, centered on the robot
+    y_max: 0.3
+    z_min: 0.0                            # from the table surface
+    z_max: 0.5                            # up to a 50 cm pedestal
 
     # Hard constraints
     joint_margin_deg: 5.72958             # deg: hard margin from every joint limit (read by the launch file)
@@ -54,6 +54,12 @@
     real_cost_attempts: 3                 # OMPL attempts per edge; the shortest (fastest for time) is kept
     co_retry_planning_time: 5.0           # s per OMPL attempt on an edge that failed the first pass (SGD: baseline_retry_planning_time)
     co_retry_attempts: 1                  # OMPL attempts on such an edge (SGD: baseline_retry_attempts)
+    co_candidate_tours: 3                 # plan the cheapest N tours with OMPL at the end and keep the shortest planned path (1 = off)
+    co_candidate_cost_window: 0.10        # only tours within this share of the cheapest estimated cost are planned
+    co_final_planning_reserve_sec: 25.0   # seconds taken off the search budget to plan the candidates and the chosen tour
+    baseline_candidate_tours: 3           # SGD baseline: the same choice among its cheapest plannable refined tours
+    baseline_candidate_cost_window: 0.10  # SGD baseline, same window
+    baseline_final_planning_reserve_sec: 10.0  # SGD baseline: seconds taken off its budget to replan the chosen tour once
     baseline_retry_planning_time: 5.0     # SGD baseline, same retry as co_retry_planning_time
     baseline_retry_attempts: 1            # SGD baseline, same retry as co_retry_attempts
     unreachable_length_penalty_deg: 2864.789  # deg added to the planned length for an edge that fails to plan
