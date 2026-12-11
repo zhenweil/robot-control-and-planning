@@ -447,7 +447,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 // no gain is predicted. Joint arithmetic only: no IK, no collision checks.
 double Optimizer::computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction)
 {
-	const double probe = 0.25 * this->settings.step_sizes.initial_step;
+	const double probe = 0.25 * this->settings.step_sizes.cpd_max_step;
 	const auto get_carried_travel = [&](double distance)
 	{
 		const std::vector<Joints> carried_poses = this->carryPoses(solution.placement_ik, distance * direction);
@@ -464,11 +464,11 @@ double Optimizer::computeCpdStepSize(const TourSolution& solution, const Eigen::
 	if (slope >= 0.0)
 		return 0.0;
 	if (curvature <= 0.0)
-		return this->settings.step_sizes.initial_step;
+		return this->settings.step_sizes.cpd_max_step;
 	const double minimum_step = -slope / curvature;
 	if (minimum_step < this->settings.step_sizes.min_step)
 		return 0.0;
-	return std::min(minimum_step, this->settings.step_sizes.initial_step);
+	return std::min(minimum_step, this->settings.step_sizes.cpd_max_step);
 }
 
 // The part of a move direction that does not point against the last kept move; zero if less than smallest_kept_share is left.

@@ -72,7 +72,8 @@
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
-    co_initial_step: 0.02                 # m: every object move starts at this step; a rejected try halves it
+    co_initial_step: 0.04                 # m: KME moves start at this step; a rejected try halves it
+    co_cpd_max_step: 0.02                 # m: largest CPD step
     co_min_step: 0.001                    # m: no try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it

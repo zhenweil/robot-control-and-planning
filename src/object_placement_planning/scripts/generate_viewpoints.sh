@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates the viewpoints for each object (no reachability check) into a folder that survives a reboot.
-# Usage: src/object_placement_planning/scripts/generate_viewpoints.sh [bunny|bunny_0.8x|bunny_full|bunny_8cm|bunny_20cm|bunny_16cm|bunny_14cm|armadillo|armadillo_1.5x|armadillo_12cm|armadillo_original|armadillo_18cm|armadillo_24cm|dragon_16cm|dragon_16cm_50|dragon_20cm|dragon_original|all] [output_root]
+# Usage: src/object_placement_planning/scripts/generate_viewpoints.sh [bunny|bunny_0.8x|bunny_full|bunny_8cm|bunny_20cm|bunny_16cm|bunny_14cm|armadillo|armadillo_1.5x|armadillo_12cm|armadillo_original|armadillo_18cm|armadillo_24cm|dragon_16cm|dragon_16cm_50|dragon_20cm|dragon_24cm|dragon_original|all] [output_root]
 set -eo pipefail
 
 WORKSPACE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -39,12 +39,13 @@ case "$OBJECT" in
 	dragon_16cm) generate dragon_16cm viewpoint_generator_dragon_16cm.yaml ;;
 	dragon_16cm_50) generate dragon_16cm_50 viewpoint_generator_dragon_16cm_50.yaml ;;
 	dragon_20cm) generate dragon_20cm viewpoint_generator_dragon_20cm.yaml ;;
+	dragon_24cm) generate dragon_24cm viewpoint_generator_dragon_24cm.yaml ;;
 	dragon_original) generate dragon_original viewpoint_generator_dragon_original.yaml ;;
 	all)
 		generate bunny viewpoint_generator_stanford_bunny.yaml
 		generate armadillo viewpoint_generator_armadillo.yaml
 		;;
-	*) echo "unknown object: $OBJECT (bunny, bunny_0.8x, bunny_full, bunny_8cm, bunny_20cm, bunny_16cm, bunny_14cm, armadillo, armadillo_1.5x, armadillo_12cm, armadillo_original, armadillo_18cm, armadillo_24cm, dragon_16cm, dragon_16cm_50, dragon_20cm, dragon_original or all)" >&2; exit 1 ;;
+	*) echo "unknown object: $OBJECT (bunny, bunny_0.8x, bunny_full, bunny_8cm, bunny_20cm, bunny_16cm, bunny_14cm, armadillo, armadillo_1.5x, armadillo_12cm, armadillo_original, armadillo_18cm, armadillo_24cm, dragon_16cm, dragon_16cm_50, dragon_20cm, dragon_24cm, dragon_original or all)" >&2; exit 1 ;;
 esac
 
 grep -h "selected" "$OUTPUT_ROOT"/*/generation.log

@@ -108,6 +108,7 @@ struct StepSizes
 {
 	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
+	double cpd_max_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
 	double initial_slide_scale_deg = 17.18873;  // first-try scale on the normalized pose slides
