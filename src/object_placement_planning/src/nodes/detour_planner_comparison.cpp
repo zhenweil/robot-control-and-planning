@@ -4,13 +4,16 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <Eigen/Geometry>
 #include <json/json.h>
+#include <moveit/collision_detection/collision_common.h>
 #include <moveit/kinematic_constraints/utils.h>
 #include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
@@ -98,6 +101,12 @@ public:
 		const planning_scene_monitor::PlanningSceneMonitorPtr scene = BuildLocalCollisionScene(this->shared_from_this(), mesh_path, mesh_scale, nominal, rotation);
 		object_gtsp_co_optimize::AddMountingSurface(scene);
 		object_gtsp_co_optimize::AddTurntable(scene, mesh_path, mesh_scale);
+		if (this->getParameter<bool>("diagnose_edges", false))
+		{
+			this->diagnoseEdges(edges, model, group, group_name, scene, rotation, output_file);
+			rclcpp::shutdown();
+			return;
+		}
 		planning_pipeline::PlanningPipeline pipeline(model, this->shared_from_this(), "ompl");
 		pipeline.displayComputedMotionPlans(false);
 		pipeline.checkSolutionPaths(false);
@@ -176,6 +185,189 @@ public:
 	}
 
 private:
+	// For each saved edge: where the straight joint move first collides, with what, whether it is free without the object, and the path through home.
+	void diagnoseEdges(const Json::Value& edges, const moveit::core::RobotModelConstPtr& model, const moveit::core::JointModelGroup* group, const std::string& group_name, const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const Eigen::Matrix3d& rotation, const std::string& output_file)
+	{
+		const Joints home_joints = this->getParameter<std::vector<double>>("initial_joints", std::vector<double>());
+		moveit::core::RobotState state(model);
+		state.setToDefaultValues();
+		struct Walk
+		{
+			bool free = true;
+			double first_fraction = -1.0;
+			int num_colliding = 0;
+			int num_checks = 0;
+			std::set<std::string> pairs;
+		};
+		const auto walk = [&](const Joints& from, const Joints& to)
+		{
+			Walk result;
+			double largest_change = 0.0;
+			for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
+				largest_change = std::max(largest_change, std::abs(to[joint_index] - from[joint_index]));
+			result.num_checks = std::max(1, static_cast<int>(std::ceil(largest_change / 0.02)));
+			Joints pose(from.size());
+			for (int check_index = 0; check_index < result.num_checks; ++check_index)
+			{
+				const double fraction = static_cast<double>(check_index) / result.num_checks;
+				for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
+					pose[joint_index] = from[joint_index] + fraction * (to[joint_index] - from[joint_index]);
+				state.setJointGroupPositions(group, pose.data());
+				state.update();
+				planning_scene_monitor::LockedPlanningSceneRO locked(scene);
+				if (locked->isStateValid(state, group_name))
+					continue;
+				++result.num_colliding;
+				if (result.free)
+				{
+					result.free = false;
+					result.first_fraction = fraction;
+				}
+				collision_detection::CollisionRequest request;
+				request.group_name = group_name;
+				request.contacts = true;
+				request.max_contacts = 50;
+				request.max_contacts_per_pair = 1;
+				collision_detection::CollisionResult response;
+				locked->checkCollision(request, response, state);
+				if (response.contacts.empty())
+					result.pairs.insert("joint limit or constraint");
+				for (const auto& contact : response.contacts)
+					result.pairs.insert(contact.first.first + " - " + contact.first.second);
+			}
+			return result;
+		};
+		const auto distance = [](const Joints& a, const Joints& b)
+		{
+			double squared = 0.0;
+			for (size_t joint_index = 0; joint_index + 1 < a.size(); ++joint_index)
+				squared += (a[joint_index] - b[joint_index]) * (a[joint_index] - b[joint_index]);
+			return std::sqrt(squared);
+		};
+		// Joints 1-3 (base) and 4-end (wrist) moved in separate straight stages; the wrist stage keeps the camera off the forearm.
+		const size_t first_wrist_joint = 3;
+		const auto make_waypoints = [&](int kind, const Joints& from, const Joints& to)
+		{
+			Joints stage_one = from, stage_two = from;
+			for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
+			{
+				const bool is_wrist = joint_index >= first_wrist_joint;
+				if (kind == 0)  // wrist first, then base
+					stage_one[joint_index] = is_wrist ? to[joint_index] : from[joint_index];
+				if (kind == 1)  // base first, then wrist
+					stage_one[joint_index] = is_wrist ? from[joint_index] : to[joint_index];
+				if (kind == 2)  // wrist to home, base, wrist to the goal
+				{
+					stage_one[joint_index] = is_wrist ? home_joints[joint_index] : from[joint_index];
+					stage_two[joint_index] = is_wrist ? home_joints[joint_index] : to[joint_index];
+				}
+			}
+			if (kind == 2)
+				return std::vector<Joints>{from, stage_one, stage_two, to};
+			return std::vector<Joints>{from, stage_one, to};
+		};
+		const char* stage_names[3] = {"wrist first", "base first", "wrist to home, base, wrist to goal"};
+		int num_stage_free[3] = {0, 0, 0}, num_any_stage_free = 0;
+		double sum_best_stage_length = 0.0, sum_reference_when_any_free = 0.0, sum_best_of_both = 0.0;
+		Json::Value output;
+		std::map<std::string, int> pair_counts;
+		int num_free_without_object = 0, num_via_home_free = 0, num_edges = 0, num_still_blocked_by_ground_or_self = 0;
+		double sum_reference = 0.0, sum_direct = 0.0, sum_via_home = 0.0, sum_via_home_free_only = 0.0, sum_reference_when_free = 0.0;
+		for (Json::ArrayIndex edge_index = 0; edge_index < edges.size(); ++edge_index)
+		{
+			const Json::Value& edge = edges[edge_index];
+			const Eigen::Vector3d object_position(edge["object"][0].asDouble(), edge["object"][1].asDouble(), edge["object"][2].asDouble());
+			Joints start_joints, goal_joints;
+			for (const Json::Value& value : edge["start"])
+				start_joints.push_back(value.asDouble());
+			for (const Json::Value& value : edge["goal"])
+				goal_joints.push_back(value.asDouble());
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(object_position, rotation));
+			const Walk direct = walk(start_joints, goal_joints);
+			Walk to_home, from_home;
+			if (home_joints.size() == start_joints.size())
+			{
+				to_home = walk(start_joints, home_joints);
+				from_home = walk(home_joints, goal_joints);
+			}
+			const bool via_home_free = to_home.free && from_home.free && home_joints.size() == start_joints.size();
+			double stage_length[3] = {-1.0, -1.0, -1.0};
+			double best_stage_length = -1.0;
+			std::string stage_text;
+			for (int kind = 0; kind < 3 && home_joints.size() == start_joints.size(); ++kind)
+			{
+				const std::vector<Joints> waypoints = make_waypoints(kind, start_joints, goal_joints);
+				bool all_free = true;
+				double length = 0.0;
+				for (size_t segment = 0; segment + 1 < waypoints.size() && all_free; ++segment)
+				{
+					all_free = walk(waypoints[segment], waypoints[segment + 1]).free;
+					length += distance(waypoints[segment], waypoints[segment + 1]);
+				}
+				if (!all_free)
+					continue;
+				stage_length[kind] = length;
+				++num_stage_free[kind];
+				if (best_stage_length < 0.0 || length < best_stage_length)
+					best_stage_length = length;
+				stage_text += std::string(stage_names[kind]) + " " + std::to_string(length).substr(0, 4) + "; ";
+			}
+			if (best_stage_length >= 0.0)
+			{
+				++num_any_stage_free;
+				sum_best_stage_length += best_stage_length;
+				sum_reference_when_any_free += edge["reference_length"].asDouble();
+			}
+			sum_best_of_both += best_stage_length >= 0.0 ? std::min(best_stage_length, edge["reference_length"].asDouble()) : edge["reference_length"].asDouble();
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(Eigen::Vector3d(5.0, 5.0, 5.0), rotation));
+			const Walk without_object = walk(start_joints, goal_joints);
+			++num_edges;
+			const double reference = edge["reference_length"].asDouble();
+			const double direct_length = distance(start_joints, goal_joints);
+			const double via_home_length = home_joints.size() == start_joints.size() ? distance(start_joints, home_joints) + distance(home_joints, goal_joints) : -1.0;
+			sum_reference += reference;
+			sum_direct += direct_length;
+			if (via_home_free)
+			{
+				++num_via_home_free;
+				sum_via_home_free_only += via_home_length;
+				sum_reference_when_free += reference;
+			}
+			sum_via_home += via_home_length;
+			if (without_object.free)
+				++num_free_without_object;
+			else
+				++num_still_blocked_by_ground_or_self;
+			for (const std::string& pair : direct.pairs)
+				++pair_counts[pair];
+			std::string pairs_text;
+			for (const std::string& pair : direct.pairs)
+				pairs_text += pair + "; ";
+			Json::Value edge_output;
+			edge_output["reference_length_rad"] = reference;
+			edge_output["straight_distance_rad"] = direct_length;
+			edge_output["via_home_length_rad"] = via_home_length;
+			edge_output["first_collision_fraction"] = direct.first_fraction;
+			edge_output["share_of_move_colliding"] = static_cast<double>(direct.num_colliding) / direct.num_checks;
+			edge_output["contact_pairs"] = pairs_text;
+			edge_output["via_home_free"] = via_home_free;
+			edge_output["free_without_object"] = without_object.free;
+			edge_output["staged_paths_free"] = stage_text;
+			edge_output["best_staged_length_rad"] = best_stage_length;
+			output["edges"].append(edge_output);
+			RCLCPP_INFO(this->get_logger(), "edge %u: OMPL %.1f rad, straight %.1f, via home %.1f (%s) | straight move collides from %.0f%% on, %.0f%% of it colliding | with: %s | free without the object: %s | staged paths free: %s", edge_index, reference, direct_length, via_home_length, via_home_free ? "free" : "blocked", 100.0 * direct.first_fraction, 100.0 * direct.num_colliding / direct.num_checks, pairs_text.c_str(), without_object.free ? "yes" : "no", stage_text.c_str());
+		}
+		RCLCPP_INFO(this->get_logger(), "SUMMARY %d edges: straight move free once the object and turntable are removed: %d; still blocked without them (ground or the arm itself): %d", num_edges, num_free_without_object, num_still_blocked_by_ground_or_self);
+		for (const auto& entry : pair_counts)
+			RCLCPP_INFO(this->get_logger(), "SUMMARY contact pair %s: in %d of %d edges", entry.first.c_str(), entry.second, num_edges);
+		RCLCPP_INFO(this->get_logger(), "SUMMARY path through home: free on %d of %d edges; on those edges mean length %.1f rad against OMPL %.1f rad (all edges: straight %.1f, OMPL %.1f)", num_via_home_free, num_edges, num_via_home_free ? sum_via_home_free_only / num_via_home_free : 0.0, num_via_home_free ? sum_reference_when_free / num_via_home_free : 0.0, sum_direct / std::max(1, num_edges), sum_reference / std::max(1, num_edges));
+		for (int kind = 0; kind < 3; ++kind)
+			RCLCPP_INFO(this->get_logger(), "SUMMARY staged path '%s': free on %d of %d edges", stage_names[kind], num_stage_free[kind], num_edges);
+		RCLCPP_INFO(this->get_logger(), "SUMMARY at least one staged path free on %d of %d edges; on those edges the shortest staged path is %.1f rad on average against OMPL %.1f rad; mean over all edges if each uses the shorter of the two: %.1f rad against OMPL %.1f rad", num_any_stage_free, num_edges, num_any_stage_free ? sum_best_stage_length / num_any_stage_free : 0.0, num_any_stage_free ? sum_reference_when_any_free / num_any_stage_free : 0.0, sum_best_of_both / std::max(1, num_edges), sum_reference / std::max(1, num_edges));
+		std::ofstream(output_file) << output;
+		RCLCPP_INFO(this->get_logger(), "Done.");
+	}
+
 	template <typename T>
 	T getParameter(const std::string& name, const T& fallback)
 	{

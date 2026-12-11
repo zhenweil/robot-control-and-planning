@@ -21,6 +21,7 @@ def generate_launch_description():
         DeclareLaunchArgument("comparison_output", default_value="/tmp/detour_planner_comparison.json"),
         DeclareLaunchArgument("comparison_long_time", default_value="5.0"),
         DeclareLaunchArgument("comparison_max_edges", default_value="1000"),
+        DeclareLaunchArgument("diagnose_edges", default_value="false", description="true: only check what blocks the straight move of each edge, no planning."),
     ]
 
     object_pose_config = PathJoinSubstitution([FindPackageShare("object_placement_planning"), "config", "object_pose.yaml"])
@@ -36,6 +37,7 @@ def generate_launch_description():
             "comparison_output": LaunchConfiguration("comparison_output").perform(context),
             "comparison_long_time": float(LaunchConfiguration("comparison_long_time").perform(context)),
             "comparison_max_edges": int(LaunchConfiguration("comparison_max_edges").perform(context)),
+            "diagnose_edges": LaunchConfiguration("diagnose_edges").perform(context).lower() == "true",
         }
         return [Node(
             package="object_placement_planning",
