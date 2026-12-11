@@ -1,6 +1,7 @@
 // Runs object_gtsp_co_optimize: reads parameters, runs the descent, plans the result and saves it.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -40,7 +41,7 @@ using Joints = std::vector<double>;
 using MarkerArrayPublisher = rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr;
 
 // Planned length or time per edge; negative if planning failed.
-using EdgePlanner = std::function<std::vector<double>(const std::vector<Joints>& tour_poses, const Joints& start_pose, double planning_time, int planning_attempts)>;
+using EdgePlanner = std::function<std::vector<std::array<double, 4>>(const std::vector<Joints>& tour_poses, const Joints& start_pose, double planning_time, int planning_attempts)>;  // per edge: value (length or time), camera position deviation, camera orientation deviation, OMPL used
 
 // Final check of the tour, measured only.
 struct PlannedTour
@@ -48,6 +49,7 @@ struct PlannedTour
 	double length = 0.0;  // rad
 	double time = 0.0;  // s, for reference
 	int num_failed_edges = 0;
+	std::vector<std::array<double, 4>> edges;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
 };
 
 }  // namespace
@@ -189,14 +191,53 @@ public:
 		const double seconds = get_elapsed_seconds();
 		// Independent count, after the timed search: MoveIt Cartesian paths along each edge.
 		int num_cartesian_reconfigurations = -1;
+		std::vector<int> reconfiguration_edge_flags;
 		if (all_reached)
-			num_cartesian_reconfigurations = CountStraightLineReconfigurations(this->model, this->scene, this->group_name, "tool0", tour_poses, settings.tour_settings.reconfiguration_check_camera_move_per_step, settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg / degrees_per_radian, settings.tour_settings.path_check_max_joint_jump_deg / degrees_per_radian);
+		{
+			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(this->model, this->scene, this->group_name, "tool0", tour_poses, settings.tour_settings.reconfiguration_check_camera_move_per_step, settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg / degrees_per_radian, settings.tour_settings.path_check_max_joint_jump_deg / degrees_per_radian);
+			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
+				num_cartesian_reconfigurations = static_cast<int>(std::count(reconfiguration_edge_flags.begin(), reconfiguration_edge_flags.end(), 1));
+		}
+		// How far the camera strays from the straight line between consecutive viewpoints on the path that is run, measured on the planned edges.
+		const std::vector<std::array<double, 4>>& edge_details = planned_tour.edges;
+		// A reconfiguration by camera deviation: an edge whose run path strays farther than this from the straight line between its viewpoints.
+		const double deviation_threshold = this->getParameter<double>("reconfiguration_deviation_threshold_m", 0.02);
+		int num_deviation_reconfigurations = -1;
+		if (!edge_details.empty())
+		{
+			num_deviation_reconfigurations = static_cast<int>(std::count_if(edge_details.begin(), edge_details.end(), [&](const std::array<double, 4>& edge) { return edge[1] > deviation_threshold; }));
+			RCLCPP_INFO(this->get_logger(), "Reconfigurations by camera deviation (more than %.0f cm off the straight line on the run path): %d", deviation_threshold * 100.0, num_deviation_reconfigurations);
+		}
+		if (!edge_details.empty())
+		{
+			double largest_position_deviation = 0.0, total_position_deviation = 0.0, largest_orientation_deviation = 0.0, total_orientation_deviation = 0.0;
+			int num_measured_edges = 0, num_ompl_edges = 0;
+			for (const std::array<double, 4>& edge : edge_details)
+			{
+				if (edge[0] < 0.0)
+					continue;
+				++num_measured_edges;
+				num_ompl_edges += edge[3] > 0.5 ? 1 : 0;
+				largest_position_deviation = std::max(largest_position_deviation, edge[1]);
+				total_position_deviation += edge[1];
+				largest_orientation_deviation = std::max(largest_orientation_deviation, edge[2]);
+				total_orientation_deviation += edge[2];
+			}
+			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges planned by OMPL; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * degrees_per_radian, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * degrees_per_radian : 0.0);
+		}
+		if (!reconfiguration_edge_flags.empty() && reconfiguration_edge_flags.front() >= 0)
+			for (size_t edge_index = 0; edge_index < reconfiguration_edge_flags.size() && edge_index < edge_details.size(); ++edge_index)
+				if (reconfiguration_edge_flags[edge_index] == 1)
+					RCLCPP_INFO(this->get_logger(), "Reconfiguration edge %zu (MoveIt): camera %.1f cm off the straight line on the run path, %.0f deg, path %.1f rad, %s", edge_index, edge_details[edge_index][1] * 100.0, edge_details[edge_index][2] * degrees_per_radian, edge_details[edge_index][0], edge_details[edge_index][3] > 0.5 ? "planned by OMPL" : "simple joint move");
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_tour.length * degrees_per_radian, planned_tour.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_tour.time, seconds);
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (this node counted %d)", num_cartesian_reconfigurations, solution.num_reconfigurations);
 		if (all_reached)
+		{
 			optimizer.logReconfigurationCauses(solution);
+			optimizer.logDetourCauses(solution);
+		}
 		else
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s).", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds);
 
@@ -213,11 +254,21 @@ public:
 		result_json["failed_edges"] = planned_tour.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
 		result_json["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
+		result_json["deviation_reconfigurations"] = num_deviation_reconfigurations;
 		result_json["smallest_joint_margin_deg"] = smallest_margin * degrees_per_radian;
 		result_json["search_seconds"] = search_seconds;
 		result_json["seconds"] = seconds;
 		for (int viewpoint : solution.order)
 			result_json["tour_order"].append(viewpoint);
+		for (int flag : reconfiguration_edge_flags)
+			result_json["edge_reconfiguration"].append(flag == 1);
+		for (const std::array<double, 4>& edge : edge_details)
+		{
+			result_json["edge_planned_length_rad"].append(edge[0]);
+			result_json["edge_camera_position_deviation_m"].append(edge[1]);
+			result_json["edge_camera_orientation_deviation_deg"].append(edge[2] * degrees_per_radian);
+			result_json["edge_used_ompl"].append(edge[3] > 0.5);
+		}
 		for (const Joints& pose : tour_poses)
 		{
 			Json::Value joints_json(Json::arrayValue);
@@ -291,19 +342,19 @@ private:
 	}
 
 	// Plans every edge; a failed edge is retried once with the longer retry budget, as the SGD baseline does.
-	std::vector<double> planEdgesWithRetry(const Joints& first_pose, const std::vector<Joints>& later_poses, const EdgePlanner& plan_edges)
+	std::vector<std::array<double, 4>> planEdgesWithRetry(const Joints& first_pose, const std::vector<Joints>& later_poses, const EdgePlanner& plan_edges)
 	{
-		std::vector<double> edge_values = plan_edges(later_poses, first_pose, this->planning_time, this->planning_attempts);
-		for (size_t edge_index = 0; edge_index < later_poses.size() && edge_index < edge_values.size(); ++edge_index)
+		std::vector<std::array<double, 4>> edge_rows = plan_edges(later_poses, first_pose, this->planning_time, this->planning_attempts);
+		for (size_t edge_index = 0; edge_index < later_poses.size() && edge_index < edge_rows.size(); ++edge_index)
 		{
-			if (edge_values[edge_index] >= 0.0)
+			if (edge_rows[edge_index][0] >= 0.0)
 				continue;
 			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];
-			const std::vector<double> retry = plan_edges({later_poses[edge_index]}, start_pose, this->retry_planning_time, this->retry_planning_attempts);
+			const std::vector<std::array<double, 4>> retry = plan_edges({later_poses[edge_index]}, start_pose, this->retry_planning_time, this->retry_planning_attempts);
 			if (!retry.empty())
-				edge_values[edge_index] = retry[0];
+				edge_rows[edge_index] = retry[0];
 		}
-		return edge_values;
+		return edge_rows;
 	}
 
 	// TODO: also count reconfigurations on the planned OMPL path (large joint swings).
@@ -311,24 +362,31 @@ private:
 	PlannedTour planTour(const std::vector<Joints>& tour_poses, const std::vector<int>& counted_joints, const joint_travel::EdgeWeights& edge_weights, bool with_times = true)
 	{
 		const rclcpp::Node::SharedPtr node = this->shared_from_this();
-		const EdgePlanner plan_lengths = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgeLengths(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts, /*count_last_joint=*/false); };
-		const EdgePlanner plan_times = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgeTimes(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts); };
+		const EdgePlanner plan_lengths = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts) { return PlanTourEdgesWithCameraDeviation(node, this->model, this->scene, poses, start_pose, this->group_name, "tool0", time, attempts, /*count_last_joint=*/false); };
+		const EdgePlanner plan_times = [&](const std::vector<Joints>& poses, const Joints& start_pose, double time, int attempts)
+		{
+			std::vector<std::array<double, 4>> time_rows;
+			for (double edge_time : PlanTourEdgeTimes(node, this->model, this->scene, poses, start_pose, this->group_name, time, attempts))
+				time_rows.push_back({edge_time, -1.0, -1.0, 0.0});
+			return time_rows;
+		};
 		PlannedTour planned_tour;
 		if (tour_poses.empty())
 			return planned_tour;
 		// The planned path starts at the first viewpoint; the move from home is not part of it.
 		const Joints& first_pose = tour_poses.front();
 		const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
-		const std::vector<double> edge_lengths = this->planEdgesWithRetry(first_pose, later_poses, plan_lengths);
-		const std::vector<double> edge_times = with_times ? this->planEdgesWithRetry(first_pose, later_poses, plan_times) : std::vector<double>();
+		const std::vector<std::array<double, 4>> edge_lengths = this->planEdgesWithRetry(first_pose, later_poses, plan_lengths);
+		const std::vector<std::array<double, 4>> edge_times = with_times ? this->planEdgesWithRetry(first_pose, later_poses, plan_times) : std::vector<std::array<double, 4>>();
+		planned_tour.edges = edge_lengths;
 		for (size_t edge_index = 0; edge_index < later_poses.size(); ++edge_index)
 		{
 			const Joints& start_pose = edge_index == 0 ? first_pose : later_poses[edge_index - 1];
-			const bool length_planned = edge_index < edge_lengths.size() && edge_lengths[edge_index] >= 0.0;
+			const bool length_planned = edge_index < edge_lengths.size() && edge_lengths[edge_index][0] >= 0.0;
 			planned_tour.num_failed_edges += length_planned ? 0 : 1;
-			planned_tour.length += length_planned ? edge_lengths[edge_index] : joint_travel::JointDistance(start_pose, later_poses[edge_index], counted_joints) + this->unreachable_length_penalty;
-			const bool time_planned = edge_index < edge_times.size() && edge_times[edge_index] >= 0.0;
-			planned_tour.time += time_planned ? edge_times[edge_index] : joint_travel::StraightMoveTime(start_pose, later_poses[edge_index], edge_weights.max_velocity, edge_weights.max_acceleration) + this->unreachable_time_penalty;
+			planned_tour.length += length_planned ? edge_lengths[edge_index][0] : joint_travel::JointDistance(start_pose, later_poses[edge_index], counted_joints) + this->unreachable_length_penalty;
+			const bool time_planned = edge_index < edge_times.size() && edge_times[edge_index][0] >= 0.0;
+			planned_tour.time += time_planned ? edge_times[edge_index][0] : joint_travel::StraightMoveTime(start_pose, later_poses[edge_index], edge_weights.max_velocity, edge_weights.max_acceleration) + this->unreachable_time_penalty;
 		}
 		return planned_tour;
 	}

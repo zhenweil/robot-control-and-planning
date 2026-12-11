@@ -3,6 +3,7 @@
 // the time budget runs out.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -244,27 +245,33 @@ public:
 		object_gtsp_co_optimize::TourSolution kept_refined_solution;
 		std::vector<Joints> latest_refined_tour_poses;
 		std::vector<Joints> kept_refined_tour_poses;
+		std::vector<std::array<double, 4>> latest_refined_edge_details;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
+		std::vector<std::array<double, 4>> kept_refined_edge_details;
 		// Planned length (rad) and failed edges of a tour: the path starts at the first viewpoint, a failed edge gets one retry.
 		auto PlanTourLength = [&](const Eigen::Vector3d& position, const std::vector<Joints>& tour_poses)
 		{
 			const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
 			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, rotation));
-			const std::vector<double> edges = PlanTourEdgeLengths(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, planning_time, planning_attempts, /*count_last_joint=*/false);
+			std::vector<std::array<double, 4>> edges = PlanTourEdgesWithCameraDeviation(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, "tool0", planning_time, planning_attempts, /*count_last_joint=*/false);
 			int num_failed = 0;
 			double planned_length = 0.0;
 			for (size_t k = 0; k < later_poses.size(); ++k)
 			{
-				if (k < edges.size() && edges[k] >= 0.0)
+				if (k < edges.size() && edges[k][0] >= 0.0)
 				{
-					planned_length += edges[k];
+					planned_length += edges[k][0];
 					continue;
 				}
-				const std::vector<double> retry = PlanTourEdgeLengths(this->shared_from_this(), model, scene, {later_poses[k]}, k == 0 ? tour_poses.front() : later_poses[k - 1], group_name, retry_planning_time, retry_planning_attempts, /*count_last_joint=*/false);
-				const bool retry_failed = retry.empty() || retry[0] < 0.0;
+				const std::vector<std::array<double, 4>> retry = PlanTourEdgesWithCameraDeviation(this->shared_from_this(), model, scene, {later_poses[k]}, k == 0 ? tour_poses.front() : later_poses[k - 1], group_name, "tool0", retry_planning_time, retry_planning_attempts, /*count_last_joint=*/false);
+				const bool retry_failed = retry.empty() || retry[0][0] < 0.0;
 				num_failed += retry_failed ? 1 : 0;
-				if (!retry_failed)
-					planned_length += retry[0];
+				if (retry_failed)
+					continue;
+				planned_length += retry[0][0];
+				if (k < edges.size())
+					edges[k] = retry[0];
 			}
+			latest_refined_edge_details = edges;
 			return std::make_pair(num_failed, planned_length);
 		};
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
@@ -286,13 +293,13 @@ public:
 		};
 
 		// The cheapest estimated plannable tours, at least 5 mm apart: cost, planned length, spot, step, reconfigurations, tour, poses.
-		using CandidateTour = std::tuple<double, double, Eigen::Vector3d, StepResult, int, object_gtsp_co_optimize::TourSolution, std::vector<Joints>>;
+		using CandidateTour = std::tuple<double, double, Eigen::Vector3d, StepResult, int, object_gtsp_co_optimize::TourSolution, std::vector<Joints>, std::vector<std::array<double, 4>>>;
 		std::vector<CandidateTour> candidate_tours;
 		auto AddCandidateTour = [&](double tour_cost, double planned_length, const Eigen::Vector3d& position, const StepResult& step, int num_reconfigurations)
 		{
 			if (num_candidate_tours <= 1)
 				return;
-			const CandidateTour candidate(tour_cost, planned_length, position, step, num_reconfigurations, latest_refined_solution, latest_refined_tour_poses);
+			const CandidateTour candidate(tour_cost, planned_length, position, step, num_reconfigurations, latest_refined_solution, latest_refined_tour_poses, latest_refined_edge_details);
 			bool is_known_spot = false;
 			for (CandidateTour& known : candidate_tours)
 			{
@@ -360,6 +367,7 @@ public:
 							has_plannable_tour = true;
 							kept_refined_solution = latest_refined_solution;
 							kept_refined_tour_poses = latest_refined_tour_poses;
+							kept_refined_edge_details = latest_refined_edge_details;
 							best_tour_cost = tour_cost;
 							best_planned_length = planned_length;
 							best_reconfigurations = num_reconfigurations;
@@ -427,6 +435,7 @@ public:
 			best_reconfigurations = std::get<4>(chosen_tour);
 			kept_refined_solution = std::get<5>(chosen_tour);
 			kept_refined_tour_poses = std::get<6>(chosen_tour);
+			kept_refined_edge_details = latest_refined_edge_details;  // from the replan just above
 		}
 		if (has_plannable_tour)
 			all_reached = true;
@@ -444,6 +453,7 @@ public:
 			cause_settings.method_switches.freeze_object = true;
 			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, cause_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			cause_checker.logReconfigurationCauses(kept_refined_solution);
+			cause_checker.logDetourCauses(kept_refined_solution);
 		}
 
 		// Tour at the result: GTSP over the exact poses, OMPL-planned travel once all are reached.
@@ -556,13 +566,57 @@ public:
 		out["refined_reconfigurations"] = best_reconfigurations;
 		// Independent count on the kept tour: MoveIt Cartesian paths along each edge, after the timed search.
 		int num_cartesian_reconfigurations = -1;
+		std::vector<int> reconfiguration_edge_flags;
 		if (has_plannable_tour)
 		{
 			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(best_position, rotation));
-			num_cartesian_reconfigurations = CountStraightLineReconfigurations(model, scene, group_name, "tool0", kept_refined_tour_poses, base_settings.tour_settings.reconfiguration_check_camera_move_per_step, base_settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, base_settings.tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);
+			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(model, scene, group_name, "tool0", kept_refined_tour_poses, base_settings.tour_settings.reconfiguration_check_camera_move_per_step, base_settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, base_settings.tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);
+			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
+				num_cartesian_reconfigurations = static_cast<int>(std::count(reconfiguration_edge_flags.begin(), reconfiguration_edge_flags.end(), 1));
 			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (refinement counted %d)", num_cartesian_reconfigurations, best_reconfigurations);
 		}
 		out["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
+		// How far the camera strays from the straight line between consecutive viewpoints on the path that is run, measured on the planned edges of the kept tour.
+		const std::vector<std::array<double, 4>>& edge_details = kept_refined_edge_details;
+		// A reconfiguration by camera deviation: an edge whose run path strays farther than this from the straight line between its viewpoints.
+		const double deviation_threshold = this->GetParameter<double>("reconfiguration_deviation_threshold_m", 0.02);
+		int num_deviation_reconfigurations = -1;
+		if (!edge_details.empty())
+		{
+			num_deviation_reconfigurations = static_cast<int>(std::count_if(edge_details.begin(), edge_details.end(), [&](const std::array<double, 4>& edge) { return edge[1] > deviation_threshold; }));
+			RCLCPP_INFO(this->get_logger(), "Reconfigurations by camera deviation (more than %.0f cm off the straight line on the run path): %d", deviation_threshold * 100.0, num_deviation_reconfigurations);
+		}
+		out["deviation_reconfigurations"] = num_deviation_reconfigurations;
+		if (!edge_details.empty())
+		{
+			double largest_position_deviation = 0.0, total_position_deviation = 0.0, largest_orientation_deviation = 0.0, total_orientation_deviation = 0.0;
+			int num_measured_edges = 0, num_ompl_edges = 0;
+			for (const std::array<double, 4>& edge : edge_details)
+			{
+				if (edge[0] < 0.0)
+					continue;
+				++num_measured_edges;
+				num_ompl_edges += edge[3] > 0.5 ? 1 : 0;
+				largest_position_deviation = std::max(largest_position_deviation, edge[1]);
+				total_position_deviation += edge[1];
+				largest_orientation_deviation = std::max(largest_orientation_deviation, edge[2]);
+				total_orientation_deviation += edge[2];
+			}
+			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges planned by OMPL; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * 180.0 / M_PI, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * 180.0 / M_PI : 0.0);
+		}
+		if (!reconfiguration_edge_flags.empty() && reconfiguration_edge_flags.front() >= 0)
+			for (size_t edge_index = 0; edge_index < reconfiguration_edge_flags.size() && edge_index < edge_details.size(); ++edge_index)
+				if (reconfiguration_edge_flags[edge_index] == 1)
+					RCLCPP_INFO(this->get_logger(), "Reconfiguration edge %zu (MoveIt): camera %.1f cm off the straight line on the run path, %.0f deg, path %.1f rad, %s", edge_index, edge_details[edge_index][1] * 100.0, edge_details[edge_index][2] * 180.0 / M_PI, edge_details[edge_index][0], edge_details[edge_index][3] > 0.5 ? "planned by OMPL" : "simple joint move");
+		for (int flag : reconfiguration_edge_flags)
+			out["edge_reconfiguration"].append(flag == 1);
+		for (const std::array<double, 4>& edge : edge_details)
+		{
+			out["edge_planned_length_rad"].append(edge[0]);
+			out["edge_camera_position_deviation_m"].append(edge[1]);
+			out["edge_camera_orientation_deviation_deg"].append(edge[2] * 180.0 / M_PI);
+			out["edge_used_ompl"].append(edge[3] > 0.5);
+		}
 		for (const Joints& pose : kept_refined_tour_poses)
 		{
 			Json::Value joints_json(Json::arrayValue);

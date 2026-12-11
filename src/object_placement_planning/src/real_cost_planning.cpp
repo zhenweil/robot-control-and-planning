@@ -1,6 +1,7 @@
 #include "object_placement_planning/real_cost_planning.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <limits>
@@ -868,6 +869,147 @@ std::vector<double> PlanTourEdgeLengths(
 namespace
 {
 
+// Largest distance (m) of the link from the straight line between its first and last waypoint, and largest angle (rad) from the smooth turn between their orientations, walking the path every 0.02 rad of joint change.
+std::pair<double, double> MeasureLinkDeviationFromStraightLine(const moveit::core::RobotModelConstPtr& robot_model, const std::string& group_name, const std::string& link_name, const std::vector<std::vector<double>>& joint_waypoints)
+{
+	const double check_step = 0.02;
+	moveit::core::RobotState state(robot_model);
+	state.setToDefaultValues();
+	const moveit::core::JointModelGroup* group = state.getJointModelGroup(group_name);
+	const auto get_link_pose = [&](const std::vector<double>& joints)
+	{
+		state.setJointGroupPositions(group, joints);
+		state.update();
+		return state.getGlobalLinkTransform(link_name);
+	};
+	std::vector<Eigen::Isometry3d> link_poses;
+	link_poses.push_back(get_link_pose(joint_waypoints.front()));
+	for (size_t waypoint_index = 1; waypoint_index < joint_waypoints.size(); ++waypoint_index)
+	{
+		const std::vector<double>& from_joints = joint_waypoints[waypoint_index - 1];
+		const std::vector<double>& to_joints = joint_waypoints[waypoint_index];
+		double largest_change = 0.0;
+		for (size_t joint_index = 0; joint_index < from_joints.size(); ++joint_index)
+			largest_change = std::max(largest_change, std::abs(to_joints[joint_index] - from_joints[joint_index]));
+		const int num_steps = std::max(1, static_cast<int>(std::ceil(largest_change / check_step)));
+		for (int step = 1; step <= num_steps; ++step)
+		{
+			const double share = static_cast<double>(step) / num_steps;
+			std::vector<double> joints(from_joints.size());
+			for (size_t joint_index = 0; joint_index < joints.size(); ++joint_index)
+				joints[joint_index] = from_joints[joint_index] + share * (to_joints[joint_index] - from_joints[joint_index]);
+			link_poses.push_back(get_link_pose(joints));
+		}
+	}
+	const Eigen::Isometry3d& first_pose = link_poses.front();
+	const Eigen::Isometry3d& last_pose = link_poses.back();
+	const Eigen::Vector3d line = last_pose.translation() - first_pose.translation();
+	const double line_length_squared = line.squaredNorm();
+	const Eigen::Quaterniond first_orientation(first_pose.rotation());
+	const Eigen::Quaterniond last_orientation(last_pose.rotation());
+	double largest_position_deviation = 0.0;
+	double largest_orientation_deviation = 0.0;
+	for (const Eigen::Isometry3d& link_pose : link_poses)
+	{
+		const double share_along_line = line_length_squared > 1e-12 ? std::clamp((link_pose.translation() - first_pose.translation()).dot(line) / line_length_squared, 0.0, 1.0) : 0.0;
+		const Eigen::Vector3d closest_point_on_line = first_pose.translation() + share_along_line * line;
+		largest_position_deviation = std::max(largest_position_deviation, (link_pose.translation() - closest_point_on_line).norm());
+		const Eigen::Quaterniond expected_orientation = first_orientation.slerp(share_along_line, last_orientation);
+		largest_orientation_deviation = std::max(largest_orientation_deviation, Eigen::Quaterniond(link_pose.rotation()).angularDistance(expected_orientation));
+	}
+	return std::make_pair(largest_position_deviation, largest_orientation_deviation);
+}
+
+}  // namespace
+
+std::vector<std::array<double, 4>> PlanTourEdgesWithCameraDeviation(
+	const rclcpp::Node::SharedPtr& node, const moveit::core::RobotModelConstPtr& robot_model,
+	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
+	const std::vector<std::vector<double>>& waypoint_joints, const std::vector<double>& start_reference_joints,
+	const std::string& group_name, const std::string& link_name, double planning_time, int num_planning_attempts, bool count_last_joint)
+{
+	const double kStraightCheckStep = 0.02;	 // rad between collision checks on a straight move
+	QuietPlanningLoggers(node);
+	planning_pipeline::PlanningPipeline pipeline(robot_model, node, "ompl");
+	pipeline.displayComputedMotionPlans(false);
+	pipeline.checkSolutionPaths(false);
+	planning_scene::PlanningSceneConstPtr scene = planning_scene_monitor->getPlanningScene();
+
+	std::vector<std::array<double, 4>> edges;
+	edges.reserve(waypoint_joints.size());
+	const std::vector<double>* start_joints = &start_reference_joints;
+	for (const std::vector<double>& goal_joints : waypoint_joints)
+	{
+		if (!rclcpp::ok())
+			break;
+		moveit::core::RobotState start_state(robot_model);
+		start_state.setToDefaultValues();
+		const moveit::core::JointModelGroup* jmg = start_state.getJointModelGroup(group_name);
+		start_state.setJointGroupPositions(jmg, *start_joints);
+		start_state.update();
+		moveit::core::RobotState goal_state(robot_model);
+		goal_state.setToDefaultValues();
+		goal_state.setJointGroupPositions(jmg, goal_joints);
+		goal_state.update();
+		if (!scene->isStateValid(start_state, group_name) || !scene->isStateValid(goal_state, group_name))
+		{
+			edges.push_back({-1.0, -1.0, -1.0, 0.0});
+			start_joints = &goal_joints;
+			continue;
+		}
+		if (IsStraightMoveValid(scene, start_state, goal_state, group_name, kStraightCheckStep))
+		{
+			const int num_counted = static_cast<int>(goal_joints.size()) - (count_last_joint ? 0 : 1);
+			const double length = joint_travel::JointDistance(*start_joints, goal_joints, joint_travel::AllJoints(num_counted));
+			const std::pair<double, double> deviation = MeasureLinkDeviationFromStraightLine(robot_model, group_name, link_name, {*start_joints, goal_joints});
+			edges.push_back({length, deviation.first, deviation.second, 0.0});
+			start_joints = &goal_joints;
+			continue;
+		}
+
+		planning_interface::MotionPlanRequest req;
+		req.group_name = group_name;
+		req.allowed_planning_time = planning_time;
+		req.num_planning_attempts = 1;
+		moveit::core::robotStateToRobotStateMsg(start_state, req.start_state);
+		req.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, jmg));
+		double best_length = -1.0;
+		robot_trajectory::RobotTrajectoryPtr best_trajectory;
+		for (int attempt = 0; attempt < num_planning_attempts; ++attempt)
+		{
+			planning_interface::MotionPlanResponse res;
+			if (!pipeline.generatePlan(scene, req, res) || !res.trajectory_)
+				continue;
+			const double length = MeasureTrajectoryJointDistance(res.trajectory_, count_last_joint);
+			if (best_length < 0.0 || length < best_length)
+			{
+				best_length = length;
+				best_trajectory = res.trajectory_;
+			}
+		}
+		if (!best_trajectory)
+		{
+			edges.push_back({-1.0, -1.0, -1.0, 1.0});
+			start_joints = &goal_joints;
+			continue;
+		}
+		std::vector<std::vector<double>> path_waypoints;
+		for (size_t waypoint_index = 0; waypoint_index < best_trajectory->getWayPointCount(); ++waypoint_index)
+		{
+			std::vector<double> joints;
+			best_trajectory->getWayPoint(waypoint_index).copyJointGroupPositions(jmg, joints);
+			path_waypoints.push_back(joints);
+		}
+		const std::pair<double, double> deviation = MeasureLinkDeviationFromStraightLine(robot_model, group_name, link_name, path_waypoints);
+		edges.push_back({best_length, deviation.first, deviation.second, 1.0});
+		start_joints = &goal_joints;
+	}
+	return edges;
+}
+
+namespace
+{
+
 // candidates[idx] maps to matrix index idx+1 (0 is home). Relies on ptr pointing into
 // candidates itself, not a copy.
 size_t MatrixIndexOf(const std::vector<ViewpointCandidate>& candidates, const ViewpointCandidate* ptr)
@@ -1084,7 +1226,7 @@ void ExecuteTourOnRobot(
 		RCLCPP_ERROR(node->get_logger(), "Failed to return to home after executing tour");
 }
 
-int CountStraightLineReconfigurations(
+std::vector<int> FindStraightLineReconfigurationEdges(
 	const moveit::core::RobotModelConstPtr& robot_model,
 	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor, const std::string& group_name,
 	const std::string& link_name, const std::vector<std::vector<double>>& tour_poses, double max_move_per_step,
@@ -1095,7 +1237,7 @@ int CountStraightLineReconfigurations(
 	const moveit::core::JointModelGroup* group = state.getJointModelGroup(group_name);
 	const moveit::core::LinkModel* link = robot_model->getLinkModel(link_name);
 	if (group->getSolverInstance() == nullptr)
-		return -1;
+		return std::vector<int>(tour_poses.empty() ? 0 : tour_poses.size() - 1, -1);
 	const planning_scene::PlanningSceneConstPtr scene = planning_scene_monitor->getPlanningScene();
 	const moveit::core::GroupStateValidityCallbackFn is_valid = [&](moveit::core::RobotState* checked_state, const moveit::core::JointModelGroup* checked_group, const double* joint_values)
 	{
@@ -1103,7 +1245,7 @@ int CountStraightLineReconfigurations(
 		checked_state->update();
 		return scene->isStateValid(*checked_state, checked_group->getName());
 	};
-	int num_reconfigurations = 0;
+	std::vector<int> is_reconfiguration_edge;
 	for (size_t tour_position = 1; tour_position < tour_poses.size(); ++tour_position)
 	{
 		state.setJointGroupPositions(group, tour_poses[tour_position]);
@@ -1113,8 +1255,19 @@ int CountStraightLineReconfigurations(
 		state.update();
 		std::vector<moveit::core::RobotStatePtr> path;
 		const double followed_share = moveit::core::CartesianInterpolator::computeCartesianPath(&state, group, path, link, target, true, moveit::core::MaxEEFStep(max_move_per_step, max_turn_per_step), moveit::core::JumpThreshold(max_joint_jump, 0.0), is_valid).value;
-		if (followed_share < 1.0 - 1e-6)
-			++num_reconfigurations;
+		is_reconfiguration_edge.push_back(followed_share < 1.0 - 1e-6 ? 1 : 0);
 	}
-	return num_reconfigurations;
+	return is_reconfiguration_edge;
+}
+
+int CountStraightLineReconfigurations(
+	const moveit::core::RobotModelConstPtr& robot_model,
+	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor, const std::string& group_name,
+	const std::string& link_name, const std::vector<std::vector<double>>& tour_poses, double max_move_per_step,
+	double max_turn_per_step, double max_joint_jump)
+{
+	const std::vector<int> is_reconfiguration_edge = FindStraightLineReconfigurationEdges(robot_model, planning_scene_monitor, group_name, link_name, tour_poses, max_move_per_step, max_turn_per_step, max_joint_jump);
+	if (!is_reconfiguration_edge.empty() && is_reconfiguration_edge.front() < 0)
+		return -1;
+	return static_cast<int>(std::count(is_reconfiguration_edge.begin(), is_reconfiguration_edge.end(), 1));
 }

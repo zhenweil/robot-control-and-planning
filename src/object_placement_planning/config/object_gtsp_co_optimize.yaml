@@ -41,6 +41,7 @@
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
     co_blocked_edge_charge: 4.0           # each blocked or reconfiguration edge costs this x its straight cost extra (0 = off)
+    reconfiguration_deviation_threshold_m: 0.02  # m: an edge whose run path strays farther than this from the straight camera line counts as a reconfiguration (reported next to the MoveIt count)
     co_gtsp_blocked_rounds: 2             # GTSP re-solves with the chosen blocked and reconfiguration edges charged
     num_extra_ik_starts_for_gtsp: 4       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
     # Reconfiguration: an edge the arm can't follow with the camera on a straight line and an even turn (one Jacobian update per

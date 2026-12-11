@@ -49,6 +49,8 @@ run_node() {
 		[ -n "$log" ] && grep -q "Done\. Object" "$log" && break
 		kill -0 "$pid" 2>/dev/null || break
 	done
+	# POST_DONE_WAIT: seconds to let the node finish its diagnostics after its Done line (default 0).
+	for _ in $(seq 1 "${POST_DONE_WAIT:-0}"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 	kill -INT -"$pid" 2>/dev/null; sleep 4; kill -KILL -"$pid" 2>/dev/null; sleep 2
 	echo "$log"
 }
