@@ -82,6 +82,7 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
+	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
 	weights.allowed_reach_loss = GetParameter<double>(node, "co_allowed_reach_loss", 0.15);
 	return weights;
 }
@@ -138,7 +139,9 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 	tour_settings.edge_weights.max_turn = GetParameter<double>(node, "max_joint_deviation_weight", 1.0);
 	tour_settings.edge_weights.time = GetParameter<double>(node, "travel_time_weight", 0.0);
 	tour_settings.quick_ompl_time = GetParameter<double>(node, "co_quick_ompl_time", 0.5);
-	tour_settings.failed_edge_cost = GetParameter<double>(node, "co_failed_edge_cost", 10.0);
+	tour_settings.failed_edge_cost = GetParameter<double>(node, "co_failed_edge_cost", 100.0);
+	tour_settings.orbit_lifts = GetParameter<std::vector<double>>(node, "co_orbit_lifts", {0.0, 0.03, 0.06});
+	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "co_back_off_distances", {0.05, 0.1, 0.2});
 	tour_settings.two_opt_rounds = GetIntParameter(node, "gtsp_two_opt_rounds", 5);
 	tour_settings.reconfiguration_check_camera_move_per_step = GetParameter<double>(node, "reconfiguration_check_camera_move_per_step", 0.01);
 	tour_settings.reconfiguration_check_camera_turn_per_step_deg = GetParameter<double>(node, "reconfiguration_check_camera_turn_per_step_deg", 2.00535);

@@ -49,6 +49,9 @@ constexpr double smooth_minimum_width = 1.0;
 // Smooth minimum of the margins in floors; infinite if empty.
 double SmoothMinimum(const std::vector<Margin>& margins);
 
+// Move within radius that most raises the smooth minimum, keeping kept_margins; zero if none.
+Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins);
+
 // Unit direction that most raises the smooth minimum to first order; zero if none.
 Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius);
 

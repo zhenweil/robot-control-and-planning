@@ -2,6 +2,7 @@
 // Object placement and coverage tour, optimized together in one descent.
 // Each iteration: reach step and KME, pose slides, then CPD.
 
+#include <array>
 #include <set>
 #include <map>
 #include <mutex>
@@ -104,6 +105,7 @@ struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
+	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object
 };
 
 // Object step and pose slide sizes.
@@ -139,8 +141,10 @@ struct TourSettings
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
-	double quick_ompl_time = 0.5;  // s, for an edge with no straight camera path
-	double failed_edge_cost = 10.0;  // edge cost when OMPL fails too
+	double quick_ompl_time = 0.5;  // s, the last try for an edge
+	std::vector<double> orbit_lifts = {0.0, 0.03, 0.06};  // m, extra orbit radius tries
+	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
+	double failed_edge_cost = 100.0;  // edge cost when every path fails
 };
 
 struct Settings
@@ -213,7 +217,9 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, const Eigen::Vector3d& object_move, double blocking_multiple);
+	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple);
+	Eigen::Vector3d computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size);
+	double computeBrokenLineProgress(const TourSolution& solution);
 	Joints carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
@@ -237,8 +243,22 @@ private:
 	std::vector<size_t> getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	double computePathCost(const std::vector<Joints>& path) const;
-	std::vector<Joints> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::pair<std::string, std::vector<Joints>> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
+	Eigen::Isometry3d getCameraPose(moveit::core::RobotState& state, const Joints& pose) const;
+	std::pair<std::string, std::vector<Joints>> traceCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Eigen::Isometry3d& to_camera) const;
+	void findLinesThroughObject(const Eigen::Vector3d& object_position);
+	bool isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
+	std::string describeBadJointStep(const Joints& before, const Joints& after) const;
+	std::string describeCollision(moveit::core::RobotState& state, const Joints& pose) const;
+	void logReconfigurationBreaks(const TourSolution& solution, int iteration);
+	int computeNumCameraSteps(double camera_travel, double camera_turn) const;
+	std::pair<std::string, std::vector<Joints>> followCameraCurve(moveit::core::RobotState& state, const Joints& from_pose, const std::function<Eigen::Isometry3d(double)>& get_camera_at, int num_steps) const;
+	std::vector<Joints> traceOrbitPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double orbit_lift) const;
+	std::vector<Joints> traceStraightJointPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::vector<Joints> traceBackOffPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double back_off_distance) const;
+	std::vector<Joints> shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
+	std::vector<Joints> planDetourPath(const Joints& from_pose, const Joints& to_pose);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
@@ -263,6 +283,7 @@ private:
 	const moveit::core::JointModelGroup* group = nullptr;
 	const moveit::core::LinkModel* tool = nullptr;
 	std::set<std::string> camera_links;  // excluded from the arm clearance
+	std::vector<char> is_line_through_object;  // viewpoint pair matrix, filled once
 
 	Joints home_pose;
 	Settings settings;

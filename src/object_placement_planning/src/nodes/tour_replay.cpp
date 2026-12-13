@@ -162,7 +162,7 @@ public:
 					this->HoldPose(tour_poses[edge_index + 1], pause_seconds);
 					continue;
 				}
-				RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "OMPL path" : "straight camera path", GetPathLength(trajectory), trajectory->getDuration());
+				RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "detour path" : "straight camera path", GetPathLength(trajectory), trajectory->getDuration());
 				if (is_execute_mode)
 				{
 					moveit_msgs::msg::RobotTrajectory trajectory_message;
