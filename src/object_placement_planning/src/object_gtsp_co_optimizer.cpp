@@ -33,6 +33,7 @@ constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed d
 constexpr double joint_safe_distance = 0.05;  // rad
 constexpr double stretch_safe_distance = 0.02;
 constexpr double collision_safe_distance = 0.01;  // m
+constexpr double tool_arm_room_min_gain = 0.0005;  // m
 
 Joints AddToJoints(const Joints& joints, const Eigen::VectorXd& change)
 {
@@ -309,6 +310,7 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 	double object_step_size = this->settings.step_sizes.initial_step;
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfReconfigurations(solution, Eigen::Vector3d::Zero(), miss_blocking_multiple);
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
+	const double tool_arm_room_before = this->getSmallestToolArmRoom(solution);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
@@ -326,7 +328,11 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		const int problem_edges_after = tour_after_move.num_reconfigurations + tour_after_move.num_blocked_edges;
 		const bool fewer_reconfigurations = problem_edges_after < problem_edges_before;
 		const bool same_reconfigurations_more_room = problem_edges_after == problem_edges_before && smooth_minimum_after > smooth_minimum_before + 1e-3;
-		const bool kept = keeps_all_reached && (fewer_reconfigurations || same_reconfigurations_more_room);
+		// Real tool-arm distance at the new tour's stop poses must rise (NaN after = no pair near).
+		const double tool_arm_room_after = this->getSmallestToolArmRoom(tour_after_move);
+		const bool tool_arm_room_rises = std::isnan(tool_arm_room_before) || std::isnan(tool_arm_room_after) || tool_arm_room_after > tool_arm_room_before + tool_arm_room_min_gain;
+		const bool kept = keeps_all_reached && tool_arm_room_rises && (fewer_reconfigurations || same_reconfigurations_more_room);
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d tool-arm room %.1f -> %.1f mm (nan = no pair near)  rises: %s", iteration, 1000.0 * tool_arm_room_before, 1000.0 * tool_arm_room_after, tool_arm_room_rises ? "yes" : "no");
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  smooth minimum margin %.2f -> %.2f floors  tour length %.2f  reached viewpoint margins protected: %s%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, smooth_minimum_before, smooth_minimum_after, tour_after_move.tour_length, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -852,6 +858,47 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 		margins.insert(margins.end(), edge_margins.begin(), edge_margins.end());
 	}
 	return margins;
+}
+
+// Real tool-arm distance (m) at the poses where reconfiguration and blocked edges stop; NaN if no pair is near.
+double Optimizer::getSmallestToolArmRoom(const TourSolution& solution)
+{
+	std::vector<Joints> stop_poses;
+	this->getReconfigurationEdges(solution.placement_ik, solution.order, &stop_poses);
+	std::vector<Joints> colliding_poses(solution.order.size());
+	this->placeObjectAt(solution.placement_ik.object_position);
+	this->runInParallel(solution.order.size(), [&](moveit::core::RobotState& thread_state, size_t tour_position)
+	{
+		if (tour_position == 0)
+			return;
+		const Joints& from_pose = solution.placement_ik.ik_solutions[static_cast<size_t>(solution.order[tour_position - 1])].joints;
+		const Joints& to_pose = solution.placement_ik.ik_solutions[static_cast<size_t>(solution.order[tour_position])].joints;
+		colliding_poses[tour_position] = this->findFirstCollidingPoseOnJointMove(thread_state, from_pose, to_pose);
+	});
+	stop_poses.insert(stop_poses.end(), colliding_poses.begin(), colliding_poses.end());
+	const double window = miss_blocking_multiple * collision_safe_distance;  // m
+	std::vector<double> smallest_per_pose(stop_poses.size(), std::numeric_limits<double>::quiet_NaN());
+	this->runInParallel(stop_poses.size(), [&](moveit::core::RobotState& thread_state, size_t pose_index)
+	{
+		if (stop_poses[pose_index].empty())
+			return;
+		thread_state.setJointGroupPositions(this->group, stop_poses[pose_index]);
+		thread_state.update();
+		const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, thread_state, this->group, closest_ik::CloseRequest(thread_state, this->group, window), window);
+		for (size_t pair_index = 0; pair_index < close_pairs.dists.size(); ++pair_index)
+		{
+			const std::string& pair_name = close_pairs.names[pair_index];
+			if (!closest_ik::PairHasAnyLink(pair_name, this->camera_links) || pair_name.find("link_") == std::string::npos)
+				continue;
+			if (!(close_pairs.dists[pair_index] >= smallest_per_pose[pose_index]))
+				smallest_per_pose[pose_index] = close_pairs.dists[pair_index];
+		}
+	});
+	double smallest_room = std::numeric_limits<double>::quiet_NaN();
+	for (double room : smallest_per_pose)
+		if (!std::isnan(room) && !(room >= smallest_room))
+			smallest_room = room;
+	return smallest_room;
 }
 
 // ---------------------------------------------------------------- IK

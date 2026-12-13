@@ -166,6 +166,18 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /object_placement_progress_markers
       Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: TourReplayCollision
+      Namespaces:
+        {}
+      Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /tour_replay_collision_markers
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
