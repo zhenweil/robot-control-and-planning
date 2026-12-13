@@ -84,6 +84,7 @@ struct Result
 	double gap = std::numeric_limits<double>::max();
 	std::vector<double> q;  // empty if nothing found
 	double weighted_cost = std::numeric_limits<double>::max();  // weighted stage only
+	int num_steps = 0;  // closest stage steps taken, priority stage only
 };
 
 // [position; rotation] error from tool to target; ignore_roll aligns only the z axis.

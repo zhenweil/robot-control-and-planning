@@ -400,16 +400,19 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	std::vector<std::pair<std::vector<double>, WeightedCost>> visited = {{joints, cost}};
 	std::vector<double> best_gap_history;
 	double damping = 1e-3;
+	int num_steps = 0;
 	for (int step = 0; step < options.weighted_iters; ++step)
 	{
 		if (IsWithinExactTolerance(cost.pose_error, options))
 		{
-			const Result result = check_pose(joints, cost);
+			Result result = check_pose(joints, cost);
+			result.num_steps = num_steps;
 			if (result.exact)
 				return result;
 		}
 		if (HasStalled(best_gap_history, scene_geometry::PoseGap(cost.pose_error, options.rot_scale)))
 			break;
+		++num_steps;
 		const Eigen::VectorXd gradient = 2.0 * cost.residual_gradients.transpose() * cost.residuals;
 		const Eigen::MatrixXd hessian = 2.0 * cost.residual_gradients.transpose() * cost.residual_gradients;
 		bool lowered = false;
@@ -437,11 +440,14 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	// The cost only falls, so check back from the last pose until one passes.
 	for (auto visited_pose = visited.rbegin(); visited_pose != visited.rend(); ++visited_pose)
 	{
-		const Result result = check_pose(visited_pose->first, visited_pose->second);
+		Result result = check_pose(visited_pose->first, visited_pose->second);
+		result.num_steps = num_steps;
 		if (result.found)
 			return result;
 	}
-	return {};
+	Result not_found;
+	not_found.num_steps = num_steps;
+	return not_found;
 }
 
 // Priority steps: close pairs, then pose error, then manipulability.
@@ -462,6 +468,7 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	std::vector<double> joints = start;
 	Result best;
 	std::vector<double> best_gap_history;
+	int num_steps = 0;
 	for (int iteration = 0; iteration <= options.iters; ++iteration)
 	{
 		state.setJointGroupPositions(group, joints);
@@ -534,7 +541,9 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 		LimitJointStep(joint_step, max_joint_step);
 		joints = AddToJoints(joints, joint_step);
 		ClampIntoBounds(state, group, joints);
+		++num_steps;
 	}
+	best.num_steps = num_steps;
 	return best;
 }
 

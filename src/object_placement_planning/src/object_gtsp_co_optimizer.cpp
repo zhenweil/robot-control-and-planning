@@ -1,4 +1,5 @@
 
+#include <mutex>
 #include <cmath>
 #include <limits>
 #include <thread>
@@ -9,6 +10,7 @@
 #include <moveit/robot_state/conversions.h>
 #include <moveit/kinematic_constraints/utils.h>
 #include <geometric_shapes/shapes.h>
+#include <ompl/util/RandomNumbers.h>
 #include <random_numbers/random_numbers.h>
 
 
@@ -148,6 +150,9 @@ std::vector<visualization_msgs::msg::Marker> GetTurntableMarkers(const planning_
 Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConstPtr model, planning_scene_monitor::PlanningSceneMonitorPtr scene, const std::string& group_name, std::vector<Eigen::Isometry3d> viewpoints, const Eigen::Matrix3d& object_rotation, Joints home_pose, Settings settings, ProgressDisplay progress_display)
 	: node(std::move(node)), model(std::move(model)), scene(std::move(scene)), home_pose(std::move(home_pose)), settings(std::move(settings)), viewpoints(std::move(viewpoints)), object_rotation(object_rotation), progress_display(std::move(progress_display))
 {
+	// OMPL takes its seed once, before its first use in the process.
+	static std::once_flag seed_ompl_once;
+	std::call_once(seed_ompl_once, [&]() { ompl::RNG::setSeed(static_cast<std::uint_fast32_t>(std::max(1, this->settings.ik_settings.random_ik_seed))); });
 	this->state = std::make_unique<moveit::core::RobotState>(this->model);
 	this->state->setToDefaultValues();
 	this->group = this->state->getJointModelGroup(group_name);
@@ -837,11 +842,11 @@ Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& m
 
 // Joint-limit, stretch and collision margins of one pose that are near blocking.
 // TODO: counting flaw: the blocking window changes which margins count before vs after a move.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
+std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
 {
 	const int viewpoint = static_cast<int>(viewpoint_index);
 	const int num_joints = static_cast<int>(joints.size());
-	const Eigen::MatrixXd joint_rate_per_object_move = this->getJointRatePerObjectMove(joints, this->settings.ik_settings.jacobian_damping, angle_weight);
+	const Eigen::MatrixXd joint_rate_per_object_move = this->getJointRatePerObjectMove(state, joints, this->settings.ik_settings.jacobian_damping, angle_weight);
 	std::vector<room_margins::Margin> margins;
 	for (int joint_index = 0; joint_index < num_joints; ++joint_index)
 	{
@@ -857,7 +862,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_i
 		if (room_to_upper_limit < blocking_multiple * joint_safe_distance)
 			margins.push_back({viewpoint, joint_name + " high limit", room_to_upper_limit, joint_safe_distance, joint_rate_per_object_move.transpose() * -joint_direction, -joint_direction});
 	}
-	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(*this->state, this->group, this->tool, joints)).singularValues().minCoeff();
+	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, joints)).singularValues().minCoeff();
 	// Stretch room is measured from the exact-IK stretch clearance.
 	const double stretch_room = stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin;
 	if (stretch_room < blocking_multiple * stretch_safe_distance)
@@ -868,16 +873,16 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_i
 		{
 			Joints shifted = joints;
 			shifted[static_cast<size_t>(joint_index)] += delta;
-			stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(*this->state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
+			stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
 		}
 		margins.push_back({viewpoint, "stretch", stretch_room, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope, stretch_slope});
 	}
 	// Collision room is measured from the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
 	const double arm_clearance = this->settings.ik_settings.exact_solve_settings.exact_margin;  // m
 	const double window = arm_clearance + blocking_multiple * collision_safe_distance;  // m
-	this->state->setJointGroupPositions(this->group, joints);
-	this->state->update();
-	const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, *this->state, this->group, closest_ik::CloseRequest(*this->state, this->group, window), window);
+	state.setJointGroupPositions(this->group, joints);
+	state.update();
+	const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, state, this->group, closest_ik::CloseRequest(state, this->group, window), window);
 	for (size_t pair_index = 0; pair_index < close_pairs.dists.size(); ++pair_index)
 	{
 		double clearance = arm_clearance;
@@ -895,12 +900,16 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(size_t viewpoint_i
 std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple)
 {
 	this->placeObjectAt(placement_ik.object_position);
-	std::vector<room_margins::Margin> margins;
-	for (size_t viewpoint_index : viewpoint_indices)
+	// One list per viewpoint, joined in order afterwards.
+	std::vector<std::vector<room_margins::Margin>> margins_per_viewpoint(viewpoint_indices.size());
+	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
-		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, placement_ik.ik_solutions[viewpoint_index].joints, blocking_multiple, this->getCarryAngleWeight(placement_ik, viewpoint_index));
+		const size_t viewpoint_index = viewpoint_indices[item_index];
+		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, viewpoint_index, placement_ik.ik_solutions[viewpoint_index].joints, blocking_multiple, this->getCarryAngleWeight(placement_ik, viewpoint_index));
+	});
+	std::vector<room_margins::Margin> margins;
+	for (const std::vector<room_margins::Margin>& pose_margins : margins_per_viewpoint)
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
-	}
 	return margins;
 }
 
@@ -908,20 +917,25 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const Placem
 std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple)
 {
 	this->placeObjectAt(placement_ik.object_position + object_move);
-	std::vector<room_margins::Margin> margins;
-	for (size_t viewpoint_index : viewpoint_indices)
+	// One list per viewpoint, joined in order afterwards.
+	std::vector<std::vector<room_margins::Margin>> margins_per_viewpoint(viewpoint_indices.size());
+	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
+		const size_t viewpoint_index = viewpoint_indices[item_index];
 		const double angle_weight = this->getCarryAngleWeight(placement_ik, viewpoint_index);
-		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(viewpoint_index, this->carryPose(placement_ik.ik_solutions[viewpoint_index].joints, object_move, angle_weight), blocking_multiple, angle_weight);
+		const Joints carried_pose = this->carryPose(thread_state, placement_ik.ik_solutions[viewpoint_index].joints, object_move, angle_weight);
+		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, viewpoint_index, carried_pose, blocking_multiple, angle_weight);
+	});
+	std::vector<room_margins::Margin> margins;
+	for (const std::vector<room_margins::Margin>& pose_margins : margins_per_viewpoint)
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
-	}
 	return margins;
 }
 
 // Joint change per object move: the tool follows, its angle weighted by angle_weight (1 = exactly).
-Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const
+Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const
 {
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, joints);
+	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, joints);
 	Eigen::VectorXd row_weights = Eigen::VectorXd::Ones(jacobian.rows());
 	row_weights.tail(3).setConstant(angle_weight);
 	Eigen::MatrixXd normal_matrix = jacobian.transpose() * row_weights.asDiagonal() * jacobian;
@@ -940,23 +954,23 @@ double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, 
 }
 
 // Pose moved to first order so the tool follows an object move.
-Joints Optimizer::carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight)
+Joints Optimizer::carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight)
 {
 	if (joints.empty() || object_move.isZero())
 		return joints;
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, joints);
+	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, joints);
 	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(jacobian).singularValues().minCoeff();
 	// Damping grows near a singularity so the carried pose doesn't blow up.
 	const double extra_damping_squared = std::max(0.0, stretch_safe_distance * stretch_safe_distance - stretch * stretch);
 	const double damping = std::sqrt(this->settings.ik_settings.jacobian_damping * this->settings.ik_settings.jacobian_damping + extra_damping_squared);
-	return AddToJoints(joints, this->getJointRatePerObjectMove(joints, damping, angle_weight) * object_move);
+	return AddToJoints(joints, this->getJointRatePerObjectMove(state, joints, damping, angle_weight) * object_move);
 }
 
 std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move)
 {
 	std::vector<Joints> carried_poses;
 	for (const IkSolution& ik_solution : placement_ik.ik_solutions)
-		carried_poses.push_back(this->carryPose(ik_solution.joints, object_move, this->getCarryAngleWeight(placement_ik, carried_poses.size())));
+		carried_poses.push_back(this->carryPose(*this->state, ik_solution.joints, object_move, this->getCarryAngleWeight(placement_ik, carried_poses.size())));
 	return carried_poses;
 }
 
@@ -976,14 +990,14 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 		const bool is_arm_collision = break_reason.find("collision ") != std::string::npos && !IsCameraObjectBreak(break_reason);
 		if (is_joint_limit || is_arm_collision)
 		{
-			const std::vector<room_margins::Margin> break_margins = this->getMarginsOfPose(to_viewpoint, path.back(), blocking_multiple, 1.0);
+			const std::vector<room_margins::Margin> break_margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), blocking_multiple, 1.0);
 			margins.insert(margins.end(), break_margins.begin(), break_margins.end());
 		}
 		// The robot takes a detour here, so free the joint move too.
 		const Joints colliding_pose = this->findFirstCollidingPoseOnJointMove(path_state, from_pose, to_pose);
 		if (colliding_pose.empty())
 			continue;
-		const std::vector<room_margins::Margin> joint_move_margins = this->getMarginsOfPose(to_viewpoint, colliding_pose, blocking_multiple, 1.0);
+		const std::vector<room_margins::Margin> joint_move_margins = this->getMarginsOfPose(*this->state, to_viewpoint, colliding_pose, blocking_multiple, 1.0);
 		margins.insert(margins.end(), joint_move_margins.begin(), joint_move_margins.end());
 	}
 	return margins;
@@ -1076,9 +1090,15 @@ std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core
 	for (const Joints& start : starts)
 	{
 		closest_ik::Result result = closest_ik::Solve(this->scene, state, this->group, this->tool, target, start, this->settings.ik_settings.closest_solve_settings);
+		++this->num_closest_solves;
+		this->num_closest_steps += result.num_steps;
+		if (result.num_steps >= this->settings.ik_settings.closest_solve_settings.weighted_iters)
+			++this->num_capped_closest_solves;
 		if (!result.found)
 			continue;
 		const bool short_of_clearance = this->computeClearanceShortfall(state, result.q) > 0.0;
+		if (short_of_clearance && push_for_clearance)
+			++this->num_clearance_pushes;
 		if (short_of_clearance && push_for_clearance)
 			result = this->pushArmToExactClearance(state, target, result);
 		else if (!short_of_clearance && !result.exact && result.gap < this->settings.ik_settings.max_closest_ik_gap_to_retry_exact_ik)
@@ -1898,7 +1918,7 @@ void Optimizer::logReconfigurationBreaks(const TourSolution& solution, int itera
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
 		moveit::core::RobotState path_state(*this->state);
 		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, solution.placement_ik.ik_solutions[from_viewpoint].joints, solution.placement_ik.ik_solutions[to_viewpoint].joints);
-		const std::vector<room_margins::Margin> margins = this->getMarginsOfPose(to_viewpoint, path.back(), miss_blocking_multiple, 1.0);
+		const std::vector<room_margins::Margin> margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), miss_blocking_multiple, 1.0);
 		std::string tightest = "none";
 		double smallest_share = std::numeric_limits<double>::infinity();
 		for (const room_margins::Margin& margin : margins)
@@ -2073,7 +2093,7 @@ void Optimizer::logReachTimes(const std::string& outcome)
 	if (this->has_logged_reach_times)
 		return;
 	this->has_logged_reach_times = true;
-	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds));
+	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d, clearance pushes %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load(), this->num_clearance_pushes.load());
 }
 
 void Optimizer::dropGuessedEdges()
