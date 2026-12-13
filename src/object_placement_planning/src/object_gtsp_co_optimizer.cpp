@@ -243,6 +243,9 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	if (best_iteration != last_iteration)
 		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
 	this->logTourSolution("end", best_solution);
+	if (!this->isAllReached(best_solution.placement_ik))
+		this->logReachTimes("never reached all");
+	RCLCPP_INFO(this->node->get_logger(), "time (s): descent %.2f, IK %.2f, TSP %.2f, line checks %.2f, detours %.2f, of which OMPL %.2f (%d tries, %d failed, longest success %.2f)", std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->tsp_seconds, this->line_check_seconds, this->detour_seconds, this->ompl_seconds, this->num_ompl_tries, this->num_ompl_failures, this->longest_ompl_success_seconds);
 	this->logMissedViewpoints(best_solution.placement_ik);
 	return best_solution;
 }
@@ -263,7 +266,10 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		// Viewpoint order only once all are reached.
 		solution = this->refinePosesAndScore(solution);
 		if (this->isAllReached(solution.placement_ik))
+		{
+			this->logReachTimes("all reached");
 			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
+		}
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
@@ -276,7 +282,9 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 // Object step along the mean miss error; kept if more are reached, or as many with the gap sum not larger.
 bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration)
 {
+	const std::chrono::steady_clock::time_point direction_start = std::chrono::steady_clock::now();
 	const Eigen::Vector3d reach_move = this->computeMoveTowardMisses(solution.placement_ik);
+	this->reach_direction_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - direction_start).count();
 	if (reach_move.norm() < 1e-12)
 		return false;
 	const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(reach_move.normalized());
@@ -308,12 +316,16 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
 	if (missed_viewpoints.empty())
 		return false;
+	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
 	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
+	this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
 		bool reached_viewpoint_margins_protected = false;
+		const std::chrono::steady_clock::time_point kme_start = std::chrono::steady_clock::now();
 		Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
+		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - kme_start).count();
 		if (direction.isZero())
 			return false;
 		// Don't undo this iteration's reach move.
@@ -329,7 +341,9 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		// New IK starts from the carried poses; the old poses are the fallback.
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik));
 		// Same poses carried with the object, so before and after compare like with like.
+		const std::chrono::steady_clock::time_point after_start = std::chrono::steady_clock::now();
 		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
+		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
@@ -363,12 +377,26 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		}
 		const Eigen::Vector3d object_move = object_step_size * move_share;
 		// New IK starts from the carried poses; the old poses are the fallback.
-		const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_move, this->carryPoses(solution.placement_ik, object_move), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
-		const bool keeps_all_reached = tour_after_move.placement_ik.num_reached == solution.placement_ik.num_reached;
-		const double progress_after = this->computeBrokenLineProgress(tour_after_move);
-		const bool is_fewer_reconfigurations = tour_after_move.num_reconfigurations < solution.num_reconfigurations;
-		const bool is_farther_along_lines = tour_after_move.num_reconfigurations == solution.num_reconfigurations && progress_after > progress_before + 1e-9;
-		const bool kept = keeps_all_reached && (is_fewer_reconfigurations || is_farther_along_lines);
+		this->is_guessing_detours = this->settings.tour_settings.detour_guess_factor > 0.0;
+		TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_move, this->carryPoses(solution.placement_ik, object_move), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
+		this->is_guessing_detours = false;
+		double progress_after = 0.0;
+		auto is_move_kept = [&]()
+		{
+			progress_after = this->computeBrokenLineProgress(tour_after_move);
+			const bool is_fewer_reconfigurations = tour_after_move.num_reconfigurations < solution.num_reconfigurations;
+			const bool is_farther_along_lines = tour_after_move.num_reconfigurations == solution.num_reconfigurations && progress_after > progress_before + 1e-9;
+			return tour_after_move.placement_ik.num_reached == solution.placement_ik.num_reached && (is_fewer_reconfigurations || is_farther_along_lines);
+		};
+		bool kept = is_move_kept();
+		const bool has_guesses = !this->guessed_edges.empty();
+		this->dropGuessedEdges();
+		// A move that passes on guesses must also pass on real paths.
+		if (kept && has_guesses)
+		{
+			tour_after_move = this->improveTourForPlacement(tour_after_move.placement_ik, tour_after_move.order);
+			kept = is_move_kept();
+		}
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  line progress %.2f -> %.2f%s", iteration, object_move.norm(), tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, progress_before, progress_after, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -510,11 +538,27 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 	const double object_step_size = this->computeCpdStepSize(solution, direction);
 	if (object_step_size <= 0.0)
 		return false;
-	const TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
-	const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
-	// CPD never gives up a reached viewpoint; reach belongs to KME.
-	const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
-	const bool kept = tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
+	this->is_guessing_detours = this->settings.tour_settings.detour_guess_factor > 0.0;
+	TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
+	this->is_guessing_detours = false;
+	auto is_move_kept = [&]()
+	{
+		const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
+		// CPD never gives up a reached viewpoint; reach belongs to KME.
+		const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
+		return tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
+	};
+	bool kept = is_move_kept();
+	const bool has_guesses = !this->guessed_edges.empty();
+	this->dropGuessedEdges();
+	// A move that passes on guesses must also pass on real paths.
+	if (kept && has_guesses)
+	{
+		const double guessed_cost = tour_after_move.total_cost;
+		tour_after_move = this->improveTourForPlacement(tour_after_move.placement_ik, tour_after_move.order);
+		kept = is_move_kept();
+		RCLCPP_INFO(this->node->get_logger(), "guessed move checked: cost %.2f guessed, %.2f real%s", guessed_cost, tour_after_move.total_cost, kept ? "" : ", rejected");
+	}
 	RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length * degrees_per_radian, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 	if (!kept)
 		return false;
@@ -950,6 +994,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const 
 // Exact IK per viewpoint from given, then random starts; else closest IK.
 PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses)
 {
+	const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
 	this->placeObjectAt(object_position);
 	const IkSettings& ik_settings = this->settings.ik_settings;
 	const size_t num_viewpoints = this->viewpoints.size();
@@ -969,9 +1014,12 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 			return;
 		}
 		const Eigen::Isometry3d target = this->getViewpointTarget(object_position, viewpoint_index);
+		const std::chrono::steady_clock::time_point exact_start = std::chrono::steady_clock::now();
 		closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, start_poses[viewpoint_index], ik_settings.exact_solve_settings);
 		if (!result.exact && viewpoint_index < fallback_start_poses.size())
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, fallback_start_poses[viewpoint_index], ik_settings.exact_solve_settings);
+		this->exact_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - exact_start).count();
+		const std::chrono::steady_clock::time_point random_start_time = std::chrono::steady_clock::now();
 		// Seeded by viewpoint and object position, so a rerun gives the same starts.
 		random_numbers::RandomNumberGenerator viewpoint_rng(this->getRandomIkSeed(object_position, viewpoint_index));
 		for (int attempt = 0; attempt < ik_settings.exact_ik_random_attempts && !result.exact; ++attempt)
@@ -981,8 +1029,10 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 			thread_state.copyJointGroupPositions(this->group, random_start);
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, random_start, ik_settings.exact_solve_settings);
 		}
+		this->random_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - random_start_time).count();
 		if (!result.exact)
 		{
+			const std::chrono::steady_clock::time_point closest_start = std::chrono::steady_clock::now();
 			const std::vector<Joints> closest_starts = {start_poses[viewpoint_index]};
 			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, closest_starts, true);
 			result = closest_ik::Result();
@@ -996,6 +1046,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
 			}
+			this->closest_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - closest_start).count();
 		}
 		if (!result.found)
 		{
@@ -1014,6 +1065,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		placement_ik.num_reached += placement_ik.is_reached[viewpoint_index] ? 1 : 0;
 		placement_ik.gap_sum += placement_ik.ik_solutions[viewpoint_index].gap;
 	}
+	this->ik_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
 	return placement_ik;
 }
 
@@ -1192,7 +1244,9 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 						solver.SetExtraEdgeCost({static_cast<int>(from_viewpoint), static_cast<int>(from_pose)}, {static_cast<int>(to_viewpoint), static_cast<int>(to_pose)}, through_object_charge);
 			}
 	}
+	const std::chrono::steady_clock::time_point first_solve_start = std::chrono::steady_clock::now();
 	gtsp::Tour tour = solver.Solve(order);
+	this->tsp_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - first_solve_start).count();
 	// Only the tour's edges get their real cost: all pose pairs are too many.
 	std::string switches_per_solve;  // diagnostic log
 	bool is_last_solve_checked = false;
@@ -1220,7 +1274,9 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			is_last_solve_checked = true;
 			break;
 		}
+		const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
 		tour = solver.Solve(tour.order);
+		this->tsp_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
 	}
 	if (!is_last_solve_checked)
 	{
@@ -1468,6 +1524,7 @@ std::vector<size_t> Optimizer::getReconfigurationEdges(const PlacementIkSolution
 		this->edge_path_cache.clear();
 		this->straight_path_cache_position = placement_ik.object_position;
 	}
+	const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
 	std::vector<char> followed(order.size(), 0);  // char, not bool: written from several threads
 	std::vector<Joints> end_poses(order.size());
 	this->runInParallel(order.size(), [&](moveit::core::RobotState& thread_state, size_t tour_position)
@@ -1488,6 +1545,7 @@ std::vector<size_t> Optimizer::getReconfigurationEdges(const PlacementIkSolution
 			reconfiguration_edges.push_back(tour_position);
 	if (arrival_poses)
 		*arrival_poses = end_poses;
+	this->line_check_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
 	return reconfiguration_edges;
 }
 
@@ -1699,6 +1757,12 @@ Eigen::Isometry3d Optimizer::getCameraPose(moveit::core::RobotState& state, cons
 	return state.getGlobalLinkTransform(this->tool);
 }
 
+int Optimizer::computeNumCameraSteps(double camera_travel, double camera_turn) const
+{
+	const TourSettings& tour_settings = this->settings.tour_settings;
+	return std::max(1, static_cast<int>(std::ceil(std::max(camera_travel / tour_settings.reconfiguration_check_camera_move_per_step, camera_turn / (tour_settings.reconfiguration_check_camera_turn_per_step_deg * radians_per_degree)))));
+}
+
 std::pair<std::string, std::vector<Joints>> Optimizer::traceCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Eigen::Isometry3d& to_camera) const
 {
 	const Eigen::Isometry3d from_camera = this->getCameraPose(state, from_pose);
@@ -1706,32 +1770,15 @@ std::pair<std::string, std::vector<Joints>> Optimizer::traceCameraPath(moveit::c
 	const Eigen::Quaterniond to_rotation(to_camera.rotation());
 	const double camera_travel = (to_camera.translation() - from_camera.translation()).norm();
 	const int num_steps = this->computeNumCameraSteps(camera_travel, from_rotation.angularDistance(to_rotation));
-	const auto get_camera_at = [&](double share)
-	{
-		Eigen::Isometry3d camera = Eigen::Isometry3d::Identity();
-		camera.translation() = (1.0 - share) * from_camera.translation() + share * to_camera.translation();
-		camera.linear() = from_rotation.slerp(share, to_rotation).toRotationMatrix();
-		return camera;
-	};
-	return this->followCameraCurve(state, from_pose, get_camera_at, num_steps);
-}
-
-int Optimizer::computeNumCameraSteps(double camera_travel, double camera_turn) const
-{
-	const TourSettings& tour_settings = this->settings.tour_settings;
-	return std::max(1, static_cast<int>(std::ceil(std::max(camera_travel / tour_settings.reconfiguration_check_camera_move_per_step, camera_turn / (tour_settings.reconfiguration_check_camera_turn_per_step_deg * radians_per_degree)))));
-}
-
-// The arm follows the camera curve step by step from from_pose.
-std::pair<std::string, std::vector<Joints>> Optimizer::followCameraCurve(moveit::core::RobotState& state, const Joints& from_pose, const std::function<Eigen::Isometry3d(double)>& get_camera_at, int num_steps) const
-{
 	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
 	Joints pose = from_pose;
 	std::vector<Joints> path = {from_pose};
 	for (int step = 1; step < num_steps; ++step)
 	{
 		const double share = static_cast<double>(step) / static_cast<double>(num_steps);
-		const Eigen::Isometry3d camera = get_camera_at(share);
+		Eigen::Isometry3d camera = Eigen::Isometry3d::Identity();
+		camera.translation() = (1.0 - share) * from_camera.translation() + share * to_camera.translation();
+		camera.linear() = from_rotation.slerp(share, to_rotation).toRotationMatrix();
 		state.setJointGroupPositions(this->group, pose);
 		state.update();
 		const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(camera, state.getGlobalLinkTransform(this->tool), exact_solve_settings.ignore_roll);
@@ -1745,7 +1792,7 @@ std::pair<std::string, std::vector<Joints>> Optimizer::followCameraCurve(moveit:
 		pose = next_pose;
 		path.push_back(pose);
 	}
-	const closest_ik::Result arrival = closest_ik::Solve(this->scene, state, this->group, this->tool, get_camera_at(1.0), pose, exact_solve_settings);
+	const closest_ik::Result arrival = closest_ik::Solve(this->scene, state, this->group, this->tool, to_camera, pose, exact_solve_settings);
 	if (!arrival.exact)
 		return {"at 100%: no exact IK", path};
 	const std::string arrival_break_reason = this->describeBadJointStep(pose, arrival.q);
@@ -1903,44 +1950,6 @@ std::vector<Joints> Optimizer::traceBackOffPath(moveit::core::RobotState& state,
 	return path;
 }
 
-// Camera circles the object centre; radius and turn change evenly.
-std::vector<Joints> Optimizer::traceOrbitPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double orbit_lift) const
-{
-	const Eigen::Vector3d center = this->straight_path_cache_position;  // the mesh is centred on its origin
-	// Traced from either end; it must arrive in the other end's arm shape.
-	for (bool is_reversed : {false, true})
-	{
-		const Joints& start_pose = is_reversed ? to_pose : from_pose;
-		const Joints& goal_pose = is_reversed ? from_pose : to_pose;
-		const Eigen::Isometry3d start_camera = this->getCameraPose(state, start_pose);
-		const Eigen::Isometry3d goal_camera = this->getCameraPose(state, goal_pose);
-		const Eigen::Vector3d start_offset = start_camera.translation() - center;
-		const Eigen::Vector3d goal_offset = goal_camera.translation() - center;
-		const Eigen::Quaterniond swing = Eigen::Quaterniond::FromTwoVectors(start_offset, goal_offset);
-		const Eigen::Quaterniond start_rotation(start_camera.rotation());
-		const Eigen::Quaterniond goal_rotation(goal_camera.rotation());
-		const double swing_angle = Eigen::Quaterniond::Identity().angularDistance(swing);
-		const double camera_travel = swing_angle * std::max(start_offset.norm(), goal_offset.norm()) + std::abs(goal_offset.norm() - start_offset.norm()) + 2.0 * orbit_lift;
-		const int num_steps = this->computeNumCameraSteps(camera_travel, start_rotation.angularDistance(goal_rotation));
-		const auto get_camera_at = [&](double share)
-		{
-			const double radius = (1.0 - share) * start_offset.norm() + share * goal_offset.norm() + orbit_lift * std::sin(M_PI * share);
-			Eigen::Isometry3d camera = Eigen::Isometry3d::Identity();
-			camera.translation() = center + radius * (Eigen::Quaterniond::Identity().slerp(share, swing) * start_offset.normalized());
-			camera.linear() = start_rotation.slerp(share, goal_rotation).toRotationMatrix();
-			return camera;
-		};
-		auto [break_reason, path] = this->followCameraCurve(state, start_pose, get_camera_at, num_steps);
-		if (!break_reason.empty() || GetLargestJointChange(path.back(), goal_pose) > this->settings.tour_settings.path_check_max_joint_jump_deg * radians_per_degree)
-			continue;
-		path.back() = goal_pose;
-		if (is_reversed)
-			std::reverse(path.begin(), path.end());
-		return path;
-	}
-	return {};
-}
-
 // Skips ahead to the farthest waypoint a straight joint move reaches.
 std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const
 {
@@ -1967,20 +1976,10 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 	return short_path;
 }
 
-// No straight camera path: orbit, joint move, back off, else OMPL.
+// No straight camera path: joint move, back off, else OMPL.
 std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joints& to_pose)
 {
 	moveit::core::RobotState path_state(*this->state);
-	// Orbit only where the straight line would run into the object.
-	const std::string break_reason = this->traceStraightCameraPath(path_state, from_pose, to_pose).first;
-	if (IsCameraObjectBreak(break_reason))
-		for (double orbit_lift : this->settings.tour_settings.orbit_lifts)
-		{
-			const std::vector<Joints> orbit_path = this->traceOrbitPath(path_state, from_pose, to_pose, orbit_lift);
-			RCLCPP_INFO(this->node->get_logger(), "orbit arc, lift %.0f cm: %s", 100.0 * orbit_lift, orbit_path.empty() ? "failed" : "used");
-			if (!orbit_path.empty())
-				return orbit_path;
-		}
 	const std::vector<Joints> joint_path = this->traceStraightJointPath(path_state, from_pose, to_pose);
 	if (!joint_path.empty())
 		return joint_path;
@@ -1990,7 +1989,22 @@ std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joi
 		if (!back_off_path.empty())
 			return back_off_path;
 	}
-	return this->shortcutPath(path_state, this->planQuickOmplPath(from_pose, to_pose));
+	// Trial move: skip OMPL, the cost is guessed from the joint distance.
+	if (this->is_guessing_detours)
+	{
+		this->guessed_edges.insert({from_pose, to_pose});
+		return {from_pose, to_pose};
+	}
+	const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
+	const std::vector<Joints> ompl_path = this->planQuickOmplPath(from_pose, to_pose);
+	const double ompl_try_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
+	this->ompl_seconds += ompl_try_seconds;
+	++this->num_ompl_tries;
+	if (ompl_path.empty())
+		++this->num_ompl_failures;
+	else
+		this->longest_ompl_success_seconds = std::max(this->longest_ompl_success_seconds, ompl_try_seconds);
+	return this->shortcutPath(path_state, ompl_path);
 }
 
 // One short OMPL attempt; empty if it fails.
@@ -2046,10 +2060,29 @@ double Optimizer::computePathCost(const std::vector<Joints>& path) const
 	double time = 0.0;
 	if (weights.time > 0.0)
 		time = weights.time * joint_travel::StraightMoveTime(path.front(), path.back(), weights.max_velocity, weights.max_acceleration);
-	return weights.joint_distance * length + weights.max_turn * *std::max_element(turns.begin(), turns.end()) + time;
+	const double cost = weights.joint_distance * length + weights.max_turn * *std::max_element(turns.begin(), turns.end()) + time;
+	if (this->guessed_edges.count({path.front(), path.back()}) != 0)
+		return this->settings.tour_settings.detour_guess_factor * cost;
+	return cost;
 }
 
 // Per edge: the straight camera path, else a quick OMPL path; empty if both fail.
+// Once per descent; IK parts are summed over the threads.
+void Optimizer::logReachTimes(const std::string& outcome)
+{
+	if (this->has_logged_reach_times)
+		return;
+	this->has_logged_reach_times = true;
+	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds));
+}
+
+void Optimizer::dropGuessedEdges()
+{
+	for (const std::pair<Joints, Joints>& cache_key : this->guessed_edges)
+		this->edge_path_cache.erase(cache_key);
+	this->guessed_edges.clear();
+}
+
 std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
 	// Places the object and caches every followable edge's path.
@@ -2060,7 +2093,11 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 		const std::pair<Joints, Joints> cache_key(placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints);
 		auto cached = this->edge_path_cache.find(cache_key);
 		if (cached == this->edge_path_cache.end())
+		{
+			const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
 			cached = this->edge_path_cache.emplace(cache_key, this->planDetourPath(cache_key.first, cache_key.second)).first;
+			this->detour_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
+		}
 		edge_paths.push_back(cached->second);
 	}
 	return edge_paths;

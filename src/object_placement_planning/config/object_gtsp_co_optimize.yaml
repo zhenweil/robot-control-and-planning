@@ -40,10 +40,10 @@
     max_joint_deviation_weight: 0.0       # GTSP edge cost per rad of the largest joint turn
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
-    # Edge with no straight camera path: orbit arc (camera-object hits only), else joint move, else back off, else OMPL
-    co_orbit_lifts: [0.0, 0.03, 0.06]     # m added to the arc's radius at its middle, tried in order
+    # Edge with no straight camera path: joint move, else back off, else OMPL
     co_back_off_distances: [0.05, 0.1, 0.2]  # m the camera backs off along its axis, tried in order
     co_quick_ompl_time: 0.5               # s of OMPL, the last try
+    co_detour_guess_factor: 1.5           # trial moves: OMPL edge guessed as this times joint distance (0 = run OMPL)
     co_failed_edge_cost: 100.0            # edge cost when every path fails
     reconfiguration_deviation_threshold_m: 0.02  # m: an edge whose run path strays farther than this from the straight camera line counts as a reconfiguration (reported next to the MoveIt count)
     co_through_object_charge: 3.0         # rad added to an edge whose straight camera line hits the object (0 = off)

@@ -3,6 +3,7 @@
 // Each iteration: reach step and KME, pose slides, then CPD.
 
 #include <array>
+#include <atomic>
 #include <set>
 #include <map>
 #include <mutex>
@@ -141,8 +142,8 @@ struct TourSettings
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
+	double detour_guess_factor = 1.5;  // trial moves: guessed OMPL length over joint distance, 0 = off
 	double quick_ompl_time = 0.5;  // s, the last try for an edge
-	std::vector<double> orbit_lifts = {0.0, 0.03, 0.06};  // m, extra orbit radius tries
 	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
 	double failed_edge_cost = 100.0;  // edge cost when every path fails
 };
@@ -243,6 +244,8 @@ private:
 	std::vector<size_t> getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	double computePathCost(const std::vector<Joints>& path) const;
+	void dropGuessedEdges();
+	void logReachTimes(const std::string& outcome);
 	std::pair<std::string, std::vector<Joints>> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
 	Eigen::Isometry3d getCameraPose(moveit::core::RobotState& state, const Joints& pose) const;
@@ -253,8 +256,6 @@ private:
 	std::string describeCollision(moveit::core::RobotState& state, const Joints& pose) const;
 	void logReconfigurationBreaks(const TourSolution& solution, int iteration);
 	int computeNumCameraSteps(double camera_travel, double camera_turn) const;
-	std::pair<std::string, std::vector<Joints>> followCameraCurve(moveit::core::RobotState& state, const Joints& from_pose, const std::function<Eigen::Isometry3d(double)>& get_camera_at, int num_steps) const;
-	std::vector<Joints> traceOrbitPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double orbit_lift) const;
 	std::vector<Joints> traceStraightJointPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> traceBackOffPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double back_off_distance) const;
 	std::vector<Joints> shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
@@ -299,6 +300,8 @@ private:
 	std::chrono::steady_clock::time_point start_time;
 	std::map<std::pair<size_t, Joints>, NeighborIkResult> neighbor_ik_cache;  // (viewpoint, start pose) -> result
 	std::map<std::pair<Joints, Joints>, std::pair<bool, Joints>> straight_path_cache;  // (from, to) -> (followed, end pose)
+	bool is_guessing_detours = false;  // set only while a trial move is scored
+	std::set<std::pair<Joints, Joints>> guessed_edges;  // cached without OMPL
 	std::map<std::pair<Joints, Joints>, std::vector<Joints>> edge_path_cache;  // (from, to) -> path; empty = failed
 	planning_pipeline::PlanningPipelinePtr quick_ompl_pipeline;  // made on first use
 	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
@@ -308,6 +311,21 @@ private:
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
+	// Time spent per part of this descent, s.
+	double ik_seconds = 0.0;
+	double reach_direction_seconds = 0.0;
+	double miss_margin_seconds = 0.0;
+	std::atomic<long long> exact_ik_nanoseconds{0};  // added to from several threads
+	std::atomic<long long> random_ik_nanoseconds{0};
+	std::atomic<long long> closest_ik_nanoseconds{0};
+	bool has_logged_reach_times = false;
+	double tsp_seconds = 0.0;
+	double line_check_seconds = 0.0;
+	double detour_seconds = 0.0;
+	double ompl_seconds = 0.0;
+	double longest_ompl_success_seconds = 0.0;
+	int num_ompl_tries = 0;
+	int num_ompl_failures = 0;
 	std::set<std::pair<std::string, int>> published_marker_keys;
 
 	// Logging
