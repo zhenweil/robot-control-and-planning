@@ -291,7 +291,6 @@ private:
 				from_home = walk(home_joints, goal_joints);
 			}
 			const bool via_home_free = to_home.free && from_home.free && home_joints.size() == start_joints.size();
-			double stage_length[3] = {-1.0, -1.0, -1.0};
 			double best_stage_length = -1.0;
 			std::string stage_text;
 			for (int kind = 0; kind < 3 && home_joints.size() == start_joints.size(); ++kind)
@@ -306,7 +305,6 @@ private:
 				}
 				if (!all_free)
 					continue;
-				stage_length[kind] = length;
 				++num_stage_free[kind];
 				if (best_stage_length < 0.0 || length < best_stage_length)
 					best_stage_length = length;

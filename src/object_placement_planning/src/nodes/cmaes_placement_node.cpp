@@ -96,10 +96,6 @@ public:
 		this->logSolution("start", best_solution, num_viewpoint);
 
 		// A new best that reaches every viewpoint is refined (frozen object) and planned, as for SGD; the cheapest plannable tour is kept.
-		const double planning_time = this->getParameter<double>("real_cost_planning_time", 0.5);
-		const int planning_attempts = static_cast<int>(this->getParameter<int64_t>("real_cost_attempts", 3));
-		const double retry_planning_time = this->getParameter<double>("baseline_retry_planning_time", 5.0);	// s per OMPL attempt on a failed edge
-		const int retry_planning_attempts = static_cast<int>(this->getParameter<int64_t>("baseline_retry_attempts", 1));
 		const double refine_time_budget = this->getParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
@@ -111,27 +107,11 @@ public:
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
 			if (solution.placement_ik.num_reached < num_viewpoint)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
-			// The path starts at the first viewpoint, as the final check.
-			const std::vector<Joints> tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
-			const std::vector<Joints> later_poses(tour_poses.begin() + 1, tour_poses.end());
-			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, object_rotation));
-			const std::vector<double> edges = PlanTourEdgeLengths(this->shared_from_this(), model, scene, later_poses, tour_poses.front(), group_name, planning_time, planning_attempts, /*count_last_joint=*/false);
-			int num_failed = 0;
+			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
 			double planned_length = 0.0;
-			for (size_t k = 0; k < later_poses.size(); ++k)
-			{
-				if (k < edges.size() && edges[k] >= 0.0)
-				{
-					planned_length += edges[k];
-					continue;
-				}
-				const std::vector<double> retry = PlanTourEdgeLengths(this->shared_from_this(), model, scene, {later_poses[k]}, k == 0 ? tour_poses.front() : later_poses[k - 1], group_name, retry_planning_time, retry_planning_attempts, /*count_last_joint=*/false);
-				const bool retry_failed = retry.empty() || retry[0] < 0.0;
-				num_failed += retry_failed ? 1 : 0;
-				if (!retry_failed)
-					planned_length += retry[0];
-			}
-			return std::make_tuple(num_failed, solution.total_cost, planned_length, solution.num_reconfigurations);
+			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(model, group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false))
+				planned_length += edge[0] < 0.0 ? settings.tour_settings.failed_edge_cost : edge[0];
+			return std::make_tuple(solution.num_failed_edges, solution.total_cost, planned_length, solution.num_reconfigurations);
 		};
 		bool has_plannable_tour = false;
 		double best_tour_cost = std::numeric_limits<double>::max();

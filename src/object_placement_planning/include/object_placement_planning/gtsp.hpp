@@ -39,9 +39,9 @@ public:
 	// Indices of the joints that count as travel; empty = all.
 	void SetTravelJoints(const std::vector<int>& indices);
 
-	// Extra cost on the edge between two poses, either direction (e.g. its straight move is blocked). A pose is (viewpoint,
+	// Extra cost on the edge between two poses, either direction; true if it changed. A pose is (viewpoint,
 	// index in its IK poses); the start pose is (-1, -1).
-	void AddEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost);
+	bool SetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost);
 
 	// Order and poses: nearest neighbour, then 2-opt. initial_order (e.g. the previous tour's): when it lists exactly
 	// the reachable viewpoints, 2-opt also runs from it and the cheaper tour is kept. Deterministic.
@@ -54,7 +54,7 @@ public:
 private:
 	// Cost of the move into `to`; from = nullptr means from the start pose, which is free.
 	double EdgeCost(const Stop* from, const Stop& to) const;
-	// Extra cost added with AddEdgeCost between two poses (either order), else 0.
+	// Extra cost set by SetExtraEdgeCost between two poses (either order), else 0.
 	double GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to) const;
 	double TourCost(const std::vector<Stop>& stops) const;
 	std::vector<Stop> NearestNeighborTour() const;

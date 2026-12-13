@@ -1,4 +1,4 @@
-// Replays a saved tour in MoveIt for visual debugging: plans each edge like the final tour check does (the straight joint move if it is free, else OMPL),
+// Replays a saved tour in MoveIt for visual debugging: takes each edge's path from the result file,
 // animates it in RViz by publishing joint states (replay_mode display, needs only robot_state_publisher and RViz), or executes it through move_group (replay_mode execute).
 
 #include <algorithm>
@@ -15,15 +15,11 @@
 #include <Eigen/Geometry>
 #include <json/json.h>
 #include <moveit/collision_detection/collision_common.h>
-#include <moveit/kinematic_constraints/utils.h>
 #include <moveit/move_group_interface/move_group_interface.h>
-#include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <moveit/robot_model_loader/robot_model_loader.h>
-#include <moveit/robot_state/conversions.h>
 #include <moveit/robot_state/robot_state.h>
 #include <moveit/robot_trajectory/robot_trajectory.h>
-#include <moveit/trajectory_processing/time_optimal_trajectory_generation.h>
 #include <moveit_msgs/msg/planning_scene.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
@@ -76,17 +72,14 @@ public:
 		const bool is_showing_collisions = this->GetParameter<bool>("show_collisions", true);
 		this->collision_hold_seconds = this->GetParameter<double>("collision_hold_sec", 3.0);
 		const bool is_looping = this->GetParameter<bool>("loop", false);
-		this->planning_time = this->GetParameter<double>("edge_planning_time", 0.5);
-		this->num_planning_attempts = static_cast<int>(this->GetParameter<int64_t>("edge_planning_attempts", 3));
-		this->retry_planning_time = this->GetParameter<double>("edge_retry_planning_time", 5.0);
 		const Eigen::Vector3d nominal = ToVector3(this->GetParameter<std::vector<double>>("object_translation_world", {0.5, 0.0, 0.15}), Eigen::Vector3d(0.5, 0.0, 0.15));
 		const Eigen::Matrix3d rotation = RotationFromRpyDeg(this->GetParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
 
 		Json::Value result;
 		std::ifstream(result_file) >> result;
-		if (!result.isMember("joint_solutions") || !result.isMember("x"))
+		if (!result.isMember("joint_solutions") || !result.isMember("edge_paths") || !result.isMember("x"))
 		{
-			RCLCPP_ERROR(this->get_logger(), "result_file %s has no joint_solutions or object position", result_file.c_str());
+			RCLCPP_ERROR(this->get_logger(), "result_file %s has no joint_solutions, edge_paths or object position", result_file.c_str());
 			return;
 		}
 		std::vector<Joints> tour_poses;
@@ -96,6 +89,24 @@ public:
 			for (const Json::Value& value : pose)
 				joints.push_back(value.asDouble());
 			tour_poses.push_back(joints);
+		}
+		std::vector<std::vector<Joints>> edge_paths;
+		for (const Json::Value& path_json : result["edge_paths"])
+		{
+			std::vector<Joints> path;
+			for (const Json::Value& waypoint_json : path_json)
+			{
+				Joints waypoint;
+				for (const Json::Value& value : waypoint_json)
+					waypoint.push_back(value.asDouble());
+				path.push_back(waypoint);
+			}
+			edge_paths.push_back(path);
+		}
+		if (tour_poses.empty() || edge_paths.size() + 1 != tour_poses.size())
+		{
+			RCLCPP_ERROR(this->get_logger(), "result_file %s: %zu edge paths do not match %zu poses", result_file.c_str(), edge_paths.size(), tour_poses.size());
+			return;
 		}
 		const Eigen::Vector3d object_position(result["x"].asDouble(), result["y"].asDouble(), result["z"].asDouble());
 		RCLCPP_INFO(this->get_logger(), "%zu tour poses, object at abs (%.4f, %.4f, %.4f) m, mode %s", tour_poses.size(), object_position.x(), object_position.y(), object_position.z(), replay_mode.c_str());
@@ -107,9 +118,6 @@ public:
 		object_gtsp_co_optimize::AddMountingSurface(this->scene);
 		object_gtsp_co_optimize::AddTurntable(this->scene, mesh_path, mesh_scale);
 		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, rotation));
-		this->pipeline = std::make_shared<planning_pipeline::PlanningPipeline>(this->model, this->shared_from_this(), "ompl");
-		this->pipeline->displayComputedMotionPlans(false);
-		this->pipeline->checkSolutionPaths(false);
 		const bool is_execute_mode = replay_mode == "execute";
 		if (is_execute_mode)
 			this->ShowSceneInMoveGroup();
@@ -144,14 +152,17 @@ public:
 			{
 				if (!selected_edges.empty() && selected_edges.count(edge_index) == 0)
 					continue;
-				bool used_ompl = false;
-				const robot_trajectory::RobotTrajectoryPtr trajectory = this->PlanEdge(tour_poses[edge_index], tour_poses[edge_index + 1], used_ompl);
+				const bool used_ompl = result["edge_used_ompl"][static_cast<Json::ArrayIndex>(edge_index)].asBool();
+				const robot_trajectory::RobotTrajectoryPtr trajectory = MakeTimedTrajectory(this->model, this->group_name, edge_paths[edge_index]);
 				if (!trajectory)
 				{
-					RCLCPP_ERROR(this->get_logger(), "edge %zu (pose %zu -> %zu): no path found, skipped", edge_index, edge_index, edge_index + 1);
+					RCLCPP_ERROR(this->get_logger(), "edge %zu (pose %zu -> %zu): no path (failed in the run)", edge_index, edge_index, edge_index + 1);
+					if (is_execute_mode)
+						return;
+					this->HoldPose(tour_poses[edge_index + 1], pause_seconds);
 					continue;
 				}
-				RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "OMPL detour" : "straight joint move", GetPathLength(trajectory), trajectory->getDuration());
+				RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "OMPL path" : "straight camera path", GetPathLength(trajectory), trajectory->getDuration());
 				if (is_execute_mode)
 				{
 					moveit_msgs::msg::RobotTrajectory trajectory_message;
@@ -175,75 +186,6 @@ public:
 	}
 
 private:
-	// The straight joint move if every pose on it is free (checked every 0.02 rad), else the shortest OMPL path; null if neither.
-	robot_trajectory::RobotTrajectoryPtr PlanEdge(const Joints& from, const Joints& to, bool& used_ompl)
-	{
-		used_ompl = false;
-		moveit::core::RobotState start_state(this->model);
-		start_state.setToDefaultValues();
-		moveit::core::RobotState goal_state(start_state);
-		start_state.setJointGroupPositions(this->group, from);
-		goal_state.setJointGroupPositions(this->group, to);
-		start_state.update();
-		goal_state.update();
-		double largest_change = 0.0;
-		for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-			largest_change = std::max(largest_change, std::abs(to[joint_index] - from[joint_index]));
-		const int num_checks = std::max(1, static_cast<int>(std::ceil(largest_change / 0.02)));
-		bool is_straight_move_free = true;
-		moveit::core::RobotState check_state(start_state);
-		Joints pose(from.size());
-		for (int check_index = 0; check_index <= num_checks && is_straight_move_free; ++check_index)
-		{
-			const double fraction = static_cast<double>(check_index) / num_checks;
-			for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-				pose[joint_index] = from[joint_index] + fraction * (to[joint_index] - from[joint_index]);
-			is_straight_move_free = scene_geometry::IsStateValid(this->scene, &check_state, this->group, pose.data());
-		}
-		robot_trajectory::RobotTrajectoryPtr trajectory = std::make_shared<robot_trajectory::RobotTrajectory>(this->model, this->group_name);
-		if (is_straight_move_free)
-		{
-			trajectory->addSuffixWayPoint(start_state, 0.0);
-			trajectory->addSuffixWayPoint(goal_state, 0.0);
-			const trajectory_processing::TimeOptimalTrajectoryGeneration time_parameterization;
-			time_parameterization.computeTimeStamps(*trajectory);
-			return trajectory;
-		}
-		used_ompl = true;
-		const planning_scene::PlanningSceneConstPtr planning_scene = this->scene->getPlanningScene();
-		robot_trajectory::RobotTrajectoryPtr best_trajectory;
-		double best_length = 0.0;
-		const int num_rounds = 2;
-		for (int round = 0; round < num_rounds && !best_trajectory; ++round)
-		{
-			const double time_per_attempt = round == 0 ? this->planning_time : this->retry_planning_time;
-			const int num_attempts = round == 0 ? this->num_planning_attempts : 1;
-			for (int attempt = 0; attempt < num_attempts; ++attempt)
-			{
-				planning_interface::MotionPlanRequest request;
-				request.group_name = this->group_name;
-				request.allowed_planning_time = time_per_attempt;
-				request.num_planning_attempts = 1;
-				moveit::core::robotStateToRobotStateMsg(start_state, request.start_state);
-				request.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, this->group));
-				planning_interface::MotionPlanResponse response;
-				if (!this->pipeline->generatePlan(planning_scene, request, response) || !response.trajectory_)
-					continue;
-				const double length = GetPathLength(response.trajectory_);
-				if (!best_trajectory || length < best_length)
-				{
-					best_trajectory = response.trajectory_;
-					best_length = length;
-				}
-			}
-		}
-		if (!best_trajectory)
-			return nullptr;
-		const trajectory_processing::TimeOptimalTrajectoryGeneration time_parameterization;
-		time_parameterization.computeTimeStamps(*best_trajectory);
-		return best_trajectory;
-	}
-
 	void PublishJointState(const moveit::core::RobotState& state)
 	{
 		sensor_msgs::msg::JointState message;
@@ -325,7 +267,7 @@ private:
 			this->ClearCollisionHighlight();
 			return;
 		}
-		RCLCPP_INFO(this->get_logger(), "  the straight move is collision-free at replay (the object or limits differ from the run)");
+		RCLCPP_INFO(this->get_logger(), "  the straight joint move is collision-free");
 	}
 
 	void AnimateStraightMove(const Joints& from, const Joints& to)
@@ -479,13 +421,9 @@ private:
 	}
 
 	std::string group_name;
-	double planning_time = 0.5;
-	int num_planning_attempts = 3;
-	double retry_planning_time = 5.0;
 	moveit::core::RobotModelConstPtr model;
 	const moveit::core::JointModelGroup* group = nullptr;
 	planning_scene_monitor::PlanningSceneMonitorPtr scene;
-	std::shared_ptr<planning_pipeline::PlanningPipeline> pipeline;
 	rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_publisher;
 	rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher;
 	rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr collision_marker_publisher;

@@ -1,6 +1,7 @@
 #include "object_placement_planning/gtsp.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <utility>
@@ -22,9 +23,11 @@ void Solver::SetTravelJoints(const std::vector<int>& indices)
 	this->travel_joints = indices.empty() ? joint_travel::AllJoints(static_cast<int>(this->start_pose.size())) : indices;
 }
 
-void Solver::AddEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost)
+bool Solver::SetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost)
 {
-	this->extra_edge_costs[{std::min(from, to), std::max(from, to)}] += cost;
+	const bool is_changed = std::abs(this->GetExtraEdgeCost(from, to) - cost) > 1e-6;
+	this->extra_edge_costs[{std::min(from, to), std::max(from, to)}] = cost;
+	return is_changed;
 }
 
 double Solver::GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to) const

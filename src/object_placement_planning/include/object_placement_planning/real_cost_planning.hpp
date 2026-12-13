@@ -9,6 +9,7 @@
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
+#include <moveit/robot_trajectory/robot_trajectory.h>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
@@ -150,34 +151,27 @@ std::vector<double> PlanTourEdgeTimes(
 	double planning_time,
 	int num_planning_attempts);
 
-// Joint path length of each tour edge, as PlanTourEdgeTimes plans them: the straight move if collision-free, else the
-// shortest of num_planning_attempts OMPL paths. count_last_joint false leaves the last joint out. -1 for an edge that failed.
-std::vector<double> PlanTourEdgeLengths(
-	const rclcpp::Node::SharedPtr& node,
+// Per saved edge path: joint length (rad), link's largest distance (m) and angle (rad) from the straight
+// line, 1 if OMPL planned it. An empty path gives -1.
+std::vector<std::array<double, 4>> MeasureTourEdgePaths(
 	const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const std::vector<std::vector<double>>& waypoint_joints,
-	const std::vector<double>& start_reference_joints,
-	const std::string& group_name,
-	double planning_time,
-	int num_planning_attempts,
-	bool count_last_joint = true);
-
-// The same per-edge planning as PlanTourEdgeLengths (straight joint move if collision-free, else the shortest OMPL path), with how far the link
-// strays on that path from the straight line between its first and last pose. Per edge: joint path length (rad), largest distance from the line (m),
-// largest angle from the smooth turn (rad), 1 if OMPL planned the edge. All -1 for an edge that failed.
-std::vector<std::array<double, 4>> PlanTourEdgesWithCameraDeviation(
-	const rclcpp::Node::SharedPtr& node,
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const std::vector<std::vector<double>>& waypoint_joints,
-	const std::vector<double>& start_reference_joints,
 	const std::string& group_name,
 	const std::string& link_name,
-	double planning_time,
-	int num_planning_attempts,
+	const std::vector<std::vector<std::vector<double>>>& edge_paths,
+	const std::vector<char>& edge_used_ompl,
 	bool count_last_joint = true);
 
+// A saved edge path as a trajectory timed under the joint limits; null if empty or timing fails.
+robot_trajectory::RobotTrajectoryPtr MakeTimedTrajectory(
+	const moveit::core::RobotModelConstPtr& robot_model,
+	const std::string& group_name,
+	const std::vector<std::vector<double>>& path);
+
+// Execution time (s) of each saved edge path under the joint limits; -1 if empty.
+std::vector<double> TimeTourEdgePaths(
+	const moveit::core::RobotModelConstPtr& robot_model,
+	const std::string& group_name,
+	const std::vector<std::vector<std::vector<double>>>& edge_paths);
 
 // Per tour edge (pose i to i + 1): 1 if the end-effector cannot follow the straight Cartesian line, else 0, by the same MoveIt check
 // as CountStraightLineReconfigurations. Every entry is -1 if the group has no IK solver.

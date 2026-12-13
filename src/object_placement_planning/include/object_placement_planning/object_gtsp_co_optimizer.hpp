@@ -16,6 +16,7 @@
 #include <Eigen/Geometry>
 
 #include <rclcpp/rclcpp.hpp>
+#include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
@@ -63,12 +64,15 @@ struct NeighborIkResult
 struct TourSolution
 {
 	double total_cost = 0.0;             // tour length + gap and reconfiguration penalties
-	double tour_length = 0.0;            // rad from home, blocked-edge charges included
+	double tour_length = 0.0;            // sum of edge costs, from the first viewpoint
 	int num_blocked_edges = 0;           // edges whose straight joint move collides
 	int num_reconfigurations = 0;        // edges the camera can't follow on a straight path
+	int num_failed_edges = 0;            // no camera path and OMPL failed
 	double smallest_joint_margin = 0.0;  // rad, over the reached poses
 	std::vector<int> order;
 	PlacementIkSolutions placement_ik;
+	std::vector<std::vector<Joints>> edge_paths;  // per edge in tour order, the path run; empty = failed
+	std::vector<char> edge_used_ompl;             // per edge: no straight camera path
 };
 
 // Search box and run limits.
@@ -99,7 +103,6 @@ struct MethodSwitches
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
-	double blocked_edge_charge = 4.0;  // x the straight edge cost, extra, for each blocked or reconfiguration edge; 0 = off
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 };
 
@@ -130,12 +133,14 @@ struct IkSettings
 struct TourSettings
 {
 	int two_opt_rounds = 5;
-	int gtsp_penalty_rounds = 2;  // GTSP re-solves with blocked and reconfiguration edges charged
+	int gtsp_penalty_rounds = 2;  // GTSP re-solves with the tour's edges at their real cost
 	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 11.45916;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
+	double quick_ompl_time = 0.5;  // s, for an edge with no straight camera path
+	double failed_edge_cost = 10.0;  // edge cost when OMPL fails too
 };
 
 struct Settings
@@ -209,7 +214,6 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, const Eigen::Vector3d& object_move, double blocking_multiple);
-	double getSmallestToolArmRoom(const TourSolution& solution);
 	Joints carryPose(const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
@@ -230,8 +234,11 @@ private:
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
-	std::vector<std::pair<size_t, double>> getBlockedEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	std::vector<std::pair<size_t, double>> getReconfigurationEdgeCharges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const std::vector<std::pair<size_t, double>>& blocked_edges);
+	std::vector<size_t> getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	std::vector<std::vector<Joints>> getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	double computePathCost(const std::vector<Joints>& path) const;
+	std::vector<Joints> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
@@ -271,6 +278,8 @@ private:
 	std::chrono::steady_clock::time_point start_time;
 	std::map<std::pair<size_t, Joints>, NeighborIkResult> neighbor_ik_cache;  // (viewpoint, start pose) -> result
 	std::map<std::pair<Joints, Joints>, std::pair<bool, Joints>> straight_path_cache;  // (from, to) -> (followed, end pose)
+	std::map<std::pair<Joints, Joints>, std::vector<Joints>> edge_path_cache;  // (from, to) -> path; empty = failed
+	planning_pipeline::PlanningPipelinePtr quick_ompl_pipeline;  // made on first use
 	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
