@@ -1649,6 +1649,8 @@ void Optimizer::logReconfigurationCauses(const TourSolution& solution)
 		}
 		else
 			++num_cause_c;
+		const std::string break_reason = this->traceStraightCameraPath(check_state, placement_ik.ik_solutions[from_viewpoint].joints, placement_ik.ik_solutions[to_viewpoint].joints).first;
+		RCLCPP_INFO(this->node->get_logger(), "reconfiguration break at tour position %zu (viewpoint %zu -> %zu): %s", tour_position, from_viewpoint, to_viewpoint, break_reason.c_str());
 		RCLCPP_INFO(this->node->get_logger(), "reconfiguration cause %c at tour position %zu (viewpoint %zu -> %zu): GTSP choices %zu x %zu, followable pairs %d (%d keep both neighbour edges); wide choices %zu x %zu, followable pairs %d (%d keep both neighbour edges)", cause, tour_position, from_viewpoint, to_viewpoint, gtsp_choices[from_viewpoint].size(), gtsp_choices[to_viewpoint].size(), num_gtsp_followable, num_gtsp_keeping, wide_from_choices.size(), wide_to_choices.size(), num_wide_followable, num_wide_keeping);
 	}
 	RCLCPP_INFO(this->node->get_logger(), "reconfiguration causes: %zu edges (solution says %d): A GTSP had a pair %d (%d fixable without breaking neighbour edges), B only wider IK %d (%d fixable), C none found %d", reconfiguration_edges.size(), solution.num_reconfigurations, num_cause_a, num_local_fix_a, num_cause_b, num_local_fix_b, num_cause_c);
