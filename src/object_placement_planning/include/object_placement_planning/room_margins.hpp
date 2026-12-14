@@ -9,14 +9,14 @@
 namespace room_margins
 {
 
-// One margin of a pose, with slopes over object position and joints.
+// One margin of a pose, with slopes over object move (x, y, z, yaw arc) and joints.
 struct Margin
 {
 	int viewpoint_index = -1;
 	std::string name;
 	double value = 0.0;
 	double floor = 0.0;  // the margin's unit (its safe distance)
-	Eigen::Vector3d slope = Eigen::Vector3d::Zero();
+	Eigen::Vector4d slope = Eigen::Vector4d::Zero();
 	Eigen::VectorXd joint_slope;
 };
 
@@ -50,9 +50,9 @@ constexpr double smooth_minimum_width = 1.0;
 double SmoothMinimum(const std::vector<Margin>& margins);
 
 // Move within radius that most raises the smooth minimum, keeping kept_margins; zero if none.
-Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins);
+Eigen::Vector4d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins);
 
 // Unit direction that most raises the smooth minimum to first order; zero if none.
-Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius);
+Eigen::Vector4d MostRoomDirection(const std::vector<Margin>& margins, double radius);
 
 }  // namespace room_margins

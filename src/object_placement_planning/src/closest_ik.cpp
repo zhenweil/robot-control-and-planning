@@ -21,6 +21,7 @@ ClosePairs ClosePairGradients(const collision_detection::DistanceResult& distanc
 				continue;
 			Eigen::RowVectorXd gradient = Eigen::RowVectorXd::Zero(group->getVariableCount());
 			Eigen::Vector3d object_slope = Eigen::Vector3d::Zero();
+			Eigen::Vector3d object_point = Eigen::Vector3d::Zero();
 			bool has_robot_side = false;
 			for (int side = 0; side < 2; ++side)
 			{
@@ -28,7 +29,10 @@ ClosePairs ClosePairGradients(const collision_detection::DistanceResult& distanc
 				const double sign = side == 0 ? -1.0 : 1.0;
 				// The turntable moves with the object.
 				if (pair.body_types[side] == collision_detection::BodyType::WORLD_OBJECT && (pair.link_names[side] == "object" || pair.link_names[side] == "turntable"))
+				{
 					object_slope += sign * pair.normal;
+					object_point = pair.nearest_points[side];
+				}
 				if (pair.body_types[side] != collision_detection::BodyType::ROBOT_LINK && pair.body_types[side] != collision_detection::BodyType::ROBOT_ATTACHED)
 					continue;
 				const moveit::core::LinkModel* link = state.getRobotModel()->getLinkModel(pair.link_names[side]);
@@ -46,6 +50,7 @@ ClosePairs ClosePairGradients(const collision_detection::DistanceResult& distanc
 			pairs.gradients.push_back(gradient);
 			pairs.dists.push_back(pair.distance);
 			pairs.object_slopes.push_back(object_slope);
+			pairs.object_points.push_back(object_point);
 			pairs.names.push_back(pair.link_names[0] + " - " + pair.link_names[1]);
 		}
 	return pairs;
@@ -84,6 +89,7 @@ ClosePairs FindClosePairs(const planning_scene_monitor::PlanningSceneMonitorPtr&
 	pairs.gradients.insert(pairs.gradients.end(), world_pairs.gradients.begin(), world_pairs.gradients.end());
 	pairs.dists.insert(pairs.dists.end(), world_pairs.dists.begin(), world_pairs.dists.end());
 	pairs.object_slopes.insert(pairs.object_slopes.end(), world_pairs.object_slopes.begin(), world_pairs.object_slopes.end());
+	pairs.object_points.insert(pairs.object_points.end(), world_pairs.object_points.begin(), world_pairs.object_points.end());
 	pairs.names.insert(pairs.names.end(), world_pairs.names.begin(), world_pairs.names.end());
 	return pairs;
 }

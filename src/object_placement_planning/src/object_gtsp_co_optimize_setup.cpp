@@ -68,6 +68,7 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 {
 	MethodSwitches switches;
+	switches.optimize_yaw = GetParameter<bool>(node, "co_optimize_yaw", false);
 	switches.use_kme = GetParameter<bool>(node, "co_room", true);
 	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", true);
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
@@ -83,6 +84,7 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
 	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
+	weights.reconfiguration_penalty = GetParameter<double>(node, "co_reconfiguration_penalty", 0.0);
 	weights.allowed_reach_loss = GetParameter<double>(node, "co_allowed_reach_loss", 0.15);
 	return weights;
 }
@@ -93,6 +95,7 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
 	steps.initial_step = GetParameter<double>(node, "co_initial_step", 0.02);
 	steps.cpd_max_step = GetParameter<double>(node, "co_cpd_max_step", 0.02);
+	steps.yaw_length = GetParameter<double>(node, "co_yaw_length", 0.07);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 17.18873);
 	steps.slide_joint_margin_deg = GetParameter<double>(node, "co_slide_joint_margin_deg", 2.86479);
@@ -142,6 +145,10 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 	tour_settings.detour_guess_factor = GetParameter<double>(node, "co_detour_guess_factor", 1.5);
 	tour_settings.failed_edge_cost = GetParameter<double>(node, "co_failed_edge_cost", 100.0);
 	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "co_back_off_distances", {0.05, 0.1, 0.2});
+	for (int64_t viewpoint : GetParameter<std::vector<int64_t>>(node, "co_fixed_viewpoint_order", {}))
+		tour_settings.fixed_viewpoint_order.push_back(static_cast<int>(viewpoint));
+	if (!tour_settings.fixed_viewpoint_order.empty())
+		RCLCPP_INFO(node.get_logger(), "viewpoint order is fixed (%zu viewpoints)", tour_settings.fixed_viewpoint_order.size());
 	tour_settings.two_opt_rounds = GetIntParameter(node, "gtsp_two_opt_rounds", 5);
 	tour_settings.reconfiguration_check_camera_move_per_step = GetParameter<double>(node, "reconfiguration_check_camera_move_per_step", 0.01);
 	tour_settings.reconfiguration_check_camera_turn_per_step_deg = GetParameter<double>(node, "reconfiguration_check_camera_turn_per_step_deg", 2.00535);

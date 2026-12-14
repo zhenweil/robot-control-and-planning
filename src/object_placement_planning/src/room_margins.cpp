@@ -21,7 +21,7 @@ double RoomAlong(const std::vector<Margin>& margins, const Eigen::Vector3d& dire
 	double room = std::numeric_limits<double>::infinity();
 	for (const Margin& margin : margins)
 	{
-		const double rate = margin.slope.dot(direction);
+		const double rate = margin.slope.head<3>().dot(direction);
 		if (rate < -1e-9)
 			room = std::min(room, std::max(0.0, margin.value - std::min(margin.floor, 0.5 * margin.value)) / -rate);
 	}
@@ -47,10 +47,10 @@ double SmoothMinimum(const std::vector<Margin>& margins)
 	return tightest - smooth_minimum_width * std::log(weight_sum);
 }
 
-Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins)
+Eigen::Vector4d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins)
 {
 	// Smooth minimum gradient at object move `move`, margins in floors.
-	auto get_smooth_minimum_gradient = [&](const Eigen::Vector3d& move)
+	auto get_smooth_minimum_gradient = [&](const Eigen::Vector4d& move)
 	{
 		std::vector<double> floors_left(margins.size());
 		double tightest = std::numeric_limits<double>::infinity();
@@ -59,7 +59,7 @@ Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, 
 			floors_left[margin_index] = (margins[margin_index].value + margins[margin_index].slope.dot(move)) / margins[margin_index].floor;
 			tightest = std::min(tightest, floors_left[margin_index]);
 		}
-		Eigen::Vector3d gradient = Eigen::Vector3d::Zero();
+		Eigen::Vector4d gradient = Eigen::Vector4d::Zero();
 		double weight_sum = 0.0;
 		for (size_t margin_index = 0; margin_index < margins.size(); ++margin_index)
 		{
@@ -67,14 +67,14 @@ Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, 
 			gradient += weight * margins[margin_index].slope / margins[margin_index].floor;
 			weight_sum += weight;
 		}
-		return weight_sum > 0.0 ? Eigen::Vector3d(gradient / weight_sum) : gradient;
+		return weight_sum > 0.0 ? Eigen::Vector4d(gradient / weight_sum) : gradient;
 	};
 	// TODO: check if one gradient at zero move (no loop) gives the same KME results.
 	// Projected gradient ascent inside the ball of the given radius.
-	Eigen::Vector3d move = Eigen::Vector3d::Zero();
+	Eigen::Vector4d move = Eigen::Vector4d::Zero();
 	for (int iteration = 0; iteration < 100; ++iteration)
 	{
-		const Eigen::Vector3d gradient = get_smooth_minimum_gradient(move);
+		const Eigen::Vector4d gradient = get_smooth_minimum_gradient(move);
 		if (gradient.norm() < 1e-9)
 			break;
 		move += 0.5 * radius / (1.0 + 0.1 * iteration) * gradient.normalized();
@@ -99,17 +99,17 @@ Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, 
 	// Still short means no move keeps them all.
 	for (const Margin& kept : kept_margins)
 		if (kept.value + kept.slope.dot(move) < std::min(kept.value, kept.floor) - 0.05 * kept.floor)
-			return Eigen::Vector3d::Zero();
+			return Eigen::Vector4d::Zero();
 	if (move.norm() < 1e-3 * radius)
-		return Eigen::Vector3d::Zero();
+		return Eigen::Vector4d::Zero();
 	return move;
 }
 
-Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius)
+Eigen::Vector4d MostRoomDirection(const std::vector<Margin>& margins, double radius)
 {
-	const Eigen::Vector3d move = MostRoomMove(margins, radius, {});
+	const Eigen::Vector4d move = MostRoomMove(margins, radius, {});
 	if (move.isZero())
-		return Eigen::Vector3d::Zero();
+		return Eigen::Vector4d::Zero();
 	return move.normalized();
 }
 

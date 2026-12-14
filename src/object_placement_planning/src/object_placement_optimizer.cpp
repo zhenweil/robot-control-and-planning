@@ -513,7 +513,7 @@ std::optional<MoveCandidate> ObjectPlacementOptimizer::TryKinematicRoomMove(int 
 				std::vector<room_margins::Margin> margins = this->BuildRoomMarginArmModel(at, here_at).margins;
 				const std::vector<room_margins::Margin> target_margins = this->GetMissedPoseMargins(target, at, here_at);
 				margins.insert(margins.end(), target_margins.begin(), target_margins.end());
-				aim = room_margins::MostRoomDirection(margins, step);
+				aim = room_margins::MostRoomDirection(margins, step).head<3>();
 			}
 			aim = KeepDirectionInsideBounds(at, aim, this->params.bounds);
 			if (aim.norm() < 1e-9)
@@ -587,7 +587,7 @@ std::optional<MoveCandidate> ObjectPlacementOptimizer::TryKinematicRoomMove(int 
 			for (int v : lost)
 				why += add_shortage(v, cand);
 			this->TraceRoomMove(aim_name, target, cand, candidate_tour, "back up (" + why + " )");
-			Eigen::Vector3d room = room_margins::MostRoomDirection(short_margins, step);
+			Eigen::Vector3d room = room_margins::MostRoomDirection(short_margins, step).head<3>();
 			// Viewpoints the move would run out join in, after the same pose swap.
 			for (int pass = 0; pass < 3 && room.norm() > 1e-9; ++pass)
 			{
@@ -613,7 +613,7 @@ std::optional<MoveCandidate> ObjectPlacementOptimizer::TryKinematicRoomMove(int 
 							short_margins.push_back(m);
 					joined[static_cast<size_t>(v)] = true;
 				}
-				room = room_margins::MostRoomDirection(short_margins, step);
+				room = room_margins::MostRoomDirection(short_margins, step).head<3>();
 			}
 			if (room.norm() < 1e-9)
 				break;
@@ -654,7 +654,7 @@ std::optional<MoveCandidate> ObjectPlacementOptimizer::TryKinematicRoomMove(int 
 					room_why += add_shortage(v, back);
 				}
 				this->TraceRoomMove(what, target, back, room_move_tour, "lost, add what ran out (" + room_why + " ) and replan");
-				room = room_margins::MostRoomDirection(short_margins, step);
+				room = room_margins::MostRoomDirection(short_margins, step).head<3>();
 			}
 			if (!moved)
 				break;
@@ -1490,7 +1490,9 @@ std::vector<room_margins::Margin> ObjectPlacementOptimizer::GetIkPoseMargins(int
 	const double kWindow = 0.1;			 // m
 	const double h = 1e-5;				 // rad, finite-difference step
 	const int dof = static_cast<int>(q.size());
-	const Eigen::MatrixXd dq_dp = scene_geometry::DampedPinv(manipulability::ToolJacobian(this->robot_state, this->joint_group, this->tool_link, q), this->params.jacobian_damping).leftCols<3>();
+	// Margin slopes carry a yaw entry; it stays zero here.
+	Eigen::MatrixXd dq_dp = Eigen::MatrixXd::Zero(dof, 4);
+	dq_dp.leftCols<3>() = scene_geometry::DampedPinv(manipulability::ToolJacobian(this->robot_state, this->joint_group, this->tool_link, q), this->params.jacobian_damping).leftCols<3>();
 	std::vector<room_margins::Margin> margins;
 	for (int i = 0; i < dof; ++i)
 	{
@@ -1519,7 +1521,9 @@ std::vector<room_margins::Margin> ObjectPlacementOptimizer::GetIkPoseMargins(int
 	for (size_t i = 0; i < pairs.dists.size(); ++i)
 	{
 		const Eigen::VectorXd joint_slope = pairs.gradients[i].transpose();
-		margins.push_back({v, "collision " + pairs.names[i], pairs.dists[i], kCollisionFloor, dq_dp.transpose() * joint_slope + pairs.object_slopes[i], joint_slope});
+		Eigen::Vector4d slope = dq_dp.transpose() * joint_slope;
+		slope.head<3>() += pairs.object_slopes[i];
+		margins.push_back({v, "collision " + pairs.names[i], pairs.dists[i], kCollisionFloor, slope, joint_slope});
 	}
 
 	return margins;
@@ -1900,7 +1904,7 @@ void ObjectPlacementOptimizer::RaiseMargins()
 		for (const room_margins::Margin& m : model.margins)
 			if (m.value / m.floor < this->params.margin_target_floors)
 				short_margins.push_back(m);
-		const Eigen::Vector3d direction = KeepDirectionInsideBounds(at, room_margins::MostRoomDirection(short_margins, this->params.initial_step), this->params.bounds);
+		const Eigen::Vector3d direction = KeepDirectionInsideBounds(at, room_margins::MostRoomDirection(short_margins, this->params.initial_step).head<3>(), this->params.bounds);
 		if (direction.norm() < 1e-9)
 			break;
 		bool moved = false;

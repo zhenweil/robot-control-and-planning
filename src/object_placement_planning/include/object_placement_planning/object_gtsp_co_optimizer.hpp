@@ -32,6 +32,7 @@ namespace object_gtsp_co_optimize
 {
 
 using Joints = std::vector<double>;
+using ObjectPose = Eigen::Vector4d;  // abs x, y, z (m), then yaw arc (m) = yaw * yaw_length
 
 // One IK solution for a viewpoint; the error fields are zero when exact.
 struct IkSolution
@@ -40,6 +41,7 @@ struct IkSolution
 	double gap = 0.0;                                          // m, position + scaled angle + clearance shortfall
 	Eigen::Vector3d position_error = Eigen::Vector3d::Zero();  // m, viewpoint minus camera
 	double angle_error = 0.0;                                  // rad
+	Eigen::Vector3d rotation_error = Eigen::Vector3d::Zero();  // rad, turn from camera to viewpoint
 	double clearance_shortfall = 0.0;                          // m
 };
 
@@ -50,7 +52,7 @@ struct PlacementIkSolutions
 	double gap_sum = 0.0;                                        // m, over the missed viewpoints
 	std::vector<char> is_reached;                                // per viewpoint; char, not bool, for thread safety
 	std::vector<IkSolution> ik_solutions;                        // per viewpoint, the solution in use
-	Eigen::Vector3d object_position = Eigen::Vector3d::Zero();   // abs, m
+	ObjectPose object_pose = ObjectPose::Zero();
 	std::vector<std::vector<IkSolution>> closest_ik_candidates;  // per missed viewpoint, within max_gap_above_best_closest_ik_pose of the best
 };
 
@@ -92,6 +94,7 @@ struct DescentLimits
 // Method parts that can be switched off for ablations.
 struct MethodSwitches
 {
+	bool optimize_yaw = false;  // the object also turns about the vertical axis
 	bool use_kme = true;  // KME on misses, then on reconfigurations
 	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
@@ -105,6 +108,7 @@ struct MethodSwitches
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
+	double reconfiguration_penalty = 0.0;  // rad per reconfiguration; large ranks fewest first
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object
 };
@@ -112,6 +116,7 @@ struct CostWeights
 // Object step and pose slide sizes.
 struct StepSizes
 {
+	double yaw_length = 0.07;  // m of object step per rad of yaw
 	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
 	double cpd_max_step = 0.02;  // m
@@ -135,6 +140,7 @@ struct IkSettings
 // Edge cost, GTSP and the straight camera path check.
 struct TourSettings
 {
+	std::vector<int> fixed_viewpoint_order;  // empty: GTSP picks the order
 	int two_opt_rounds = 5;
 	int gtsp_penalty_rounds = 2;  // GTSP re-solves with the tour's edges at their real cost
 	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
@@ -174,7 +180,9 @@ public:
 	Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConstPtr model, planning_scene_monitor::PlanningSceneMonitorPtr scene, const std::string& group_name, std::vector<Eigen::Isometry3d> viewpoints, const Eigen::Matrix3d& object_rotation, Joints home_pose, Settings settings, ProgressDisplay progress_display);
 
 	// The one descent from start (abs, clamped to the search box).
-	TourSolution runDescent(const Eigen::Vector3d& start);
+	TourSolution runDescent(const Eigen::Vector3d& start, double start_yaw = 0.0);
+	double getYaw(const ObjectPose& object_pose) const;
+	Eigen::Isometry3d getObjectTransform(const ObjectPose& object_pose) const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
 	void logReconfigurationCauses(const TourSolution& solution);
 	void logDetourCauses(const TourSolution& solution);
@@ -184,17 +192,17 @@ public:
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
 	std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	// IK for every viewpoint, then the order and poses improved and scored.
-	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
-	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const Eigen::Vector3d& object_direction);
+	TourSolution solveTourAtPosition(const ObjectPose& object_pose, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
+	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const ObjectPose& object_direction);
 
 private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, int iteration);
 	bool runCpdStep(TourSolution& solution, int iteration);
-	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
+	double computeCpdStepSize(const TourSolution& solution, const ObjectPose& direction);
 
-	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
+	bool moveTowardMisses(TourSolution& solution, ObjectPose& kept_direction, int iteration);
+	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const ObjectPose& kept_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
@@ -206,38 +214,40 @@ private:
 	TourSolution runGtspAndScore(const TourSolution& solution);
 
 	// Step directions
-	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
-	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
+	ObjectPose computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
+	ObjectPose computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
+	ObjectPose computeCpdDirection(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
-	Eigen::Vector3d removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const;
+	ObjectPose removePartsTighteningMargins(const ObjectPose& move, const std::vector<room_margins::Margin>& margins) const;
 
 	// KME margins
-	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight);
+	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, const ObjectPose& object_pose, double blocking_multiple, double angle_weight);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
+	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const ObjectPose& object_move, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple);
-	Eigen::Vector3d computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size);
+	ObjectPose computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size);
 	double computeBrokenLineProgress(const TourSolution& solution);
-	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
-	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
+	Joints carryPose(moveit::core::RobotState& state, size_t viewpoint_index, const ObjectPose& object_pose, const Joints& joints, const ObjectPose& object_move, double angle_weight);
+	Eigen::Matrix<double, 6, 4> getViewpointMotionPerObjectMove(const ObjectPose& object_pose, size_t viewpoint_index) const;
+	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, size_t viewpoint_index, const ObjectPose& object_pose, const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
-	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);
+	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const ObjectPose& object_move);
 
 	// IK
-	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
+	PlacementIkSolutions solveIkForAllViewpoints(const ObjectPose& object_pose, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
 	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts, bool push_for_clearance);
 	closest_ik::Result pushArmToExactClearance(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const closest_ik::Result& closest_result) const;
 	std::vector<IkSolution> keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const;
 	IkSolution scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const;
 	double computeClearanceShortfall(moveit::core::RobotState& state, const Joints& joints) const;
-	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
+	uint32_t getRandomIkSeed(const ObjectPose& object_pose, size_t viewpoint_index) const;
 
 	// Viewpoint order and edges
 	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	std::vector<Joints> getPosesWithFewestBreaks(const ObjectPose& object_pose, const std::vector<std::vector<Joints>>& ik_pose_candidates, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
@@ -250,7 +260,7 @@ private:
 	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
 	Eigen::Isometry3d getCameraPose(moveit::core::RobotState& state, const Joints& pose) const;
 	std::pair<std::string, std::vector<Joints>> traceCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Eigen::Isometry3d& to_camera) const;
-	void findLinesThroughObject(const Eigen::Vector3d& object_position);
+	void findLinesThroughObject(const ObjectPose& object_pose);
 	bool isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
 	std::string describeBadJointStep(const Joints& before, const Joints& after) const;
 	std::string describeCollision(moveit::core::RobotState& state, const Joints& pose) const;
@@ -261,20 +271,23 @@ private:
 	std::vector<Joints> shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
 	std::vector<Joints> planDetourPath(const Joints& from_pose, const Joints& to_pose);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
+	void clearEdgeCachesIfMoved(const ObjectPose& object_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	PlacementIkSolutions unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	Joints unwrapFullTurns(const Joints& pose, const Joints& reference) const;
 
 	// Small helpers
-	void placeObjectAt(const Eigen::Vector3d& object_position);
+	void placeObjectAt(const ObjectPose& object_pose);
 	bool isAllReached(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Vector3d clampToSearchBox(const Eigen::Vector3d& position) const;
+	bool canScoreTour(const PlacementIkSolutions& placement_ik) const;
+	std::vector<int> getReachedInFixedOrder(const PlacementIkSolutions& placement_ik) const;
+	ObjectPose clampToSearchBox(const ObjectPose& position) const;
 	const moveit::core::VariableBounds& getJointBounds(size_t joint_index) const;
 	std::vector<Joints> convertIkSolutionsToVectorOfJoints(const PlacementIkSolutions& placement_ik) const;
 	std::vector<size_t> getReachedViewpointIndices(const PlacementIkSolutions& placement_ik) const;
 	std::vector<size_t> getMissedViewpointIndices(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Isometry3d getViewpointTarget(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
+	Eigen::Isometry3d getViewpointTarget(const ObjectPose& object_pose, size_t viewpoint_index) const;
 	void runInParallel(size_t num_items, const std::function<void(moveit::core::RobotState& thread_state, size_t item_index)>& work) const;
 
 	rclcpp::Node::SharedPtr node;
@@ -304,12 +317,12 @@ private:
 	std::set<std::pair<Joints, Joints>> guessed_edges;  // cached without OMPL
 	std::map<std::pair<Joints, Joints>, std::vector<Joints>> edge_path_cache;  // (from, to) -> path; empty = failed
 	planning_pipeline::PlanningPipelinePtr quick_ompl_pipeline;  // made on first use
-	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
-	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
+	ObjectPose neighbor_ik_cache_position = ObjectPose::Constant(std::numeric_limits<double>::quiet_NaN());
+	ObjectPose straight_path_cache_position = ObjectPose::Constant(std::numeric_limits<double>::quiet_NaN());
 
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
-	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
+	ObjectPose last_kept_move_direction = ObjectPose::Zero();  // unit; zero before the first kept move of a descent
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	// Time spent per part of this descent, s.
 	double ik_seconds = 0.0;
@@ -335,8 +348,8 @@ private:
 	// Logging
 	void logMissedViewpoints(const PlacementIkSolutions& placement_ik);
 	void logTourSolution(const std::string& label, const TourSolution& solution) const;
-	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
-	Eigen::Vector3d trimAgainstLastKeptMove(const Eigen::Vector3d& direction) const;
+	void recordObjectMove(const TourSolution& solution, const ObjectPose& direction);
+	ObjectPose trimAgainstLastKeptMove(const ObjectPose& direction) const;
 };
 
 }  // namespace object_gtsp_co_optimize

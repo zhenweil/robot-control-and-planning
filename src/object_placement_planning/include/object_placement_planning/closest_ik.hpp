@@ -23,6 +23,7 @@ struct ClosePairs
 	std::vector<Eigen::RowVectorXd> gradients;
 	std::vector<double> dists;
 	std::vector<Eigen::Vector3d> object_slopes;  // zero unless one side is the object
+	std::vector<Eigen::Vector3d> object_points;  // contact point on the object side, abs m
 	std::vector<std::string> names;
 };
 

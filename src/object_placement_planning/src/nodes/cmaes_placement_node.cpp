@@ -91,7 +91,7 @@ public:
 		const auto start_time = std::chrono::steady_clock::now();
 		auto GetElapsedSeconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		// The start: IK from home and a first GTSP order, as the descent starts.
-		object_gtsp_co_optimize::TourSolution best_solution = optimizer.solveTourAtPosition(start, std::vector<Joints>(viewpoints.size(), home_pose), {}, {});
+		object_gtsp_co_optimize::TourSolution best_solution = optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(start.x(), start.y(), start.z(), 0.0), std::vector<Joints>(viewpoints.size(), home_pose), {}, {});
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
@@ -117,9 +117,9 @@ public:
 		double best_tour_cost = std::numeric_limits<double>::max();
 		double best_planned_length = -1.0;  // rad, of the kept refined tour
 		int best_reconfigurations = -1;
-		Eigen::Vector3d best_tour_position = best_solution.placement_ik.object_position;
+		Eigen::Vector3d best_tour_position = best_solution.placement_ik.object_pose.head<3>();
 
-		cmaes::Cmaes search(best_solution.placement_ik.object_position, initial_step_size, static_cast<unsigned int>(random_seed), population_size);
+		cmaes::Cmaes search(best_solution.placement_ik.object_pose.head<3>(), initial_step_size, static_cast<unsigned int>(random_seed), population_size);
 		int num_generations = 0;
 		while (rclcpp::ok() && GetElapsedSeconds() < time_budget)
 		{
@@ -130,14 +130,14 @@ public:
 				std::vector<Joints> start_poses(viewpoints.size());
 				for (size_t viewpoint_index = 0; viewpoint_index < viewpoints.size(); ++viewpoint_index)
 					start_poses[viewpoint_index] = best_solution.placement_ik.ik_solutions[viewpoint_index].joints;
-				generation.push_back(optimizer.solveTourAtPosition(Eigen::Vector3d(point), start_poses, {}, best_solution.order));
+				generation.push_back(optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(point(0), point(1), point(2), 0.0), start_poses, {}, best_solution.order));
 				++num_evaluations;
 			}
 			std::sort(generation.begin(), generation.end(), IsBetterSolution);
 			// Told the clamped positions the candidates were scored at.
 			std::vector<Eigen::VectorXd> ranked_points;
 			for (const object_gtsp_co_optimize::TourSolution& solution : generation)
-				ranked_points.push_back(solution.placement_ik.object_position);
+				ranked_points.push_back(solution.placement_ik.object_pose.head<3>());
 			search.tellRankedGeneration(ranked_points);
 			++num_generations;
 			const bool improved = IsBetterSolution(generation.front(), best_solution);
@@ -145,7 +145,7 @@ public:
 				best_solution = generation.front();
 			if (improved && best_solution.placement_ik.num_reached == num_viewpoint)
 			{
-				const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_solution.placement_ik.object_position);
+				const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_solution.placement_ik.object_pose.head<3>());
 				const bool is_cheapest = num_failed_edges == 0 && tour_cost < best_tour_cost;
 				if (is_cheapest)
 				{
@@ -153,7 +153,7 @@ public:
 					best_tour_cost = tour_cost;
 					best_planned_length = planned_length;
 					best_reconfigurations = num_reconfigurations;
-					best_tour_position = best_solution.placement_ik.object_position;
+					best_tour_position = best_solution.placement_ik.object_pose.head<3>();
 				}
 				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.1f deg, %d reconfigurations (best plannable cost %.2f)%s", num_generations, num_failed_edges, tour_cost, planned_length * 180.0 / M_PI, num_reconfigurations, best_tour_cost, is_cheapest ? "  <-- kept" : "");
 			}
@@ -164,7 +164,7 @@ public:
 		// Success needs a refined tour that plans; the result is the kept tour's position.
 		const bool all_reached = has_plannable_tour;
 		this->logSolution("best", best_solution, num_viewpoint);
-		RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches %d/%d poses, %d generations, %d evaluations (%.1f s).", best_solution.placement_ik.object_position.x(), best_solution.placement_ik.object_position.y(), best_solution.placement_ik.object_position.z(), best_solution.placement_ik.num_reached, num_viewpoint, num_generations, num_evaluations, seconds);
+		RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches %d/%d poses, %d generations, %d evaluations (%.1f s).", best_solution.placement_ik.object_pose.x(), best_solution.placement_ik.object_pose.y(), best_solution.placement_ik.object_pose.z(), best_solution.placement_ik.num_reached, num_viewpoint, num_generations, num_evaluations, seconds);
 
 		std::filesystem::create_directories(output_dir);
 		Json::Value out;
@@ -197,7 +197,7 @@ private:
 
 	void logSolution(const std::string& label, const object_gtsp_co_optimize::TourSolution& solution, int num_viewpoint)
 	{
-		RCLCPP_INFO(this->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%d  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.2f  cost %.2f", label.c_str(), solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z(), solution.placement_ik.num_reached, num_viewpoint, solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.num_blocked_edges, solution.tour_length, solution.total_cost);
+		RCLCPP_INFO(this->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%d  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.2f  cost %.2f", label.c_str(), solution.placement_ik.object_pose.x(), solution.placement_ik.object_pose.y(), solution.placement_ik.object_pose.z(), solution.placement_ik.num_reached, num_viewpoint, solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.num_blocked_edges, solution.tour_length, solution.total_cost);
 	}
 };
 

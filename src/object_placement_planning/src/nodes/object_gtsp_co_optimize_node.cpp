@@ -87,7 +87,7 @@ public:
 			if (time_left < 1.0)
 				break;
 			// Capped to the search box, so the logged spot is where the descent really starts.
-			const Eigen::Vector3d restart_spot = Eigen::Vector3d(solution.placement_ik.object_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng))).cwiseMax(settings.descent_limits.search_box_lower_bound).cwiseMin(settings.descent_limits.search_box_upper_bound);
+			const Eigen::Vector3d restart_spot = Eigen::Vector3d(solution.placement_ik.object_pose.head<3>() + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng))).cwiseMax(settings.descent_limits.search_box_lower_bound).cwiseMin(settings.descent_limits.search_box_upper_bound);
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
@@ -100,15 +100,28 @@ public:
 		}
 		const double search_seconds = get_elapsed_seconds();
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
-		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
+		const Eigen::Vector3d object_position = solution.placement_ik.object_pose.head<3>();
+		const double object_yaw = optimizer.getYaw(solution.placement_ik.object_pose);  // rad
+		// From here on the object and its viewpoints carry the found yaw.
+		const Eigen::Matrix3d yaw_turn = Eigen::AngleAxisd(object_yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+		const Eigen::Matrix3d final_rotation = yaw_turn * this->object_rotation;
+		std::vector<Eigen::Isometry3d> turned_viewpoints = viewpoints;  // relative to the object position
+		for (Eigen::Isometry3d& viewpoint : turned_viewpoints)
+			viewpoint = Eigen::Isometry3d(yaw_turn) * viewpoint;
+		std::vector<Eigen::Isometry3d> turned_viewpoints_at_nominal = turned_viewpoints;  // abs
+		for (Eigen::Isometry3d& viewpoint : turned_viewpoints_at_nominal)
+			viewpoint.translation() += this->nominal_position;
+		RCLCPP_INFO(this->get_logger(), "Object yaw %.1f deg", object_yaw * degrees_per_radian);
+		// A fixed order gives a tour over the reached viewpoints even with misses.
+		const bool has_tour = all_reached || (!settings.tour_settings.fixed_viewpoint_order.empty() && solution.order.size() > 1);
 
 		const std::vector<Joints> tour_poses = optimizer.getPosesInTourOrder(solution.placement_ik, solution.order);
-		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, this->object_rotation));
+		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, final_rotation));
 		// Measured on the paths the search scored; a failed edge counts the failed cost.
 		std::vector<std::array<double, 4>> edge_details;
 		double planned_length = 0.0;  // rad
 		double planned_time = 0.0;  // s, for reference
-		if (all_reached)
+		if (has_tour)
 		{
 			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false);
 			const std::vector<double> edge_times = TimeTourEdgePaths(this->model, this->group_name, solution.edge_paths);
@@ -124,7 +137,7 @@ public:
 		// Independent count, after the timed search: MoveIt Cartesian paths along each edge.
 		int num_cartesian_reconfigurations = -1;
 		std::vector<int> reconfiguration_edge_flags;
-		if (all_reached)
+		if (has_tour)
 		{
 			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(this->model, this->scene, this->group_name, "tool0", tour_poses, settings.tour_settings.reconfiguration_check_camera_move_per_step, settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg / degrees_per_radian, settings.tour_settings.path_check_max_joint_jump_deg / degrees_per_radian);
 			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
@@ -162,15 +175,15 @@ public:
 					RCLCPP_INFO(this->get_logger(), "Reconfiguration edge %zu (MoveIt): camera %.1f cm off the straight line on the run path, %.0f deg, path %.1f rad, %s", edge_index, edge_details[edge_index][1] * 100.0, edge_details[edge_index][2] * degrees_per_radian, edge_details[edge_index][0], edge_details[edge_index][3] > 0.5 ? "planned by OMPL" : "straight camera path");
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length * degrees_per_radian, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_time, seconds);
-		if (all_reached)
+		if (has_tour)
 			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (this node counted %d)", num_cartesian_reconfigurations, solution.num_reconfigurations);
-		if (all_reached)
+		if (has_tour)
 		{
 			optimizer.logReconfigurationCauses(solution);
 			optimizer.logDetourCauses(solution);
 		}
-		else
-			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s).", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds);
+		if (!all_reached)
+			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s); partial tour has %d reconfigurations.", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds, has_tour ? solution.num_reconfigurations : -1);
 
 		Json::Value result_json;
 		result_json["ok"] = all_reached;
@@ -179,8 +192,9 @@ public:
 		result_json["x"] = object_position.x();
 		result_json["y"] = object_position.y();
 		result_json["z"] = object_position.z();
-		result_json["planned_travel_deg"] = all_reached ? planned_length * degrees_per_radian : -1.0;
-		result_json["planned_time"] = all_reached ? planned_time : -1.0;  // s
+		result_json["yaw_deg"] = object_yaw * degrees_per_radian;
+		result_json["planned_travel_deg"] = has_tour ? planned_length * degrees_per_radian : -1.0;
+		result_json["planned_time"] = has_tour ? planned_time : -1.0;  // s
 		result_json["straight_tour_cost_deg"] = solution.tour_length * degrees_per_radian;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
@@ -236,15 +250,15 @@ public:
 		placement_result.tour_order = solution.order;
 		for (int viewpoint : solution.order)
 			placement_result.joint_solutions.push_back(solution.placement_ik.is_reached[static_cast<size_t>(viewpoint)] ? solution.placement_ik.ik_solutions[static_cast<size_t>(viewpoint)].joints : Joints());
-		visualization_msgs::msg::MarkerArray final_markers = BuildObjectPlacementMarkerArray(this->now(), this->mesh_path, this->mesh_scale, this->nominal_position, this->object_rotation, viewpoints_at_nominal, placement_result, this->show_tool_path);
+		visualization_msgs::msg::MarkerArray final_markers = BuildObjectPlacementMarkerArray(this->now(), this->mesh_path, this->mesh_scale, this->nominal_position, final_rotation, turned_viewpoints_at_nominal, placement_result, this->show_tool_path);
 		final_markers.markers.push_back(object_gtsp_co_optimize::GetMountingSurfaceMarker(this->model->getRootLinkName(), this->now()));
 		marker_publisher->publish(final_markers);
-		optimizer.publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
+		optimizer.publishProgressMarkers(solution.placement_ik, solution.order, object_gtsp_co_optimize::ObjectPose::Zero());
 
 		if (this->execute_on_robot && !all_reached)
 			RCLCPP_WARN(this->get_logger(), "Not executing: the tour misses viewpoints.");
 		else if (this->execute_on_robot)
-			this->executeTour(solution, viewpoints, tour_poses, marker_publisher);
+			this->executeTour(solution, turned_viewpoints, tour_poses, marker_publisher);
 		while (this->keep_alive && rclcpp::ok())
 		{
 			std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -283,7 +297,7 @@ private:
 	// Drives the robot through the tour along the paths the search scored.
 	void executeTour(const object_gtsp_co_optimize::TourSolution& solution, const std::vector<Eigen::Isometry3d>& viewpoints, const std::vector<Joints>& tour_poses, const MarkerArrayPublisher& marker_publisher)
 	{
-		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
+		const Eigen::Vector3d object_position = solution.placement_ik.object_pose.head<3>();
 		if (solution.num_failed_edges > 0)
 		{
 			RCLCPP_ERROR(this->get_logger(), "Not executing: %d edges of the tour have no path.", solution.num_failed_edges);

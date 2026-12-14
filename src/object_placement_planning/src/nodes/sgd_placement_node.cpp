@@ -222,7 +222,7 @@ public:
 		std::vector<std::array<double, 4>> latest_refined_edge_details;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
 		std::vector<std::array<double, 4>> kept_refined_edge_details;
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
-		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
+		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position, bool allow_misses)
 		{
 			latest_refined_tour_poses.clear();
 			latest_refined_edge_details.clear();
@@ -232,7 +232,7 @@ public:
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
 			latest_refined_solution = solution;
-			if (solution.placement_ik.num_reached < num_viewpoint)
+			if (solution.placement_ik.num_reached < num_viewpoint && !allow_misses)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
 			latest_refined_tour_poses = refiner.getPosesInTourOrder(solution.placement_ik, solution.order);
@@ -284,7 +284,7 @@ public:
 						best_position = position;
 						break;
 					}
-					const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(position);
+					const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(position, false);
 					stop_search = !keep_searching;
 					if (num_failed_edges == 0)
 					{
@@ -358,12 +358,26 @@ public:
 		// No plannable tour: report the refined tour at the result, failed edges included.
 		if (all_reached && !has_plannable_tour)
 		{
-			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position);
+			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, false);
 			best_planned_length = planned_length;
 			best_reconfigurations = num_reconfigurations;
 			kept_refined_solution = latest_refined_solution;
 			kept_refined_tour_poses = latest_refined_tour_poses;
 			kept_refined_edge_details = latest_refined_edge_details;
+		}
+		// A fixed order, never all reached: score a tour over the reached ones, as ours does.
+		bool has_partial_tour = false;
+		if (!all_reached && !base_settings.tour_settings.fixed_viewpoint_order.empty())
+		{
+			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, true);
+			has_partial_tour = latest_refined_tour_poses.size() > 1;
+			best_planned_length = planned_length;
+			best_reconfigurations = num_reconfigurations;
+			best_step.num_exact = latest_refined_solution.placement_ik.num_reached;
+			kept_refined_solution = latest_refined_solution;
+			kept_refined_tour_poses = latest_refined_tour_poses;
+			kept_refined_edge_details = latest_refined_edge_details;
+			RCLCPP_INFO(this->get_logger(), "Partial tour: %d/%d reached, %d reconfigurations, planned length %.2f rad", best_step.num_exact, num_viewpoint, num_reconfigurations, planned_length);
 		}
 		const double planned_travel = best_planned_length;  // rad
 
@@ -388,13 +402,13 @@ public:
 		out["search_seconds"] = search_seconds;
 		out["seconds"] = seconds;
 		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
-		out["has_refined_tour"] = has_plannable_tour;
+		out["has_refined_tour"] = has_plannable_tour || has_partial_tour;
 		out["refined_planned_length_deg"] = best_planned_length * 180.0 / M_PI;
 		out["refined_reconfigurations"] = best_reconfigurations;
 		// Independent count on the kept tour: MoveIt Cartesian paths along each edge, after the timed search.
 		int num_cartesian_reconfigurations = -1;
 		std::vector<int> reconfiguration_edge_flags;
-		if (has_plannable_tour)
+		if (has_plannable_tour || has_partial_tour)
 		{
 			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(best_position, rotation));
 			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(model, scene, group_name, "tool0", kept_refined_tour_poses, base_settings.tour_settings.reconfiguration_check_camera_move_per_step, base_settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, base_settings.tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);

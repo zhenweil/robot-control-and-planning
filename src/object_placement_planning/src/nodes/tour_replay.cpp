@@ -73,7 +73,7 @@ public:
 		this->collision_hold_seconds = this->GetParameter<double>("collision_hold_sec", 3.0);
 		const bool is_looping = this->GetParameter<bool>("loop", false);
 		const Eigen::Vector3d nominal = ToVector3(this->GetParameter<std::vector<double>>("object_translation_world", {0.5, 0.0, 0.15}), Eigen::Vector3d(0.5, 0.0, 0.15));
-		const Eigen::Matrix3d rotation = RotationFromRpyDeg(this->GetParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
+		Eigen::Matrix3d rotation = RotationFromRpyDeg(this->GetParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
 
 		Json::Value result;
 		std::ifstream(result_file) >> result;
@@ -109,6 +109,8 @@ public:
 			return;
 		}
 		const Eigen::Vector3d object_position(result["x"].asDouble(), result["y"].asDouble(), result["z"].asDouble());
+		// Results without a yaw read as zero.
+		rotation = Eigen::AngleAxisd(result["yaw_deg"].asDouble() * M_PI / 180.0, Eigen::Vector3d::UnitZ()).toRotationMatrix() * rotation;
 		RCLCPP_INFO(this->get_logger(), "%zu tour poses, object at abs (%.4f, %.4f, %.4f) m, mode %s", tour_poses.size(), object_position.x(), object_position.y(), object_position.z(), replay_mode.c_str());
 
 		robot_model_loader::RobotModelLoader loader(this->shared_from_this(), "robot_description");
