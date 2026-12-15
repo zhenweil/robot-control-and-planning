@@ -215,7 +215,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
 		if (is_retrying_misses)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
-		if (switches.use_cpd && !object_frozen && this->isAllReached(solution.placement_ik))
+		if (switches.use_cpd && !object_frozen && (switches.use_cpd_before_reached || this->isAllReached(solution.placement_ik)))
 			any_step_kept = this->runCpdStep(solution, iteration) || any_step_kept;
 		if (is_better(solution, best_solution))
 		{
@@ -270,14 +270,15 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	{
 		// Viewpoint order only once all are reached.
 		solution = this->refinePosesAndScore(solution);
-		if (this->isAllReached(solution.placement_ik))
+		if (switches.use_tour_before_reached || this->isAllReached(solution.placement_ik))
 		{
-			this->logReachTimes("all reached");
+			if (this->isAllReached(solution.placement_ik))
+				this->logReachTimes("all reached");
 			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		}
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
-	if (switches.use_kme && !switches.freeze_object_when_reached && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
+	if (switches.use_kme && !switches.freeze_object_when_reached && (switches.use_room_before_reached || this->isAllReached(solution.placement_ik)) && solution.num_reconfigurations > 0)
 		moved = this->expandMarginsOfReconfigurations(solution, iteration) || moved;
 	if (switches.use_reconfiguration_slide && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations + solution.num_blocked_edges > 0)
 		moved = this->runReconfigurationSlideStep(solution, iteration) || moved;
@@ -322,7 +323,15 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	if (missed_viewpoints.empty())
 		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	const std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
+	std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
+	// The broken edges between reached viewpoints are freed in the same move.
+	std::vector<std::pair<size_t, Joints>> break_poses;
+	if (this->settings.method_switches.use_reach_frees_broken_edges)
+	{
+		break_poses = this->getBreakPosesOfReconfigurations(solution);
+		const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
+		margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
+	}
 	this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
@@ -347,7 +356,12 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik));
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::chrono::steady_clock::time_point after_start = std::chrono::steady_clock::now();
-		const std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
+		std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
+		if (this->settings.method_switches.use_reach_frees_broken_edges)
+		{
+			const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_step_size * direction, miss_blocking_multiple);
+			margins_after.insert(margins_after.end(), carried_break_margins.begin(), carried_break_margins.end());
+		}
 		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
 		int num_lost = 0;
@@ -418,8 +432,8 @@ Eigen::Vector3d Optimizer::computeReconfigurationMove(const PlacementIkSolutions
 	if (margins.empty())
 		return Eigen::Vector3d::Zero();
 	std::vector<room_margins::Margin> kept_margins = this->getMarginsOfViewpoints(placement_ik, this->getReachedViewpointIndices(placement_ik), reached_blocking_multiple);
-	// No reversal of the last kept move, held like a margin.
-	if (this->settings.method_switches.use_no_reversal && !this->last_kept_move_direction.isZero())
+	// No reversal of the last kept move, held like a margin; not once all are reached.
+	if (this->settings.method_switches.use_no_reversal && !this->last_kept_move_direction.isZero() && placement_ik.num_reached < static_cast<int>(this->viewpoints.size()))
 	{
 		room_margins::Margin no_reversal;
 		no_reversal.floor = 1e-3;
@@ -642,8 +656,8 @@ TourSolution Optimizer::improveTourForPlacement(const PlacementIkSolutions& plac
 // Scores the given order and a GTSP reorder; keeps the better.
 TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 {
-	// No GTSP until all are reached; the order stays as given.
-	if (!this->isAllReached(solution.placement_ik))
+	// Unless switched on, no GTSP until all are reached; the order stays as given.
+	if (!this->settings.method_switches.use_tour_before_reached && !this->isAllReached(solution.placement_ik))
 		return this->refinePosesAndScore(solution);
 	TourSolution given = solution;
 	// No order yet: an empty tour would score as free.
@@ -842,7 +856,7 @@ Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& m
 
 // Joint-limit, stretch and collision margins of one pose that are near blocking.
 // TODO: counting flaw: the blocking window changes which margins count before vs after a move.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight)
+std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch)
 {
 	const int viewpoint = static_cast<int>(viewpoint_index);
 	const int num_joints = static_cast<int>(joints.size());
@@ -865,7 +879,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, joints)).singularValues().minCoeff();
 	// Stretch room is measured from the exact-IK stretch clearance.
 	const double stretch_room = stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin;
-	if (stretch_room < blocking_multiple * stretch_safe_distance)
+	if (always_include_stretch || stretch_room < blocking_multiple * stretch_safe_distance)
 	{
 		const double delta = 1e-5;  // rad
 		Eigen::VectorXd stretch_slope(num_joints);
@@ -974,33 +988,67 @@ std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_
 	return carried_poses;
 }
 
-// What moving the object can free on broken camera lines.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple)
+// Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
+std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
 {
-	std::vector<room_margins::Margin> margins;
+	std::vector<std::pair<size_t, Joints>> break_poses;
 	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
 	{
+		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		const Joints& from_pose = solution.placement_ik.ik_solutions[static_cast<size_t>(solution.order[tour_position - 1])].joints;
+		// An edge with a missed end is no reconfiguration yet.
+		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
+			continue;
+		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
 		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
 		moveit::core::RobotState path_state(*this->state);
 		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, from_pose, to_pose);
 		// Camera-object hits move with the object, so they can't be freed.
 		const bool is_joint_limit = break_reason.find("passes its limit") != std::string::npos;
 		const bool is_arm_collision = break_reason.find("collision ") != std::string::npos && !IsCameraObjectBreak(break_reason);
-		if (is_joint_limit || is_arm_collision)
-		{
-			const std::vector<room_margins::Margin> break_margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), blocking_multiple, 1.0);
-			margins.insert(margins.end(), break_margins.begin(), break_margins.end());
-		}
+		// A jump is likely a singularity: free the last pose before it.
+		const bool is_joint_jump = this->settings.method_switches.use_room_frees_jumps && break_reason.find(" jumps ") != std::string::npos;
+		if (is_joint_jump)
+			RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg", to_viewpoint, break_reason.c_str(), Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(path_state, this->group, this->tool, path.back())).singularValues().minCoeff(), path.back()[4] * 180.0 / M_PI);
+		if (is_joint_limit || is_arm_collision || is_joint_jump)
+			break_poses.push_back({to_viewpoint, path.back()});
 		// The robot takes a detour here, so free the joint move too.
 		const Joints colliding_pose = this->findFirstCollidingPoseOnJointMove(path_state, from_pose, to_pose);
-		if (colliding_pose.empty())
-			continue;
-		const std::vector<room_margins::Margin> joint_move_margins = this->getMarginsOfPose(*this->state, to_viewpoint, colliding_pose, blocking_multiple, 1.0);
-		margins.insert(margins.end(), joint_move_margins.begin(), joint_move_margins.end());
+		if (!colliding_pose.empty())
+			break_poses.push_back({to_viewpoint, colliding_pose});
+	}
+	return break_poses;
+}
+
+std::vector<room_margins::Margin> Optimizer::getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple)
+{
+	std::vector<room_margins::Margin> margins;
+	for (const auto& [viewpoint_index, pose] : break_poses)
+	{
+		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(*this->state, viewpoint_index, pose, blocking_multiple, 1.0, this->settings.method_switches.use_room_frees_jumps);
+		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
 	}
 	return margins;
+}
+
+// The same break poses carried along to first order after the object moves.
+std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple)
+{
+	this->placeObjectAt(placement_ik.object_position + object_move);
+	std::vector<room_margins::Margin> margins;
+	for (const auto& [viewpoint_index, pose] : break_poses)
+	{
+		const Joints carried_pose = this->carryPose(*this->state, pose, object_move, 1.0);
+		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(*this->state, viewpoint_index, carried_pose, blocking_multiple, 1.0, this->settings.method_switches.use_room_frees_jumps);
+		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
+	}
+	return margins;
+}
+
+// What moving the object can free on broken camera lines.
+std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple)
+{
+	return this->getMarginsOfBreakPoses(this->getBreakPosesOfReconfigurations(solution), blocking_multiple);
 }
 
 // ---------------------------------------------------------------- IK

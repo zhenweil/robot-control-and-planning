@@ -98,6 +98,11 @@ struct MethodSwitches
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_reconfiguration_slide = false;  // 7-DOF: the object-moving step also swings the elbow at the ends of reconfiguration edges
+	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included
+	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
+	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
+	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
+	bool use_reach_frees_broken_edges = false;  // the reach step also frees the broken edges between reached viewpoints
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
@@ -215,10 +220,13 @@ private:
 	Eigen::Vector3d removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const;
 
 	// KME margins
-	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight);
+	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch = false);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple);
+	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
+	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
+	std::vector<room_margins::Margin> getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple);
 	Eigen::Vector3d computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size);
 	double computeBrokenLineProgress(const TourSolution& solution);
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
