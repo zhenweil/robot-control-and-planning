@@ -3,7 +3,7 @@
 # ROS domain and log folder. Appends one CSV row per start to OUT; a start already in OUT is skipped (resumable).
 #
 # Usage: run_list.sh LIST OUT [NW=6] [SEED=42]
-# Env:   METHOD=object_placement|random_placement|sgd_placement   (default object_placement)
+# Env:   METHOD=random_placement|sgd_placement   (default sgd_placement)
 #        BASEYAML=<params yaml>                  (default: the package's config/object_placement_run.yaml)
 #        TIME_BUDGET=<s>                         (random_placement and sgd_placement, default 90)
 #        TIMEOUT=<s>                             (per start, default 900)
@@ -12,7 +12,7 @@
 #        MESH_PATH=<stl>                         (object mesh; must match TOUR_INPUT_DIR's viewpoints)
 set -u
 LIST=$1; OUT=$2; NW=${3:-6}; SEED=${4:-42}
-METHOD=${METHOD:-object_placement}
+METHOD=${METHOD:-sgd_placement}
 WS=$(cd "$(dirname "$0")/../.." && pwd)  # workspace root
 BASE=${BASEYAML:-$WS/src/object_placement_planning/config/object_placement_run.yaml}
 TIME_BUDGET=${TIME_BUDGET:-90}

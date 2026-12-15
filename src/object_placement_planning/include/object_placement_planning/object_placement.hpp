@@ -162,8 +162,6 @@ struct ObjectPlacementResult
 	std::vector<std::array<double, 5>> history;
 };
 
-// The search itself is object_placement::ObjectPlacementOptimizer (object_placement_optimizer.hpp).
-
 // Writes object_placement_result.json to output_dir.
 void ExportObjectPlacementResult(const std::string& output_dir, const ObjectPlacementResult& result);
 
