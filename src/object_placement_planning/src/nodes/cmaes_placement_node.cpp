@@ -1,5 +1,5 @@
 // CMA-ES object placement baseline: a black-box search over the object position (x, y, z) that scores every candidate
-// with object_gtsp_co_optimize's own evaluation (IK, GTSP reorder, refined poses, cost). Ranked by viewpoints reached,
+// with object_gtsp_co_optimize's own evaluation (IK, pose pick, refined poses, cost). Ranked by viewpoints reached,
 // then missed gap, then the weighted total cost. Writes the best position; the sweep then runs the same frozen-object arm
 // stage as for SGD.
 
@@ -90,8 +90,8 @@ public:
 
 		const auto start_time = std::chrono::steady_clock::now();
 		auto GetElapsedSeconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
-		// The start: IK from home and a first GTSP order, as the descent starts.
-		object_gtsp_co_optimize::TourSolution best_solution = optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(start.x(), start.y(), start.z(), 0.0), std::vector<Joints>(viewpoints.size(), home_pose), {}, {});
+		// The start: IK from home and a first pose pick, as the descent starts.
+		object_gtsp_co_optimize::TourSolution best_solution = optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(start.x(), start.y(), start.z(), 0.0), std::vector<Joints>(viewpoints.size(), home_pose), {});
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
@@ -101,7 +101,7 @@ public:
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
 			object_gtsp_co_optimize::Settings refine_settings = settings;
-			refine_settings.method_switches.freeze_object = true;
+			refine_settings.method_switches.freeze_object_always = true;
 			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, object_rotation, home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
@@ -130,7 +130,7 @@ public:
 				std::vector<Joints> start_poses(viewpoints.size());
 				for (size_t viewpoint_index = 0; viewpoint_index < viewpoints.size(); ++viewpoint_index)
 					start_poses[viewpoint_index] = best_solution.placement_ik.ik_solutions[viewpoint_index].joints;
-				generation.push_back(optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(point(0), point(1), point(2), 0.0), start_poses, {}, best_solution.order));
+				generation.push_back(optimizer.solveTourAtPosition(object_gtsp_co_optimize::ObjectPose(point(0), point(1), point(2), 0.0), start_poses, {}));
 				++num_evaluations;
 			}
 			std::sort(generation.begin(), generation.end(), IsBetterSolution);

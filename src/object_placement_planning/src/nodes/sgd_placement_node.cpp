@@ -159,10 +159,12 @@ public:
 		closest_options.try_exact_first = false;
 		int num_ik_calls = 0;  // seeds the random start poses, so runs repeat
 		// Exact IK from the seed, then from up to ik_attempts random poses; if none is exact, the closest pose from the seed.
-		auto SolveClosestIk = [&](const Eigen::Vector3d& position, const std::vector<Joints>& seeds)
+		auto SolveClosestIk = [&](const Eigen::Vector3d& position, double yaw, const std::vector<Joints>& seeds)
 		{
 			++num_ik_calls;
-			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, rotation));
+			// The object and its viewpoints turn together about the vertical axis.
+			const Eigen::Matrix3d yaw_turn = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(position, yaw_turn * rotation));
 			StepResult step;
 			step.closest.resize(viewpoints.size());
 			std::vector<std::thread> threads;
@@ -173,7 +175,7 @@ public:
 					random_numbers::RandomNumberGenerator thread_rng(static_cast<uint32_t>(seed * 100003 + num_ik_calls * 101 + static_cast<int>(t)));
 					for (size_t v = t; v < viewpoints.size(); v += num_threads)
 					{
-						const Eigen::Isometry3d target = scene_geometry::Translation(position) * viewpoints[v];
+						const Eigen::Isometry3d target = scene_geometry::Translation(position) * Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * viewpoints[v];
 						closest_ik::Result result = closest_ik::Solve(scene, thread_state, group, tool, target, seeds[v], exact_options);
 						for (int attempt = 0; attempt < ik_attempts && !result.exact; ++attempt)
 						{
@@ -222,15 +224,15 @@ public:
 		std::vector<std::array<double, 4>> latest_refined_edge_details;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
 		std::vector<std::array<double, 4>> kept_refined_edge_details;
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
-		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position, bool allow_misses)
+		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position, double yaw, bool allow_misses)
 		{
 			latest_refined_tour_poses.clear();
 			latest_refined_edge_details.clear();
 			object_gtsp_co_optimize::Settings refine_settings = base_settings;
-			refine_settings.method_switches.freeze_object = true;
+			refine_settings.method_switches.freeze_object_always = true;
 			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
-			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
+			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position, yaw);
 			latest_refined_solution = solution;
 			if (solution.placement_ik.num_reached < num_viewpoint && !allow_misses)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
@@ -244,6 +246,10 @@ public:
 		};
 
 		Eigen::Vector3d best_position = start.cwiseMax(lo).cwiseMin(hi);
+		double best_yaw = 0.0;  // rad
+		// With yaw on, every restart after the first holds a random yaw.
+		std::mt19937 yaw_rng(static_cast<unsigned int>(seed) + 1);
+		std::uniform_real_distribution<double> random_yaw(-M_PI, M_PI);
 		StepResult best_step;
 		best_step.num_exact = -1;
 		Eigen::Vector3d last_position = best_position;	// where the last descent ended
@@ -258,22 +264,27 @@ public:
 		bool has_unplannable_fallback = false;
 		StepResult unplannable_fallback_step;
 		Eigen::Vector3d unplannable_fallback_position = Eigen::Vector3d::Zero();
+		double unplannable_fallback_yaw = 0.0;  // rad
 		while (!all_reached && !stop_search && rclcpp::ok() && GetElapsedSeconds() < time_budget)
 		{
 			// The first descent starts at the given start (as object_placement), later ones at a random offset from the best position
 			// (or near where the last descent ended).
 			Eigen::Vector3d position = restart == 0 ? start.cwiseMax(lo).cwiseMin(hi) : restart_near_last ? SampleNear(last_position) : Eigen::Vector3d(Eigen::Vector3d(best_position + Eigen::Vector3d(restart_offset(rng), restart_offset(rng), restart_offset(rng))).cwiseMax(lo).cwiseMin(hi));
+			double yaw = 0.0;  // rad
+			if (restart > 0 && base_settings.method_switches.optimize_yaw)
+				yaw = random_yaw(yaw_rng);
 			std::vector<Joints> seeds(viewpoints.size(), home);
 			Eigen::Vector3d first_moment = Eigen::Vector3d::Zero(), second_moment = Eigen::Vector3d::Zero();
 			for (int step_index = 1; step_index <= max_steps && rclcpp::ok() && GetElapsedSeconds() < time_budget; ++step_index)
 			{
-				const StepResult step = SolveClosestIk(position, seeds);
-				RCLCPP_INFO(this->get_logger(), "restart %d step %d: abs (%.4f, %.4f, %.4f) m  exact IK %d/%d  mean gap %.4f m", restart + 1, step_index, position.x(), position.y(), position.z(), step.num_exact, num_viewpoint, step.mean_position_gap);
+				const StepResult step = SolveClosestIk(position, yaw, seeds);
+				RCLCPP_INFO(this->get_logger(), "restart %d step %d: abs (%.4f, %.4f, %.4f) m  yaw %.1f deg  exact IK %d/%d  mean gap %.4f m", restart + 1, step_index, position.x(), position.y(), position.z(), yaw * 180.0 / M_PI, step.num_exact, num_viewpoint, step.mean_position_gap);
 				++total_steps;
 				if (step.num_exact > best_step.num_exact || (step.num_exact == best_step.num_exact && step.mean_position_gap < best_step.mean_position_gap))
 				{
 					best_step = step;
 					best_position = position;
+					best_yaw = yaw;
 				}
 				if (step.num_exact == num_viewpoint)
 				{
@@ -282,9 +293,10 @@ public:
 						all_reached = true;
 						best_step = step;
 						best_position = position;
+						best_yaw = yaw;
 						break;
 					}
-					const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(position, false);
+					const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(position, yaw, false);
 					stop_search = !keep_searching;
 					if (num_failed_edges == 0)
 					{
@@ -300,6 +312,7 @@ public:
 							best_reconfigurations = num_reconfigurations;
 							best_step = step;
 							best_position = position;
+							best_yaw = yaw;
 						}
 						RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.1f deg, %d reconfigurations (best cost %.2f)%s; restarting", restart + 1, step_index, tour_cost, planned_length * 180.0 / M_PI, num_reconfigurations, best_tour_cost, is_cheapest ? "  <-- kept" : "");
 						break;
@@ -310,6 +323,7 @@ public:
 						has_unplannable_fallback = true;
 						unplannable_fallback_step = step;
 						unplannable_fallback_position = position;
+						unplannable_fallback_yaw = yaw;
 					}
 					break;
 				}
@@ -344,12 +358,13 @@ public:
 			all_reached = true;
 			best_step = unplannable_fallback_step;
 			best_position = unplannable_fallback_position;
+			best_yaw = unplannable_fallback_yaw;
 		}
 		const double search_seconds = GetElapsedSeconds();
 		if (has_plannable_tour)
 		{
 			object_gtsp_co_optimize::Settings cause_settings = base_settings;
-			cause_settings.method_switches.freeze_object = true;
+			cause_settings.method_switches.freeze_object_always = true;
 			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, cause_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			cause_checker.logReconfigurationCauses(kept_refined_solution);
 			cause_checker.logDetourCauses(kept_refined_solution);
@@ -358,18 +373,18 @@ public:
 		// No plannable tour: report the refined tour at the result, failed edges included.
 		if (all_reached && !has_plannable_tour)
 		{
-			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, false);
+			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, best_yaw, false);
 			best_planned_length = planned_length;
 			best_reconfigurations = num_reconfigurations;
 			kept_refined_solution = latest_refined_solution;
 			kept_refined_tour_poses = latest_refined_tour_poses;
 			kept_refined_edge_details = latest_refined_edge_details;
 		}
-		// A fixed order, never all reached: score a tour over the reached ones, as ours does.
+		// Never all reached: score a tour over the reached ones, as ours does.
 		bool has_partial_tour = false;
-		if (!all_reached && !base_settings.tour_settings.fixed_viewpoint_order.empty())
+		if (!all_reached)
 		{
-			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, true);
+			const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_position, best_yaw, true);
 			has_partial_tour = latest_refined_tour_poses.size() > 1;
 			best_planned_length = planned_length;
 			best_reconfigurations = num_reconfigurations;
@@ -378,6 +393,16 @@ public:
 			kept_refined_tour_poses = latest_refined_tour_poses;
 			kept_refined_edge_details = latest_refined_edge_details;
 			RCLCPP_INFO(this->get_logger(), "Partial tour: %d/%d reached, %d reconfigurations, planned length %.2f rad", best_step.num_exact, num_viewpoint, num_reconfigurations, planned_length);
+		}
+		// Detours left out of the search are planned once, for the kept tour.
+		if (!base_settings.tour_settings.plan_detours_in_search && !kept_refined_tour_poses.empty())
+		{
+			object_gtsp_co_optimize::Optimizer detour_planner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, base_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
+			kept_refined_solution = detour_planner.planFinalDetours(kept_refined_solution);
+			kept_refined_edge_details = MeasureTourEdgePaths(model, group_name, "tool0", kept_refined_solution.edge_paths, kept_refined_solution.edge_used_ompl, /*count_last_joint=*/false);
+			best_planned_length = 0.0;
+			for (const std::array<double, 4>& edge : kept_refined_edge_details)
+				best_planned_length += edge[0] < 0.0 ? base_settings.tour_settings.failed_edge_cost : edge[0];
 		}
 		const double planned_travel = best_planned_length;  // rad
 
@@ -395,6 +420,7 @@ public:
 		out["x"] = best_position.x();
 		out["y"] = best_position.y();
 		out["z"] = best_position.z();
+		out["yaw_deg"] = best_yaw * 180.0 / M_PI;
 		out["planned_travel"] = planned_travel;
 		out["planned_travel_at_reach"] = planned_travel;
 		out["restarts"] = restart;
@@ -410,7 +436,7 @@ public:
 		std::vector<int> reconfiguration_edge_flags;
 		if (has_plannable_tour || has_partial_tour)
 		{
-			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(best_position, rotation));
+			scene_geometry::MoveObject(scene, scene_geometry::MakeIsometry(best_position, Eigen::AngleAxisd(best_yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix() * rotation));
 			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(model, scene, group_name, "tool0", kept_refined_tour_poses, base_settings.tour_settings.reconfiguration_check_camera_move_per_step, base_settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, base_settings.tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);
 			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
 				num_cartesian_reconfigurations = static_cast<int>(std::count(reconfiguration_edge_flags.begin(), reconfiguration_edge_flags.end(), 1));

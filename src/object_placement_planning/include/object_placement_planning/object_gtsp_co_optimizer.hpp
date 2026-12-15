@@ -64,7 +64,7 @@ struct NeighborIkResult
 	IkSolution solution;
 };
 
-// A placement, its viewpoint order and their cost.
+// A placement, its tour and their cost.
 struct TourSolution
 {
 	double total_cost = 0.0;             // tour length + gap and reconfiguration penalties
@@ -73,7 +73,7 @@ struct TourSolution
 	int num_reconfigurations = 0;        // edges the camera can't follow on a straight path
 	int num_failed_edges = 0;            // no camera path and OMPL failed
 	double smallest_joint_margin = 0.0;  // rad, over the reached poses
-	std::vector<int> order;
+	std::vector<int> order;  // reached viewpoints, in loaded order
 	PlacementIkSolutions placement_ik;
 	std::vector<std::vector<Joints>> edge_paths;  // per edge in tour order, the path run; empty = failed
 	std::vector<char> edge_used_ompl;             // per edge: no straight camera path
@@ -98,7 +98,7 @@ struct MethodSwitches
 	bool use_kme = true;  // KME on misses, then on reconfigurations
 	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
-	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
+	bool freeze_object_always = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_reconfiguration_slide = false;  // 7-DOF: the object-moving step also swings the elbow at the ends of reconfiguration edges
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
@@ -137,17 +137,15 @@ struct IkSettings
 	closest_ik::SolveSettings closest_solve_settings;
 };
 
-// Edge cost, GTSP and the straight camera path check.
+// Edge cost and the straight camera path check.
 struct TourSettings
 {
-	std::vector<int> fixed_viewpoint_order;  // empty: GTSP picks the order
-	int two_opt_rounds = 5;
-	int gtsp_penalty_rounds = 2;  // GTSP re-solves with the tour's edges at their real cost
 	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 11.45916;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
+	bool plan_detours_in_search = true;  // false: OMPL detours are planned for the final tour only
 	double detour_guess_factor = 1.5;  // trial moves: guessed OMPL length over joint distance, 0 = off
 	double quick_ompl_time = 0.5;  // s, the last try for an edge
 	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
@@ -185,6 +183,8 @@ public:
 	Eigen::Isometry3d getObjectTransform(const ObjectPose& object_pose) const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
 	void logReconfigurationCauses(const TourSolution& solution);
+	// Real detours for the edges the search left unplanned; poses stay.
+	TourSolution planFinalDetours(const TourSolution& solution);
 	void logDetourCauses(const TourSolution& solution);
 
 	const std::vector<int>& getCountedJoints() const;
@@ -192,7 +192,7 @@ public:
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
 	std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	// IK for every viewpoint, then the order and poses improved and scored.
-	TourSolution solveTourAtPosition(const ObjectPose& object_pose, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
+	TourSolution solveTourAtPosition(const ObjectPose& object_pose, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses);
 	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const ObjectPose& object_direction);
 
 private:
@@ -209,9 +209,9 @@ private:
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position
-	TourSolution improveTourForPlacement(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	TourSolution improveTourForPlacement(const PlacementIkSolutions& placement_ik);
 	TourSolution refinePosesAndScore(const TourSolution& solution);
-	TourSolution runGtspAndScore(const TourSolution& solution);
+	TourSolution pickPosesAndScore(const TourSolution& solution);
 
 	// Step directions
 	ObjectPose computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
@@ -246,10 +246,10 @@ private:
 
 	// Viewpoint order and edges
 	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	void pickTourPoses(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<Joints> getPosesWithFewestBreaks(const ObjectPose& object_pose, const std::vector<std::vector<Joints>>& ik_pose_candidates, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);
+	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpoint(PlacementIkSolutions& placement_ik);
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
 	std::vector<size_t> getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
@@ -280,8 +280,7 @@ private:
 	// Small helpers
 	void placeObjectAt(const ObjectPose& object_pose);
 	bool isAllReached(const PlacementIkSolutions& placement_ik) const;
-	bool canScoreTour(const PlacementIkSolutions& placement_ik) const;
-	std::vector<int> getReachedInFixedOrder(const PlacementIkSolutions& placement_ik) const;
+	std::vector<int> getReachedInViewpointOrder(const PlacementIkSolutions& placement_ik) const;
 	ObjectPose clampToSearchBox(const ObjectPose& position) const;
 	const moveit::core::VariableBounds& getJointBounds(size_t joint_index) const;
 	std::vector<Joints> convertIkSolutionsToVectorOfJoints(const PlacementIkSolutions& placement_ik) const;
@@ -336,7 +335,6 @@ private:
 	std::atomic<int> num_capped_closest_solves{0};  // used every allowed step
 	std::atomic<int> num_clearance_pushes{0};
 	bool has_logged_reach_times = false;
-	double tsp_seconds = 0.0;
 	double line_check_seconds = 0.0;
 	double detour_seconds = 0.0;
 	double ompl_seconds = 0.0;

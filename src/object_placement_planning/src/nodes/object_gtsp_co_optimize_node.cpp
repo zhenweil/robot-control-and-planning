@@ -99,6 +99,7 @@ public:
 				solution = restarted;
 		}
 		const double search_seconds = get_elapsed_seconds();
+		solution = optimizer.planFinalDetours(solution);
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d object_position = solution.placement_ik.object_pose.head<3>();
 		const double object_yaw = optimizer.getYaw(solution.placement_ik.object_pose);  // rad
@@ -112,8 +113,8 @@ public:
 		for (Eigen::Isometry3d& viewpoint : turned_viewpoints_at_nominal)
 			viewpoint.translation() += this->nominal_position;
 		RCLCPP_INFO(this->get_logger(), "Object yaw %.1f deg", object_yaw * degrees_per_radian);
-		// A fixed order gives a tour over the reached viewpoints even with misses.
-		const bool has_tour = all_reached || (!settings.tour_settings.fixed_viewpoint_order.empty() && solution.order.size() > 1);
+		// With misses, the tour covers the reached viewpoints.
+		const bool has_tour = solution.order.size() > 1;
 
 		const std::vector<Joints> tour_poses = optimizer.getPosesInTourOrder(solution.placement_ik, solution.order);
 		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, final_rotation));

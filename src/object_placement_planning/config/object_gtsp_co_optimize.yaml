@@ -39,7 +39,6 @@
     joint_distance_weight: 1.0            # GTSP edge cost per rad of joint distance
     max_joint_deviation_weight: 0.0       # GTSP edge cost per rad of the largest joint turn
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
-    gtsp_two_opt_rounds: 5
     # Edge with no straight camera path: joint move, else back off, else OMPL
     co_back_off_distances: [0.05, 0.1, 0.2]  # m the camera backs off along its axis, tried in order
     co_quick_ompl_time: 0.5               # s of OMPL, the last try
@@ -47,7 +46,6 @@
     co_failed_edge_cost: 100.0            # edge cost when every path fails
     reconfiguration_deviation_threshold_m: 0.02  # m: an edge whose run path strays farther than this from the straight camera line counts as a reconfiguration (reported next to the MoveIt count)
     co_through_object_charge: 3.0         # rad added to an edge whose straight camera line hits the object (0 = off)
-    co_gtsp_blocked_rounds: 2             # GTSP re-solves with the tour's edges at their real cost
     num_extra_ik_starts_for_gtsp: 0       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
     # Reconfiguration: an edge the arm can't follow with the camera on a straight line and an even turn (one Jacobian update per
     # step, exact IK at the end; no joint jump, joint past its (shrunk) limit or collision on the way). Otherwise the next viewpoint takes the arrival pose.
