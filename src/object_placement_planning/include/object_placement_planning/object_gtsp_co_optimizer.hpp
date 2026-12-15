@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <tuple>
 #include <utility>
 #include <functional>
 #include <Eigen/Geometry>
@@ -99,6 +100,8 @@ struct MethodSwitches
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_reconfiguration_slide = false;  // 7-DOF: the object-moving step also swings the elbow at the ends of reconfiguration edges
 	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included
+	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
+	bool use_room_tries_when_tight = false;  // the reconfiguration room step tries a move even if reached margins block it
 	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
 	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
@@ -224,6 +227,14 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple);
+	void logJump(size_t to_viewpoint, const std::string& break_reason, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path);
+	// Viewpoint, arm pose before a jump, and the camera pose of the next step.
+	using JumpStep = std::tuple<size_t, Joints, Eigen::Isometry3d>;
+	std::vector<JumpStep> getJumpStepsOfReconfigurations(const TourSolution& solution);
+	Eigen::Isometry3d getNextCameraPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path) const;
+	double computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move);
+	std::vector<room_margins::Margin> getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move);
+	void logBrokenEdgeChanges(const TourSolution& before, const TourSolution& after, const std::string& step_name);
 	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
 	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple);

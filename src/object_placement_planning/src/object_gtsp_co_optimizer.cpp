@@ -261,6 +261,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool moved = false;
 	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
+	const TourSolution solution_before_reach = solution;
 	if (!this->isAllReached(solution.placement_ik))
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
 	if (switches.use_kme && !this->isAllReached(solution.placement_ik))
@@ -276,6 +277,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 				this->logReachTimes("all reached");
 			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		}
+		this->logBrokenEdgeChanges(solution_before_reach, solution, "iteration " + std::to_string(iteration) + " reach and KME:");
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && (switches.use_room_before_reached || this->isAllReached(solution.placement_ik)) && solution.num_reconfigurations > 0)
@@ -332,6 +334,13 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
 		margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
 	}
+	std::vector<JumpStep> jump_steps;
+	if (this->settings.method_switches.use_reach_frees_broken_edges && this->settings.method_switches.use_jump_turn_margin)
+	{
+		jump_steps = this->getJumpStepsOfReconfigurations(solution);
+		const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(jump_steps, Eigen::Vector3d::Zero());
+		margins_before.insert(margins_before.end(), jump_margins.begin(), jump_margins.end());
+	}
 	this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
@@ -362,6 +371,8 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 			const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_step_size * direction, miss_blocking_multiple);
 			margins_after.insert(margins_after.end(), carried_break_margins.begin(), carried_break_margins.end());
 		}
+		const std::vector<room_margins::Margin> carried_jump_margins = this->getMarginsOfJumpSteps(jump_steps, object_step_size * direction);
+		margins_after.insert(margins_after.end(), carried_jump_margins.begin(), carried_jump_margins.end());
 		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
 		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
 		int num_lost = 0;
@@ -419,6 +430,7 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  line progress %.2f -> %.2f%s", iteration, object_move.norm(), tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, progress_before, progress_after, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
+		this->logBrokenEdgeChanges(solution, tour_after_move, "iteration " + std::to_string(iteration) + " broken-edge step:");
 		solution = tour_after_move;
 		this->recordObjectMove(solution, move_share);
 		return true;
@@ -441,9 +453,12 @@ Eigen::Vector3d Optimizer::computeReconfigurationMove(const PlacementIkSolutions
 		kept_margins.push_back(no_reversal);
 	}
 	const Eigen::Vector3d move_share = room_margins::MostRoomMove(margins, object_step_size, kept_margins) / object_step_size;
-	if (move_share.norm() < smallest_move_share)
-		return Eigen::Vector3d::Zero();
-	return move_share;
+	if (move_share.norm() >= smallest_move_share)
+		return move_share;
+	// No move protects the reached viewpoints; try one anyway, the IK check decides.
+	if (this->settings.method_switches.use_room_tries_when_tight)
+		return room_margins::MostRoomDirection(margins, object_step_size);
+	return Eigen::Vector3d::Zero();
 }
 
 // Sum over broken camera lines of the share followed before breaking.
@@ -988,6 +1003,129 @@ std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_
 	return carried_poses;
 }
 
+// The camera pose one step past the end of a traced camera line.
+Eigen::Isometry3d Optimizer::getNextCameraPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path) const
+{
+	const Eigen::Isometry3d from_camera = this->getCameraPose(state, from_pose);
+	const Eigen::Isometry3d to_camera = this->getCameraPose(state, to_pose);
+	const Eigen::Quaterniond from_rotation(from_camera.rotation());
+	const Eigen::Quaterniond to_rotation(to_camera.rotation());
+	const int num_steps = this->computeNumCameraSteps((to_camera.translation() - from_camera.translation()).norm(), from_rotation.angularDistance(to_rotation));
+	const double share = std::min(1.0, static_cast<double>(path.size()) / static_cast<double>(num_steps));
+	Eigen::Isometry3d next_camera = Eigen::Isometry3d::Identity();
+	next_camera.translation() = (1.0 - share) * from_camera.translation() + share * to_camera.translation();
+	next_camera.linear() = from_rotation.slerp(share, to_rotation).toRotationMatrix();
+	return next_camera;
+}
+
+// Largest joint turn (rad) of the next camera step, pose and camera moved with the object.
+double Optimizer::computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move)
+{
+	const bool ignore_roll = this->settings.ik_settings.exact_solve_settings.ignore_roll;
+	const Joints moved_pose = this->carryPose(state, pose, object_move, 1.0);
+	Eigen::Isometry3d moved_camera = next_camera;
+	moved_camera.translation() += object_move;
+	state.setJointGroupPositions(this->group, moved_pose);
+	state.update();
+	const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(moved_camera, state.getGlobalLinkTransform(this->tool), ignore_roll);
+	const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, moved_pose, ignore_roll);
+	const Joints next_pose = AddToJoints(moved_pose, scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error);
+	return GetLargestJointChange(moved_pose, next_pose);
+}
+
+// Where the camera lines between reached viewpoints jump.
+std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const TourSolution& solution)
+{
+	std::vector<JumpStep> jump_steps;
+	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
+	{
+		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
+		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
+		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
+			continue;
+		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
+		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
+		moveit::core::RobotState path_state(*this->state);
+		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, from_pose, to_pose);
+		if (break_reason.find(" jumps ") == std::string::npos)
+			continue;
+		jump_steps.push_back({to_viewpoint, path.back(), this->getNextCameraPose(path_state, from_pose, to_pose, path)});
+	}
+	return jump_steps;
+}
+
+// Room left under the jump limit, per jump, after an object move.
+std::vector<room_margins::Margin> Optimizer::getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move)
+{
+	const double turn_floor = 2.0 * radians_per_degree;
+	const double slope_move = 0.002;  // m
+	const double turn_limit = this->settings.tour_settings.path_check_max_joint_jump_deg * radians_per_degree;
+	moveit::core::RobotState state(*this->state);
+	std::vector<room_margins::Margin> margins;
+	for (const auto& [viewpoint_index, pose, next_camera] : jump_steps)
+	{
+		const double turn = this->computeNextStepTurn(state, pose, next_camera, object_move);
+		Eigen::Vector3d room_slope = Eigen::Vector3d::Zero();
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const Eigen::Vector3d offset = slope_move * Eigen::Vector3d::Unit(axis);
+			room_slope(axis) = (this->computeNextStepTurn(state, pose, next_camera, object_move - offset) - this->computeNextStepTurn(state, pose, next_camera, object_move + offset)) / (2.0 * slope_move);
+		}
+		margins.push_back({static_cast<int>(viewpoint_index), "jump turn", turn_limit - turn, turn_floor, room_slope, Eigen::VectorXd::Zero(static_cast<Eigen::Index>(pose.size()))});
+	}
+	return margins;
+}
+
+// At a jump: the joint turn the next camera step needs, now and with the object moved 2 cm.
+void Optimizer::logJump(size_t to_viewpoint, const std::string& break_reason, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path)
+{
+	moveit::core::RobotState state(*this->state);
+	const Joints& pose = path.back();
+	const Eigen::Isometry3d next_camera = this->getNextCameraPose(state, from_pose, to_pose, path);
+	const double trial_move = 0.02;  // m
+	const double turn_now = this->computeNextStepTurn(state, pose, next_camera, Eigen::Vector3d::Zero()) / radians_per_degree;
+	double best_turn = turn_now;
+	std::string best_move = "none";
+	for (int axis = 0; axis < 3; ++axis)
+		for (const double sign : {-1.0, 1.0})
+		{
+			const double turn = this->computeNextStepTurn(state, pose, next_camera, sign * trial_move * Eigen::Vector3d::Unit(axis)) / radians_per_degree;
+			if (turn >= best_turn)
+				continue;
+			best_turn = turn;
+			best_move = std::string(sign < 0.0 ? "-" : "+") + "xyz"[axis];
+		}
+	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, pose)).singularValues().minCoeff();
+	RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg, next step turn %.1f deg, best after 2 cm object move %.1f deg (%s)", to_viewpoint, break_reason.c_str(), stretch, pose[4] / radians_per_degree, turn_now, best_turn, best_move.c_str());
+}
+
+// Which broken edges a step fixed or added, and why they were broken.
+void Optimizer::logBrokenEdgeChanges(const TourSolution& before, const TourSolution& after, const std::string& step_name)
+{
+	auto get_broken_edges = [&](const TourSolution& solution)
+	{
+		std::map<std::pair<int, int>, std::string> broken_edges;
+		for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
+		{
+			const int from_viewpoint = solution.order[tour_position - 1];
+			const int to_viewpoint = solution.order[tour_position];
+			if (!solution.placement_ik.is_reached[static_cast<size_t>(from_viewpoint)] || !solution.placement_ik.is_reached[static_cast<size_t>(to_viewpoint)])
+				continue;
+			moveit::core::RobotState path_state(*this->state);
+			broken_edges[{from_viewpoint, to_viewpoint}] = this->traceStraightCameraPath(path_state, solution.placement_ik.ik_solutions[static_cast<size_t>(from_viewpoint)].joints, solution.placement_ik.ik_solutions[static_cast<size_t>(to_viewpoint)].joints).first;
+		}
+		return broken_edges;
+	};
+	const std::map<std::pair<int, int>, std::string> broken_before = get_broken_edges(before);
+	const std::map<std::pair<int, int>, std::string> broken_after = get_broken_edges(after);
+	for (const auto& [edge, reason] : broken_before)
+		if (broken_after.count(edge) == 0)
+			RCLCPP_INFO(this->node->get_logger(), "%s no longer broken: %d -> %d, was %s", step_name.c_str(), edge.first, edge.second, reason.c_str());
+	for (const auto& [edge, reason] : broken_after)
+		if (broken_before.count(edge) == 0)
+			RCLCPP_INFO(this->node->get_logger(), "%s newly broken: %d -> %d, %s", step_name.c_str(), edge.first, edge.second, reason.c_str());
+}
+
 // Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
 std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
 {
@@ -1009,7 +1147,7 @@ std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfiguration
 		// A jump is likely a singularity: free the last pose before it.
 		const bool is_joint_jump = this->settings.method_switches.use_room_frees_jumps && break_reason.find(" jumps ") != std::string::npos;
 		if (is_joint_jump)
-			RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg", to_viewpoint, break_reason.c_str(), Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(path_state, this->group, this->tool, path.back())).singularValues().minCoeff(), path.back()[4] * 180.0 / M_PI);
+			this->logJump(to_viewpoint, break_reason, from_pose, to_pose, path);
 		if (is_joint_limit || is_arm_collision || is_joint_jump)
 			break_poses.push_back({to_viewpoint, path.back()});
 		// The robot takes a detour here, so free the joint move too.
@@ -1048,7 +1186,12 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedBreakPoses(const
 // What moving the object can free on broken camera lines.
 std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple)
 {
-	return this->getMarginsOfBreakPoses(this->getBreakPosesOfReconfigurations(solution), blocking_multiple);
+	std::vector<room_margins::Margin> margins = this->getMarginsOfBreakPoses(this->getBreakPosesOfReconfigurations(solution), blocking_multiple);
+	if (!this->settings.method_switches.use_jump_turn_margin)
+		return margins;
+	const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(this->getJumpStepsOfReconfigurations(solution), Eigen::Vector3d::Zero());
+	margins.insert(margins.end(), jump_margins.begin(), jump_margins.end());
+	return margins;
 }
 
 // ---------------------------------------------------------------- IK

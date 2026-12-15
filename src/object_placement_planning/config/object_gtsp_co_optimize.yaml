@@ -85,6 +85,8 @@
     co_reconfiguration_slide: true        # 7-DOF: after the room move, also swing the elbow at the ends of reconfiguration edges (self-motion slide); kept if the cost drops
     co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
     co_room_frees_jumps: false            # true: joint-jump breaks also give the room step margins
+    co_jump_turn_margin: false            # true: KME also lowers the joint turn at camera-line jumps
+    co_room_tries_when_tight: false       # true: the broken-edge step tries a move even if reached margins block it
     co_tour_before_reached: false         # true: GTSP also solves while viewpoints are missed, at their closest poses
     co_room_before_reached: false         # true: the reconfiguration room step also runs while viewpoints are missed
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
