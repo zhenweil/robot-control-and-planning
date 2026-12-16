@@ -18,6 +18,7 @@
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <moveit/robot_model_loader/robot_model_loader.h>
+#include <moveit/robot_state/cartesian_interpolator.h>
 #include <moveit/robot_state/robot_state.h>
 #include <moveit/robot_trajectory/robot_trajectory.h>
 #include <moveit_msgs/msg/planning_scene.hpp>
@@ -67,6 +68,10 @@ public:
 		const double mesh_scale = this->GetParameter<double>("mesh_scale", 0.01);
 		const std::string result_file = this->GetParameter<std::string>("result_file", "");
 		const std::string replay_mode = this->GetParameter<std::string>("replay_mode", "display");
+		const std::string replay_solver = this->GetParameter<std::string>("replay_solver", "saved");
+		const double max_move_per_step = this->GetParameter<double>("reconfiguration_check_camera_move_per_step", 0.01);  // m
+		const double max_turn_per_step = this->GetParameter<double>("reconfiguration_check_camera_turn_per_step_deg", 2.00535) * M_PI / 180.0;
+		const double max_joint_jump = this->GetParameter<double>("path_check_max_joint_jump_deg", 11.45916) * M_PI / 180.0;
 		const std::string replay_edges_text = this->GetParameter<std::string>("replay_edges", "");
 		const double pause_seconds = this->GetParameter<double>("pause_sec", 1.0);
 		const bool is_showing_collisions = this->GetParameter<bool>("show_collisions", true);
@@ -119,6 +124,12 @@ public:
 		object_gtsp_co_optimize::AddTurntable(this->scene, mesh_path, mesh_scale);
 		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, rotation));
 		const bool is_execute_mode = replay_mode == "execute";
+		const bool is_replaying_moveit = replay_solver == "moveit";
+		if (is_replaying_moveit && (is_execute_mode || this->group->getSolverInstance() == nullptr))
+		{
+			RCLCPP_ERROR(this->get_logger(), "replay_solver moveit needs replay_mode display and an IK solver for %s", this->group_name.c_str());
+			return;
+		}
 		if (is_execute_mode)
 			this->ShowSceneInMoveGroup();
 		this->joint_state_publisher = this->create_publisher<sensor_msgs::msg::JointState>("/joint_states", 10);
@@ -152,6 +163,11 @@ public:
 			{
 				if (!selected_edges.empty() && selected_edges.count(edge_index) == 0)
 					continue;
+				if (is_replaying_moveit)
+				{
+					this->ReplayMoveItEdge(edge_index, tour_poses[edge_index], tour_poses[edge_index + 1], max_move_per_step, max_turn_per_step, max_joint_jump, pause_seconds);
+					continue;
+				}
 				const bool used_ompl = result["edge_used_ompl"][static_cast<Json::ArrayIndex>(edge_index)].asBool();
 				const robot_trajectory::RobotTrajectoryPtr trajectory = MakeTimedTrajectory(this->model, this->group_name, edge_paths[edge_index]);
 				if (!trajectory)
@@ -193,6 +209,47 @@ private:
 		message.name = state.getVariableNames();
 		message.position.assign(state.getVariablePositions(), state.getVariablePositions() + state.getVariableCount());
 		this->joint_state_publisher->publish(message);
+	}
+
+	// MoveIt follows the camera line from the saved pose, as its count does.
+	void ReplayMoveItEdge(size_t edge_index, const Joints& from, const Joints& to, double max_move_per_step, double max_turn_per_step, double max_joint_jump, double pause_seconds)
+	{
+		moveit::core::RobotState state(this->model);
+		state.setToDefaultValues();
+		const moveit::core::LinkModel* link = this->model->getLinkModel("tool0");
+		state.setJointGroupPositions(this->group, to);
+		state.update();
+		const Eigen::Isometry3d target = state.getGlobalLinkTransform(link);
+		state.setJointGroupPositions(this->group, from);
+		state.update();
+		const moveit::core::GroupStateValidityCallbackFn is_valid = [this](moveit::core::RobotState* checked_state, const moveit::core::JointModelGroup* checked_group, const double* joint_values)
+		{
+			checked_state->setJointGroupPositions(checked_group, joint_values);
+			checked_state->update();
+			return planning_scene_monitor::LockedPlanningSceneRO(this->scene)->isStateValid(*checked_state, checked_group->getName());
+		};
+		std::vector<moveit::core::RobotStatePtr> states;
+		const double followed_share = moveit::core::CartesianInterpolator::computeCartesianPath(&state, this->group, states, link, target, true, moveit::core::MaxEEFStep(max_move_per_step, max_turn_per_step), moveit::core::JumpThreshold(max_joint_jump, 0.0), is_valid).value;
+		std::vector<Joints> path;
+		for (const moveit::core::RobotStatePtr& path_state : states)
+		{
+			Joints joints;
+			path_state->copyJointGroupPositions(this->group, joints);
+			path.push_back(joints);
+		}
+		const bool is_followed = followed_share >= 1.0 - 1e-6;
+		if (is_followed)
+			RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt follows the line", edge_index, edge_index, edge_index + 1);
+		else
+			RCLCPP_WARN(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt stops at %.0f%% of the line", edge_index, edge_index, edge_index + 1, 100.0 * followed_share);
+		this->HoldPose(from, 0.2);
+		const robot_trajectory::RobotTrajectoryPtr trajectory = MakeTimedTrajectory(this->model, this->group_name, path);
+		if (trajectory)
+			this->AnimateTrajectory(trajectory);
+		if (path.empty())
+			this->HoldPose(from, pause_seconds);
+		else
+			this->HoldPose(path.back(), pause_seconds);
 	}
 
 	// Publishes the trajectory's state every 20 ms in real time.

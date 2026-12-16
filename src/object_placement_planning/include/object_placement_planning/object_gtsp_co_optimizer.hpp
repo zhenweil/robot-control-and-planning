@@ -234,7 +234,6 @@ private:
 	Eigen::Isometry3d getNextCameraPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path) const;
 	double computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move);
 	std::vector<room_margins::Margin> getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move);
-	void logBrokenEdgeChanges(const TourSolution& before, const TourSolution& after, const std::string& step_name);
 	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
 	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple);
@@ -272,12 +271,14 @@ private:
 	void findLinesThroughObject(const Eigen::Vector3d& object_position);
 	bool isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
 	std::string describeBadJointStep(const Joints& before, const Joints& after) const;
+	std::string solveLineStep(moveit::core::RobotState& state, const Eigen::Isometry3d& camera, Joints& pose) const;
 	std::string describeCollision(moveit::core::RobotState& state, const Joints& pose) const;
 	void logReconfigurationBreaks(const TourSolution& solution, int iteration);
 	int computeNumCameraSteps(double camera_travel, double camera_turn) const;
 	std::vector<Joints> traceStraightJointPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> traceBackOffPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double back_off_distance) const;
 	std::vector<Joints> shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
+	std::vector<Joints> traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planDetourPath(const Joints& from_pose, const Joints& to_pose);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
@@ -337,6 +338,12 @@ private:
 	std::atomic<long long> exact_ik_nanoseconds{0};  // added to from several threads
 	std::atomic<long long> random_ik_nanoseconds{0};
 	std::atomic<long long> closest_ik_nanoseconds{0};
+	// Which try ended each viewpoint's IK solve.
+	std::atomic<int> num_solved_by_start_pose{0};
+	std::atomic<int> num_solved_by_fallback_pose{0};
+	std::atomic<int> num_solved_by_random_start{0};
+	std::atomic<int> num_solved_by_closest_ik{0};
+	std::atomic<int> num_left_unsolved{0};
 	std::atomic<int> num_closest_solves{0};
 	std::atomic<int> num_closest_steps{0};
 	std::atomic<int> num_capped_closest_solves{0};  // used every allowed step

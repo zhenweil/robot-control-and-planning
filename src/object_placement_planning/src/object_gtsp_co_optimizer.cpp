@@ -261,7 +261,6 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool moved = false;
 	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
-	const TourSolution solution_before_reach = solution;
 	if (!this->isAllReached(solution.placement_ik))
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
 	if (switches.use_kme && !this->isAllReached(solution.placement_ik))
@@ -277,7 +276,6 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 				this->logReachTimes("all reached");
 			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		}
-		this->logBrokenEdgeChanges(solution_before_reach, solution, "iteration " + std::to_string(iteration) + " reach and KME:");
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
 	if (switches.use_kme && !switches.freeze_object_when_reached && (switches.use_room_before_reached || this->isAllReached(solution.placement_ik)) && solution.num_reconfigurations > 0)
@@ -419,7 +417,7 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 			return tour_after_move.placement_ik.num_reached == solution.placement_ik.num_reached && (is_fewer_reconfigurations || is_farther_along_lines);
 		};
 		bool kept = is_move_kept();
-		const bool has_guesses = !this->guessed_edges.empty();
+		const bool has_guesses = !this->guessed_edges.empty() && (!this->settings.method_switches.use_tour_before_reached || this->isAllReached(tour_after_move.placement_ik));
 		this->dropGuessedEdges();
 		// A move that passes on guesses must also pass on real paths.
 		if (kept && has_guesses)
@@ -430,7 +428,6 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  line progress %.2f -> %.2f%s", iteration, object_move.norm(), tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, progress_before, progress_after, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
-		this->logBrokenEdgeChanges(solution, tour_after_move, "iteration " + std::to_string(iteration) + " broken-edge step:");
 		solution = tour_after_move;
 		this->recordObjectMove(solution, move_share);
 		return true;
@@ -583,7 +580,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 		return tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
 	};
 	bool kept = is_move_kept();
-	const bool has_guesses = !this->guessed_edges.empty();
+	const bool has_guesses = !this->guessed_edges.empty() && (!this->settings.method_switches.use_tour_before_reached || this->isAllReached(tour_after_move.placement_ik));
 	this->dropGuessedEdges();
 	// A move that passes on guesses must also pass on real paths.
 	if (kept && has_guesses)
@@ -1099,33 +1096,6 @@ void Optimizer::logJump(size_t to_viewpoint, const std::string& break_reason, co
 	RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg, next step turn %.1f deg, best after 2 cm object move %.1f deg (%s)", to_viewpoint, break_reason.c_str(), stretch, pose[4] / radians_per_degree, turn_now, best_turn, best_move.c_str());
 }
 
-// Which broken edges a step fixed or added, and why they were broken.
-void Optimizer::logBrokenEdgeChanges(const TourSolution& before, const TourSolution& after, const std::string& step_name)
-{
-	auto get_broken_edges = [&](const TourSolution& solution)
-	{
-		std::map<std::pair<int, int>, std::string> broken_edges;
-		for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
-		{
-			const int from_viewpoint = solution.order[tour_position - 1];
-			const int to_viewpoint = solution.order[tour_position];
-			if (!solution.placement_ik.is_reached[static_cast<size_t>(from_viewpoint)] || !solution.placement_ik.is_reached[static_cast<size_t>(to_viewpoint)])
-				continue;
-			moveit::core::RobotState path_state(*this->state);
-			broken_edges[{from_viewpoint, to_viewpoint}] = this->traceStraightCameraPath(path_state, solution.placement_ik.ik_solutions[static_cast<size_t>(from_viewpoint)].joints, solution.placement_ik.ik_solutions[static_cast<size_t>(to_viewpoint)].joints).first;
-		}
-		return broken_edges;
-	};
-	const std::map<std::pair<int, int>, std::string> broken_before = get_broken_edges(before);
-	const std::map<std::pair<int, int>, std::string> broken_after = get_broken_edges(after);
-	for (const auto& [edge, reason] : broken_before)
-		if (broken_after.count(edge) == 0)
-			RCLCPP_INFO(this->node->get_logger(), "%s no longer broken: %d -> %d, was %s", step_name.c_str(), edge.first, edge.second, reason.c_str());
-	for (const auto& [edge, reason] : broken_after)
-		if (broken_before.count(edge) == 0)
-			RCLCPP_INFO(this->node->get_logger(), "%s newly broken: %d -> %d, %s", step_name.c_str(), edge.first, edge.second, reason.c_str());
-}
-
 // Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
 std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
 {
@@ -1221,8 +1191,14 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		const Eigen::Isometry3d target = this->getViewpointTarget(object_position, viewpoint_index);
 		const std::chrono::steady_clock::time_point exact_start = std::chrono::steady_clock::now();
 		closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, start_poses[viewpoint_index], ik_settings.exact_solve_settings);
-		if (!result.exact && viewpoint_index < fallback_start_poses.size())
+		if (result.exact)
+			++this->num_solved_by_start_pose;
+		else if (viewpoint_index < fallback_start_poses.size())
+		{
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, fallback_start_poses[viewpoint_index], ik_settings.exact_solve_settings);
+			if (result.exact)
+				++this->num_solved_by_fallback_pose;
+		}
 		this->exact_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - exact_start).count();
 		const std::chrono::steady_clock::time_point random_start_time = std::chrono::steady_clock::now();
 		// Seeded by viewpoint and object position, so a rerun gives the same starts.
@@ -1233,6 +1209,8 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 			thread_state.setToRandomPositions(this->group, viewpoint_rng);
 			thread_state.copyJointGroupPositions(this->group, random_start);
 			result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, random_start, ik_settings.exact_solve_settings);
+			if (result.exact)
+				++this->num_solved_by_random_start;
 		}
 		this->random_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - random_start_time).count();
 		if (!result.exact)
@@ -1252,6 +1230,10 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
 			}
 			this->closest_ik_nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - closest_start).count();
+			if (result.exact)
+				++this->num_solved_by_closest_ik;
+			else
+				++this->num_left_unsolved;
 		}
 		if (!result.found)
 		{
@@ -1956,7 +1938,7 @@ bool Optimizer::followStraightCameraPath(moveit::core::RobotState& state, const 
 	return is_followed;
 }
 
-// Straight camera path with an even turn, then exact IK at the end.
+// Straight camera path with an even turn, full IK at every step.
 // Text is why it broke (empty: followed); the path ends there.
 std::pair<std::string, std::vector<Joints>> Optimizer::traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
@@ -1983,21 +1965,18 @@ std::pair<std::string, std::vector<Joints>> Optimizer::traceCameraPath(moveit::c
 	const Eigen::Quaterniond to_rotation(to_camera.rotation());
 	const double camera_travel = (to_camera.translation() - from_camera.translation()).norm();
 	const int num_steps = this->computeNumCameraSteps(camera_travel, from_rotation.angularDistance(to_rotation));
-	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
 	Joints pose = from_pose;
 	std::vector<Joints> path = {from_pose};
-	for (int step = 1; step < num_steps; ++step)
+	for (int step = 1; step <= num_steps; ++step)
 	{
 		const double share = static_cast<double>(step) / static_cast<double>(num_steps);
 		Eigen::Isometry3d camera = Eigen::Isometry3d::Identity();
 		camera.translation() = (1.0 - share) * from_camera.translation() + share * to_camera.translation();
 		camera.linear() = from_rotation.slerp(share, to_rotation).toRotationMatrix();
-		state.setJointGroupPositions(this->group, pose);
-		state.update();
-		const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(camera, state.getGlobalLinkTransform(this->tool), exact_solve_settings.ignore_roll);
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, pose, exact_solve_settings.ignore_roll);
-		const Joints next_pose = AddToJoints(pose, scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error);
-		std::string break_reason = this->describeBadJointStep(pose, next_pose);
+		Joints next_pose = pose;
+		std::string break_reason = this->solveLineStep(state, camera, next_pose);
+		if (break_reason.empty())
+			break_reason = this->describeBadJointStep(pose, next_pose);
 		if (break_reason.empty() && !scene_geometry::IsStateValid(this->scene, &state, this->group, next_pose.data()))
 			break_reason = this->describeCollision(state, next_pose);
 		if (!break_reason.empty())
@@ -2005,14 +1984,53 @@ std::pair<std::string, std::vector<Joints>> Optimizer::traceCameraPath(moveit::c
 		pose = next_pose;
 		path.push_back(pose);
 	}
-	const closest_ik::Result arrival = closest_ik::Solve(this->scene, state, this->group, this->tool, to_camera, pose, exact_solve_settings);
-	if (!arrival.exact)
-		return {"at 100%: no exact IK", path};
-	const std::string arrival_break_reason = this->describeBadJointStep(pose, arrival.q);
-	if (!arrival_break_reason.empty())
-		return {"at 100%: " + arrival_break_reason, path};
-	path.push_back(arrival.q);
+	// End on an exact pose (with margins) when one is a small step away.
+	const closest_ik::Result arrival = closest_ik::Solve(this->scene, state, this->group, this->tool, to_camera, pose, this->settings.ik_settings.exact_solve_settings);
+	if (arrival.exact && this->describeBadJointStep(path[path.size() - 2], arrival.q).empty())
+		path.back() = arrival.q;
 	return {"", path};
+}
+
+// Full IK from the previous pose; joints at a limit hold, the others take over.
+std::string Optimizer::solveLineStep(moveit::core::RobotState& state, const Eigen::Isometry3d& camera, Joints& pose) const
+{
+	const int max_iterations = 20;
+	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
+	std::string limited_joint_name;
+	for (int iteration = 0; iteration <= max_iterations; ++iteration)
+	{
+		state.setJointGroupPositions(this->group, pose);
+		state.update();
+		const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(camera, state.getGlobalLinkTransform(this->tool), exact_solve_settings.ignore_roll);
+		if (pose_error.head<3>().norm() < exact_solve_settings.exact_position_tolerance && pose_error.tail<3>().norm() < exact_solve_settings.exact_rotation_tolerance)
+			return "";
+		if (iteration == max_iterations)
+			break;
+		Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, pose, exact_solve_settings.ignore_roll);
+		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error;
+		// Drop joints that would leave their range, then solve again with the rest.
+		for (bool has_new_limit = true; has_new_limit;)
+		{
+			has_new_limit = false;
+			for (size_t joint_index = 0; joint_index < pose.size(); ++joint_index)
+			{
+				const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+				const Eigen::Index column = static_cast<Eigen::Index>(joint_index);
+				const double moved = pose[joint_index] + joint_step(column);
+				if (!bounds.position_bounded_ || jacobian.col(column).isZero() || (moved >= bounds.min_position_ && moved <= bounds.max_position_))
+					continue;
+				jacobian.col(column).setZero();
+				limited_joint_name = this->group->getActiveJointModels()[joint_index]->getName();
+				has_new_limit = true;
+			}
+			if (has_new_limit)
+				joint_step = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error;
+		}
+		pose = AddToJoints(pose, joint_step);
+	}
+	if (!limited_joint_name.empty())
+		return limited_joint_name + " passes its limit";
+	return "no exact IK";
 }
 
 // Once per run: viewpoint pairs whose straight camera line hits the object.
@@ -2190,18 +2208,23 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 }
 
 // No straight camera path: joint move, back off, else OMPL.
-std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joints& to_pose)
+std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
-	moveit::core::RobotState path_state(*this->state);
-	const std::vector<Joints> joint_path = this->traceStraightJointPath(path_state, from_pose, to_pose);
+	const std::vector<Joints> joint_path = this->traceStraightJointPath(state, from_pose, to_pose);
 	if (!joint_path.empty())
 		return joint_path;
 	for (double back_off_distance : this->settings.tour_settings.back_off_distances)
 	{
-		const std::vector<Joints> back_off_path = this->traceBackOffPath(path_state, from_pose, to_pose, back_off_distance);
+		const std::vector<Joints> back_off_path = this->traceBackOffPath(state, from_pose, to_pose, back_off_distance);
 		if (!back_off_path.empty())
 			return back_off_path;
 	}
+	return {};
+}
+
+// For an edge with no local detour: a guess on trial moves, else quick OMPL.
+std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joints& to_pose)
+{
 	// Trial move: skip OMPL, the cost is guessed from the joint distance.
 	if (this->is_guessing_detours)
 	{
@@ -2217,6 +2240,7 @@ std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joi
 		++this->num_ompl_failures;
 	else
 		this->longest_ompl_success_seconds = std::max(this->longest_ompl_success_seconds, ompl_try_seconds);
+	moveit::core::RobotState path_state(*this->state);
 	return this->shortcutPath(path_state, ompl_path);
 }
 
@@ -2287,6 +2311,7 @@ void Optimizer::logReachTimes(const std::string& outcome)
 		return;
 	this->has_logged_reach_times = true;
 	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d, clearance pushes %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load(), this->num_clearance_pushes.load());
+	RCLCPP_INFO(this->node->get_logger(), "IK solves ended by: start pose %d, fallback pose %d, random start %d, closest IK %d, unsolved %d", this->num_solved_by_start_pose.load(), this->num_solved_by_fallback_pose.load(), this->num_solved_by_random_start.load(), this->num_solved_by_closest_ik.load(), this->num_left_unsolved.load());
 }
 
 void Optimizer::dropGuessedEdges()
@@ -2300,6 +2325,32 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 {
 	// Places the object and caches every followable edge's path.
 	this->getReconfigurationEdges(placement_ik, order);
+	// A tour with misses is temporary: guess its detours instead of running OMPL.
+	const bool was_guessing = this->is_guessing_detours;
+	const bool is_temporary_tour = this->settings.method_switches.use_tour_before_reached && !this->isAllReached(placement_ik);
+	if (is_temporary_tour && this->settings.tour_settings.detour_guess_factor > 0.0)
+		this->is_guessing_detours = true;
+	// Real tours must not reuse guessed paths.
+	if (!this->is_guessing_detours)
+		this->dropGuessedEdges();
+	// Local detours of different edges are independent, so trace them in parallel.
+	const std::chrono::steady_clock::time_point local_timer_start = std::chrono::steady_clock::now();
+	std::vector<std::pair<Joints, Joints>> uncached_keys;
+	for (size_t tour_position = 1; tour_position < order.size(); ++tour_position)
+	{
+		const std::pair<Joints, Joints> cache_key(placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints);
+		if (this->edge_path_cache.count(cache_key) == 0)
+			uncached_keys.push_back(cache_key);
+	}
+	std::vector<std::vector<Joints>> local_paths(uncached_keys.size());
+	this->runInParallel(uncached_keys.size(), [&](moveit::core::RobotState& thread_state, size_t key_index)
+	{
+		local_paths[key_index] = this->traceDetourWithoutPlanner(thread_state, uncached_keys[key_index].first, uncached_keys[key_index].second);
+	});
+	for (size_t key_index = 0; key_index < uncached_keys.size(); ++key_index)
+		if (!local_paths[key_index].empty())
+			this->edge_path_cache.emplace(uncached_keys[key_index], local_paths[key_index]);
+	this->detour_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - local_timer_start).count();
 	std::vector<std::vector<Joints>> edge_paths;
 	for (size_t tour_position = 1; tour_position < order.size(); ++tour_position)
 	{
@@ -2313,6 +2364,7 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 		}
 		edge_paths.push_back(cached->second);
 	}
+	this->is_guessing_detours = was_guessing;
 	return edge_paths;
 }
 
