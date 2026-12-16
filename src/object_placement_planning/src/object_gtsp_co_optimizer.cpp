@@ -261,10 +261,16 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool moved = false;
 	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
-	if (!this->isAllReached(solution.placement_ik))
+	const bool is_reach_combined_with_kme = switches.use_combine_reach_and_kme && switches.use_kme;
+	if (!is_reach_combined_with_kme && !this->isAllReached(solution.placement_ik))
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
 	if (switches.use_kme && !this->isAllReached(solution.placement_ik))
-		moved = this->expandMarginsOfMisses(solution, this->settings.step_sizes.initial_step, kept_reach_direction, iteration) || moved;
+	{
+		Eigen::Vector3d combined_reach_direction = Eigen::Vector3d::Zero();
+		if (is_reach_combined_with_kme)
+			combined_reach_direction = this->computeMoveTowardMisses(solution.placement_ik).normalized();
+		moved = this->expandMarginsOfMisses(solution, this->settings.step_sizes.initial_step, kept_reach_direction, combined_reach_direction, iteration) || moved;
+	}
 	// Reach and KME change IK only; the tour is scored once here.
 	if (moved)
 	{
@@ -317,7 +323,7 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 }
 
 // KME on misses: kept if misses gain reach or margin, losing few.
-bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration)
+bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, const Eigen::Vector3d& combined_reach_direction, int iteration)
 {
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
 	if (missed_viewpoints.empty())
@@ -345,7 +351,8 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	{
 		bool reached_viewpoint_margins_protected = false;
 		const std::chrono::steady_clock::time_point kme_start = std::chrono::steady_clock::now();
-		Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
+		const Eigen::Vector3d kme_direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
+		Eigen::Vector3d direction = this->trimAgainstLastKeptMove((kme_direction + combined_reach_direction).normalized());
 		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - kme_start).count();
 		if (direction.isZero())
 			return false;
@@ -377,7 +384,12 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
 		const bool loss_allowed = static_cast<double>(num_lost) <= this->settings.cost_weights.allowed_reach_loss * static_cast<double>(solution.placement_ik.num_reached);
-		const bool kept = loss_allowed && (all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3);
+		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
+		bool has_more_room = smooth_minimum_after > smooth_minimum_before + 1e-3;
+		// A combined move must not reach fewer overall.
+		if (!combined_reach_direction.isZero())
+			has_more_room = has_more_room && all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached;
+		const bool kept = loss_allowed && (reaches_more || has_more_room);
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  smooth minimum margin %.2f -> %.2f floors  reached viewpoint margins protected: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), smooth_minimum_before, smooth_minimum_after, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;

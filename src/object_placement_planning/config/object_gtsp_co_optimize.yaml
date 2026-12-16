@@ -91,6 +91,7 @@
     co_room_before_reached: false         # true: the reconfiguration room step also runs while viewpoints are missed
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
     co_reach_frees_broken_edges: false    # true: the reach step also frees the broken edges between reached viewpoints
+    co_combine_reach_and_kme: false       # true: one object move along reach plus KME directions
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this

@@ -106,6 +106,7 @@ struct MethodSwitches
 	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_reach_frees_broken_edges = false;  // the reach step also frees the broken edges between reached viewpoints
+	bool use_combine_reach_and_kme = false;  // one move along reach plus KME directions
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
@@ -202,7 +203,7 @@ private:
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
+	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, const Eigen::Vector3d& combined_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);

@@ -159,13 +159,29 @@ public:
 		}
 		do
 		{
+			double saved_total_length = 0.0;
+			double moveit_total_length = 0.0;
+			int num_moveit_stops = 0;
 			for (size_t edge_index = 0; edge_index + 1 < tour_poses.size() && rclcpp::ok(); ++edge_index)
 			{
 				if (!selected_edges.empty() && selected_edges.count(edge_index) == 0)
 					continue;
 				if (is_replaying_moveit)
 				{
-					this->ReplayMoveItEdge(edge_index, tour_poses[edge_index], tour_poses[edge_index + 1], max_move_per_step, max_turn_per_step, max_joint_jump, pause_seconds);
+					const robot_trajectory::RobotTrajectoryPtr saved_trajectory = MakeTimedTrajectory(this->model, this->group_name, edge_paths[edge_index]);
+					double saved_length = 0.0;
+					if (saved_trajectory)
+						saved_length = GetPathLength(saved_trajectory);
+					const robot_trajectory::RobotTrajectoryPtr moveit_trajectory = this->ReplayMoveItEdge(edge_index, tour_poses[edge_index], tour_poses[edge_index + 1], max_move_per_step, max_turn_per_step, max_joint_jump, saved_length, pause_seconds);
+					saved_total_length += saved_length;
+					// Where MoveIt stops short, the run's detour counts.
+					if (moveit_trajectory)
+						moveit_total_length += GetPathLength(moveit_trajectory);
+					else
+					{
+						moveit_total_length += saved_length;
+						++num_moveit_stops;
+					}
 					continue;
 				}
 				const bool used_ompl = result["edge_used_ompl"][static_cast<Json::ArrayIndex>(edge_index)].asBool();
@@ -195,6 +211,8 @@ public:
 					this->HoldPose(tour_poses[edge_index + 1], pause_seconds);
 				}
 			}
+			if (is_replaying_moveit)
+				RCLCPP_INFO(this->get_logger(), "total joint path: saved %.2f rad, MoveIt %.2f rad (%d edges MoveIt cannot follow use the saved path)", saved_total_length, moveit_total_length, num_moveit_stops);
 		} while (is_looping && rclcpp::ok());
 		RCLCPP_INFO(this->get_logger(), "Done. Holding the last pose until Ctrl-C.");
 		while (!is_execute_mode && rclcpp::ok())
@@ -212,7 +230,8 @@ private:
 	}
 
 	// MoveIt follows the camera line from the saved pose, as its count does.
-	void ReplayMoveItEdge(size_t edge_index, const Joints& from, const Joints& to, double max_move_per_step, double max_turn_per_step, double max_joint_jump, double pause_seconds)
+	// Returns MoveIt's trajectory, or null if it stops short of the line's end.
+	robot_trajectory::RobotTrajectoryPtr ReplayMoveItEdge(size_t edge_index, const Joints& from, const Joints& to, double max_move_per_step, double max_turn_per_step, double max_joint_jump, double saved_length, double pause_seconds)
 	{
 		moveit::core::RobotState state(this->model);
 		state.setToDefaultValues();
@@ -238,18 +257,21 @@ private:
 			path.push_back(joints);
 		}
 		const bool is_followed = followed_share >= 1.0 - 1e-6;
-		if (is_followed)
-			RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt follows the line", edge_index, edge_index, edge_index + 1);
-		else
-			RCLCPP_WARN(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt stops at %.0f%% of the line", edge_index, edge_index, edge_index + 1, 100.0 * followed_share);
-		this->HoldPose(from, 0.2);
 		const robot_trajectory::RobotTrajectoryPtr trajectory = MakeTimedTrajectory(this->model, this->group_name, path);
+		if (is_followed && trajectory)
+			RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt follows the line, joint path %.2f rad (saved %.2f rad)", edge_index, edge_index, edge_index + 1, GetPathLength(trajectory), saved_length);
+		else
+			RCLCPP_WARN(this->get_logger(), "edge %zu (pose %zu -> %zu): MoveIt stops at %.0f%% of the line (saved %.2f rad)", edge_index, edge_index, edge_index + 1, 100.0 * followed_share, saved_length);
+		this->HoldPose(from, 0.2);
 		if (trajectory)
 			this->AnimateTrajectory(trajectory);
 		if (path.empty())
 			this->HoldPose(from, pause_seconds);
 		else
 			this->HoldPose(path.back(), pause_seconds);
+		if (is_followed)
+			return trajectory;
+		return nullptr;
 	}
 
 	// Publishes the trajectory's state every 20 ms in real time.
