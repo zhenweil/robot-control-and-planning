@@ -1865,7 +1865,22 @@ bool Optimizer::followStraightCameraPath(moveit::core::RobotState& state, const 
 // Text is why it broke (empty: followed); the path ends there.
 std::pair<std::string, std::vector<Joints>> Optimizer::traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
-	return this->traceCameraPath(state, from_pose, this->getCameraPose(state, to_pose));
+	return this->traceCameraPath(state, this->wrapLastJointToHalfTurn(from_pose), this->getCameraPose(state, to_pose));
+}
+
+// Camera-only last joint: a full turn keeps it inside +-180 deg, same camera pose.
+Joints Optimizer::wrapLastJointToHalfTurn(const Joints& pose) const
+{
+	const size_t last_joint_index = this->group->getActiveJointModels().size() - 1;
+	const double full_turn = 2.0 * M_PI;
+	const moveit::core::VariableBounds& bounds = this->getJointBounds(last_joint_index);
+	if (pose.size() <= last_joint_index || (bounds.position_bounded_ && bounds.max_position_ - bounds.min_position_ < full_turn))
+		return pose;
+	Joints wrapped_pose = pose;
+	const double wrapped_value = pose[last_joint_index] - std::round(pose[last_joint_index] / full_turn) * full_turn;
+	if (!bounds.position_bounded_ || (wrapped_value >= bounds.min_position_ && wrapped_value <= bounds.max_position_))
+		wrapped_pose[last_joint_index] = wrapped_value;
+	return wrapped_pose;
 }
 
 Eigen::Isometry3d Optimizer::getCameraPose(moveit::core::RobotState& state, const Joints& pose) const
@@ -2014,11 +2029,13 @@ bool Optimizer::isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) 
 // Empty if no joint jumps or passes its limit.
 std::string Optimizer::describeBadJointStep(const Joints& before, const Joints& after) const
 {
+	const size_t last_joint_index = this->group->getActiveJointModels().size() - 1;
 	for (size_t joint_index = 0; joint_index < after.size(); ++joint_index)
 	{
 		const std::string joint_name = this->group->getActiveJointModels()[joint_index]->getName();
 		const double jump_deg = std::abs(after[joint_index] - before[joint_index]) / radians_per_degree;
-		if (jump_deg > this->settings.tour_settings.path_check_max_joint_jump_deg)
+		// The last joint only spins the camera: its jumps are not breaks.
+		if (joint_index != last_joint_index && jump_deg > this->settings.tour_settings.path_check_max_joint_jump_deg)
 			return joint_name + " jumps " + std::to_string(static_cast<int>(jump_deg)) + " deg";
 		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
 		if (bounds.position_bounded_ && (after[joint_index] < bounds.min_position_ || after[joint_index] > bounds.max_position_))
