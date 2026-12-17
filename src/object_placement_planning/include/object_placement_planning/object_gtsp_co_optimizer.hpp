@@ -106,7 +106,6 @@ struct MethodSwitches
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_room_tries_when_tight = false;  // the reconfiguration room step tries a move even if reached margins block it
 	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
-	bool use_reach_rejects_new_breaks = false;  // a KME move for misses must not add breaks
 	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_reach_frees_broken_edges = false;  // the reach step also frees the broken edges between reached viewpoints
@@ -210,7 +209,7 @@ private:
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
 	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
-	bool addsBreaks(const TourSolution& solution, const PlacementIkSolutions& placement_ik_after_move);
+	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);

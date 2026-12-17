@@ -376,8 +376,8 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
-		const bool loss_allowed = static_cast<double>(num_lost) <= this->settings.cost_weights.allowed_reach_loss * static_cast<double>(solution.placement_ik.num_reached);
-		const bool kept = loss_allowed && (all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3) && !this->addsBreaks(solution, all_viewpoint_ik_after_move);
+		const bool has_gain = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3;
+		const bool kept = this->isKmeMoveKept(solution, all_viewpoint_ik_after_move, solution.order, false, has_gain);
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  smooth minimum margin %.2f -> %.2f floors  reached viewpoint margins protected: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), smooth_minimum_before, smooth_minimum_after, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -388,7 +388,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	return false;
 }
 
-// KME on reconfigurations: none lost, and fewer broken lines or farther along them.
+// KME on reconfigurations: same keep rule; gain is fewer broken lines or farther along them.
 bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iteration)
 {
 	double object_step_size = this->settings.step_sizes.initial_step;
@@ -412,9 +412,7 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		auto is_move_kept = [&]()
 		{
 			progress_after = this->computeBrokenLineProgress(tour_after_move);
-			const bool is_fewer_reconfigurations = tour_after_move.num_reconfigurations < solution.num_reconfigurations;
-			const bool is_farther_along_lines = tour_after_move.num_reconfigurations == solution.num_reconfigurations && progress_after > progress_before + 1e-9;
-			return tour_after_move.placement_ik.num_reached == solution.placement_ik.num_reached && (is_fewer_reconfigurations || is_farther_along_lines);
+			return this->isKmeMoveKept(solution, tour_after_move.placement_ik, tour_after_move.order, true, progress_after > progress_before + 1e-9);
 		};
 		bool kept = is_move_kept();
 		const bool has_guesses = !this->guessed_edges.empty() && (!this->settings.method_switches.use_tour_before_reached || this->isAllReached(tour_after_move.placement_ik));
@@ -435,39 +433,46 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 	return false;
 }
 
-// Whether a move breaks more tour edges between viewpoints reached before and after it.
-bool Optimizer::addsBreaks(const TourSolution& solution, const PlacementIkSolutions& placement_ik_after_move)
+// Keep rule of both KME steps: few viewpoints lost, no new breaks, and some gain.
+bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain)
 {
-	if (!this->settings.method_switches.use_reach_rejects_new_breaks || solution.order.empty())
+	int num_lost = 0;
+	for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
+		num_lost += before.placement_ik.is_reached[viewpoint_index] && !placement_ik_after.is_reached[viewpoint_index] ? 1 : 0;
+	if (static_cast<double>(num_lost) > this->settings.cost_weights.allowed_reach_loss * static_cast<double>(before.placement_ik.num_reached))
 		return false;
-	auto count_breaks = [&](const PlacementIkSolutions& placement_ik)
+	// Breaks between viewpoints reached both before and after the move.
+	auto count_breaks = [&](const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 	{
 		int num_breaks = 0;
-		for (size_t tour_position : this->getReconfigurationEdges(placement_ik, solution.order))
+		for (size_t tour_position : this->getReconfigurationEdges(placement_ik, order))
 		{
-			const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
-			const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-			const bool was_reached = solution.placement_ik.is_reached[from_viewpoint] && solution.placement_ik.is_reached[to_viewpoint];
-			num_breaks += was_reached && placement_ik_after_move.is_reached[from_viewpoint] && placement_ik_after_move.is_reached[to_viewpoint] ? 1 : 0;
+			const size_t from_viewpoint = static_cast<size_t>(order[tour_position - 1]);
+			const size_t to_viewpoint = static_cast<size_t>(order[tour_position]);
+			const bool is_kept_edge = before.placement_ik.is_reached[from_viewpoint] && before.placement_ik.is_reached[to_viewpoint] && placement_ik_after.is_reached[from_viewpoint] && placement_ik_after.is_reached[to_viewpoint];
+			num_breaks += is_kept_edge ? 1 : 0;
 		}
 		return num_breaks;
 	};
-	const int num_breaks_before = count_breaks(solution.placement_ik);
-	// Keep this position's cached paths: checking a trial position would clear them.
+	const int num_breaks_before = count_breaks(before.placement_ik, before.order);
+	// Keep the cached paths: checking another position would clear them.
 	const auto straight_paths = this->straight_path_cache;
 	const auto edge_paths = this->edge_path_cache;
 	const Eigen::Vector3d cache_position = this->straight_path_cache_position;
-	// Follow the lines first, as tour scoring does, so poses compare like with like.
-	PlacementIkSolutions followed_ik = this->unwrapFullTurnsAlongTour(placement_ik_after_move, solution.order);
-	this->followTourAlongStraightCameraPaths(followed_ik, solution.order);
-	const int num_breaks_after = count_breaks(followed_ik);
+	PlacementIkSolutions followed_ik = placement_ik_after;
+	if (!is_followed)
+	{
+		followed_ik = this->unwrapFullTurnsAlongTour(followed_ik, order_after);
+		this->followTourAlongStraightCameraPaths(followed_ik, order_after);
+	}
+	const int num_breaks_after = count_breaks(followed_ik, order_after);
 	this->straight_path_cache = straight_paths;
 	this->edge_path_cache = edge_paths;
 	this->straight_path_cache_position = cache_position;
-	this->placeObjectAt(solution.placement_ik.object_position);
+	this->placeObjectAt(before.placement_ik.object_position);
 	if (num_breaks_after > num_breaks_before)
 		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
-	return num_breaks_after > num_breaks_before;
+	return num_breaks_after <= num_breaks_before && (has_gain || num_breaks_after < num_breaks_before);
 }
 
 // Move (share of the step) freeing the broken lines, keeping reached viewpoints.
