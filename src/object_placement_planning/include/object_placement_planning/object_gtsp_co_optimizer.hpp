@@ -264,7 +264,6 @@ private:
 	double computePathCost(const std::vector<Joints>& path) const;
 	void dropGuessedEdges();
 	void logReachTimes(const std::string& outcome);
-	Joints wrapLastJointToHalfTurn(const Joints& pose) const;
 	std::pair<std::string, std::vector<Joints>> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
 	Eigen::Isometry3d getCameraPose(moveit::core::RobotState& state, const Joints& pose) const;
