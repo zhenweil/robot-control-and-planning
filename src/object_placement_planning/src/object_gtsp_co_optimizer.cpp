@@ -384,7 +384,7 @@ bool Optimizer::expandMargins(TourSolution& solution, double object_step_size, c
 	return false;
 }
 
-// KME keep rule: few viewpoints lost, no new breaks (retried with extra IK poses), and more reached or more room.
+// KME keep rule: few viewpoints lost, no new breaks, and more reached or more room.
 bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain)
 {
 	int num_lost = 0;
@@ -421,18 +421,9 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	this->edge_path_cache = edge_paths;
 	this->straight_path_cache_position = cache_position;
 	this->placeObjectAt(before.placement_ik.object_position);
-	if (num_breaks_after <= num_breaks_before || !has_gain || order_after.empty())
-		return num_breaks_after <= num_breaks_before && has_gain;
-	// One IK pose per viewpoint added breaks: retry with the tour solve's extra IK poses, which also picks poses and order.
-	const TourSolution tour_after = this->improveTourForPlacement(placement_ik_after, order_after);
-	const int num_breaks_tour = count_breaks(tour_after.placement_ik, tour_after.order);
-	const bool is_kept = tour_after.placement_ik.num_reached >= placement_ik_after.num_reached && num_breaks_tour <= num_breaks_before;
-	this->straight_path_cache = straight_paths;
-	this->edge_path_cache = edge_paths;
-	this->straight_path_cache_position = cache_position;
-	this->placeObjectAt(before.placement_ik.object_position);
-	RCLCPP_INFO(this->node->get_logger(), "move adds breaks with one IK pose per viewpoint, %d vs %d; with the tour solve's extra IK poses %d: %s", num_breaks_after, num_breaks_before, num_breaks_tour, is_kept ? "kept" : "rejected");
-	return is_kept;
+	if (num_breaks_after > num_breaks_before)
+		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
+	return num_breaks_after <= num_breaks_before && has_gain;
 }
 
 // Pose slides along self-motion, with the object held still.
