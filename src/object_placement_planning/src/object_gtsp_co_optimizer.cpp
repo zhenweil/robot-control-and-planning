@@ -384,7 +384,7 @@ bool Optimizer::expandMargins(TourSolution& solution, double object_step_size, c
 	return false;
 }
 
-// KME keep rule: few viewpoints lost, no new breaks, and more reached or more room.
+// KME keep rule: few viewpoints lost; more reached, or more room with no new breaks.
 bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain)
 {
 	int num_lost = 0;
@@ -392,6 +392,9 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 		num_lost += before.placement_ik.is_reached[viewpoint_index] && !placement_ik_after.is_reached[viewpoint_index] ? 1 : 0;
 	if (static_cast<double>(num_lost) > this->settings.cost_weights.allowed_reach_loss * static_cast<double>(before.placement_ik.num_reached))
 		return false;
+	// Reaching more comes first: no break check.
+	if (placement_ik_after.num_reached > before.placement_ik.num_reached)
+		return true;
 	// Breaks between viewpoints reached both before and after the move.
 	auto count_breaks = [&](const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 	{
