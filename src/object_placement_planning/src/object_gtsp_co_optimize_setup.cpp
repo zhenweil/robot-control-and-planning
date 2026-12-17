@@ -76,10 +76,8 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", false);
 	switches.use_room_frees_jumps = GetParameter<bool>(node, "co_room_frees_jumps", false);
 	switches.use_jump_turn_margin = GetParameter<bool>(node, "co_jump_turn_margin", false);
-	switches.use_room_tries_when_tight = GetParameter<bool>(node, "co_room_tries_when_tight", false);
-	switches.use_tour_before_reached = GetParameter<bool>(node, "co_tour_before_reached", false);
+	switches.solve_gtsp_before_reached = GetParameter<bool>(node, "co_tour_before_reached", false);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
-	switches.use_reconfiguration_slide = GetParameter<bool>(node, "co_reconfiguration_slide", false);
 	return switches;
 }
 

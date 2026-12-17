@@ -104,11 +104,9 @@ struct MethodSwitches
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_reconfiguration_slide = false;  // 7-DOF: the object-moving step also swings the elbow at the ends of reconfiguration edges
 	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
-	bool use_room_tries_when_tight = false;  // the reconfiguration room step tries a move even if reached margins block it
-	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
+	bool solve_gtsp_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
@@ -211,7 +209,6 @@ private:
 	bool expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
-	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position
