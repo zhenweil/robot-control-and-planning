@@ -109,9 +109,7 @@ struct MethodSwitches
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_room_tries_when_tight = false;  // the reconfiguration room step tries a move even if reached margins block it
 	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
-	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
-	bool use_reach_frees_broken_edges = false;  // the reach step also frees the broken edges between reached viewpoints
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
@@ -210,8 +208,7 @@ private:
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
-	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
+	bool expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
@@ -235,7 +232,6 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch = false);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple);
 	void logJump(size_t to_viewpoint, const std::string& break_reason, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path);
 	// Viewpoint, arm pose before a jump, and the camera pose of the next step.
 	using JumpStep = std::tuple<size_t, Joints, Eigen::Isometry3d>;
@@ -246,8 +242,6 @@ private:
 	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
 	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
 	std::vector<room_margins::Margin> getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple);
-	Eigen::Vector3d computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size);
-	double computeBrokenLineProgress(const TourSolution& solution);
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
@@ -337,7 +331,7 @@ private:
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
 	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it
-	TourSolution best_scored_solution;  // best state before KME on reconfigurations, which can lose viewpoints
+	TourSolution best_scored_solution;  // state a reach move completed, before KME can lose viewpoints
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent

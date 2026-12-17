@@ -240,10 +240,10 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	}
 	if (best_iteration != last_iteration)
 		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
-	// KME on reconfigurations can lose viewpoints, so the best may come before it within an iteration.
+	// KME can lose viewpoints, so the best may be the state the reach move completed within an iteration.
 	if (HasMoreReachedOrLowerCost(this->best_scored_solution, best_solution))
 	{
-		RCLCPP_INFO(this->node->get_logger(), "best of the descent came before KME on reconfigurations: reached %d vs %d at the end of iterations", this->best_scored_solution.placement_ik.num_reached, best_solution.placement_ik.num_reached);
+		RCLCPP_INFO(this->node->get_logger(), "best of the descent was the state a reach move completed: reached %d vs %d at the end of iterations", this->best_scored_solution.placement_ik.num_reached, best_solution.placement_ik.num_reached);
 		best_solution = this->best_scored_solution;
 	}
 	this->logTourSolution("end", best_solution);
@@ -262,8 +262,15 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
 	if (!this->isAllReached(solution.placement_ik))
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
-	if (switches.use_kme && !this->isAllReached(solution.placement_ik))
-		moved = this->expandMarginsOfMisses(solution, this->settings.step_sizes.initial_step, kept_reach_direction, iteration) || moved;
+	// KME may lose viewpoints, so the state the reach move just completed is scored and kept.
+	if (moved && this->isAllReached(solution.placement_ik))
+	{
+		const TourSolution reached_state = this->improveTourForPlacement(solution.placement_ik, solution.order);
+		if (HasMoreReachedOrLowerCost(reached_state, this->best_scored_solution))
+			this->best_scored_solution = reached_state;
+	}
+	if (switches.use_kme)
+		moved = this->expandMargins(solution, this->settings.step_sizes.initial_step, kept_reach_direction, iteration) || moved;
 	// Reach and KME change IK only; the tour is scored once here.
 	if (moved)
 	{
@@ -277,11 +284,6 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		}
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
-	// KME on reconfigurations may lose viewpoints, so the state before it may be the best.
-	if (HasMoreReachedOrLowerCost(solution, this->best_scored_solution))
-		this->best_scored_solution = solution;
-	if (switches.use_kme && !switches.freeze_object_when_reached && (switches.use_room_before_reached || this->isAllReached(solution.placement_ik)) && solution.num_reconfigurations > 0)
-		moved = this->expandMarginsOfReconfigurations(solution, iteration) || moved;
 	if (switches.use_reconfiguration_slide && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations + solution.num_blocked_edges > 0)
 		moved = this->runReconfigurationSlideStep(solution, iteration) || moved;
 	return moved;
@@ -318,30 +320,28 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 	return false;
 }
 
-// KME on misses: kept if misses gain reach or margin, losing few.
-bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration)
+// KME: frees missed viewpoints and broken lines in one move, before and after all are reached.
+bool Optimizer::expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration)
 {
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
-	if (missed_viewpoints.empty())
-		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
 	std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
 	// The broken edges between reached viewpoints are freed in the same move.
 	std::vector<std::pair<size_t, Joints>> break_poses;
-	if (this->settings.method_switches.use_reach_frees_broken_edges)
-	{
-		break_poses = this->getBreakPosesOfReconfigurations(solution);
-		const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
-		margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
-	}
+	break_poses = this->getBreakPosesOfReconfigurations(solution);
+	const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
+	margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
 	std::vector<JumpStep> jump_steps;
-	if (this->settings.method_switches.use_reach_frees_broken_edges && this->settings.method_switches.use_jump_turn_margin)
+	if (this->settings.method_switches.use_jump_turn_margin)
 	{
 		jump_steps = this->getJumpStepsOfReconfigurations(solution);
 		const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(jump_steps, Eigen::Vector3d::Zero());
 		margins_before.insert(margins_before.end(), jump_margins.begin(), jump_margins.end());
 	}
 	this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
+	// Nothing missed and nothing broken: nothing to free.
+	if (margins_before.empty())
+		return false;
 	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
 	{
@@ -366,11 +366,8 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::chrono::steady_clock::time_point after_start = std::chrono::steady_clock::now();
 		std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
-		if (this->settings.method_switches.use_reach_frees_broken_edges)
-		{
-			const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_step_size * direction, miss_blocking_multiple);
-			margins_after.insert(margins_after.end(), carried_break_margins.begin(), carried_break_margins.end());
-		}
+		const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_step_size * direction, miss_blocking_multiple);
+		margins_after.insert(margins_after.end(), carried_break_margins.begin(), carried_break_margins.end());
 		const std::vector<room_margins::Margin> carried_jump_margins = this->getMarginsOfJumpSteps(jump_steps, object_step_size * direction);
 		margins_after.insert(margins_after.end(), carried_jump_margins.begin(), carried_jump_margins.end());
 		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
@@ -390,52 +387,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	return false;
 }
 
-// KME on reconfigurations: same keep rule; gain is fewer broken lines or farther along them.
-bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iteration)
-{
-	double object_step_size = this->settings.step_sizes.initial_step;
-	const std::vector<room_margins::Margin> margins = this->getMarginsOfReconfigurations(solution, miss_blocking_multiple);
-	this->logReconfigurationBreaks(solution, iteration);
-	const double progress_before = this->computeBrokenLineProgress(solution);
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
-	{
-		const Eigen::Vector3d move_share = this->computeReconfigurationMove(solution.placement_ik, margins, object_step_size);
-		if (move_share.isZero())
-		{
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m skipped, no move keeps the reached viewpoints (%zu margins to free)", iteration, object_step_size, margins.size());
-			continue;
-		}
-		const Eigen::Vector3d object_move = object_step_size * move_share;
-		// New IK starts from the carried poses; the old poses are the fallback.
-		this->is_guessing_detours = this->settings.tour_settings.detour_guess_factor > 0.0;
-		TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_move, this->carryPoses(solution.placement_ik, object_move), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
-		this->is_guessing_detours = false;
-		double progress_after = 0.0;
-		auto is_move_kept = [&]()
-		{
-			progress_after = this->computeBrokenLineProgress(tour_after_move);
-			return this->isKmeMoveKept(solution, tour_after_move.placement_ik, tour_after_move.order, true, progress_after > progress_before + 1e-9);
-		};
-		bool kept = is_move_kept();
-		const bool has_guesses = !this->guessed_edges.empty() && (!this->settings.method_switches.use_tour_before_reached || this->isAllReached(tour_after_move.placement_ik));
-		this->dropGuessedEdges();
-		// A move that passes on guesses must also pass on real paths.
-		if (kept && has_guesses)
-		{
-			tour_after_move = this->improveTourForPlacement(tour_after_move.placement_ik, tour_after_move.order);
-			kept = is_move_kept();
-		}
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d reconfiguration room: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  reconfigurations %d vs %d  line progress %.2f -> %.2f%s", iteration, object_move.norm(), tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.num_reconfigurations, solution.num_reconfigurations, progress_before, progress_after, kept ? "  <-- kept" : "");
-		if (!kept)
-			continue;
-		solution = tour_after_move;
-		this->recordObjectMove(solution, move_share);
-		return true;
-	}
-	return false;
-}
-
-// Keep rule of both KME steps: few viewpoints lost, no new breaks, and some gain.
+// KME keep rule: few viewpoints lost, no new breaks, and more reached or more room.
 bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain)
 {
 	int num_lost = 0;
@@ -474,48 +426,7 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	this->placeObjectAt(before.placement_ik.object_position);
 	if (num_breaks_after > num_breaks_before)
 		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
-	return num_breaks_after <= num_breaks_before && (has_gain || num_breaks_after < num_breaks_before);
-}
-
-// Move (share of the step) freeing the broken lines, keeping reached viewpoints.
-Eigen::Vector3d Optimizer::computeReconfigurationMove(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size)
-{
-	if (margins.empty())
-		return Eigen::Vector3d::Zero();
-	std::vector<room_margins::Margin> kept_margins = this->getMarginsOfViewpoints(placement_ik, this->getReachedViewpointIndices(placement_ik), reached_blocking_multiple);
-	// No reversal of the last kept move, held like a margin; not once all are reached.
-	if (this->settings.method_switches.use_no_reversal && !this->last_kept_move_direction.isZero() && placement_ik.num_reached < static_cast<int>(this->viewpoints.size()))
-	{
-		room_margins::Margin no_reversal;
-		no_reversal.floor = 1e-3;
-		no_reversal.slope = this->last_kept_move_direction;
-		kept_margins.push_back(no_reversal);
-	}
-	const Eigen::Vector3d move_share = room_margins::MostRoomMove(margins, object_step_size, kept_margins) / object_step_size;
-	if (move_share.norm() >= smallest_move_share)
-		return move_share;
-	// No move protects the reached viewpoints; try one anyway, the IK check decides.
-	if (this->settings.method_switches.use_room_tries_when_tight)
-		return room_margins::MostRoomDirection(margins, object_step_size);
-	return Eigen::Vector3d::Zero();
-}
-
-// Sum over broken camera lines of the share followed before breaking.
-double Optimizer::computeBrokenLineProgress(const TourSolution& solution)
-{
-	double progress = 0.0;
-	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
-	{
-		const Joints& from_pose = solution.placement_ik.ik_solutions[static_cast<size_t>(solution.order[tour_position - 1])].joints;
-		const Joints& to_pose = solution.placement_ik.ik_solutions[static_cast<size_t>(solution.order[tour_position])].joints;
-		moveit::core::RobotState path_state(*this->state);
-		const Eigen::Isometry3d from_camera = this->getCameraPose(path_state, from_pose);
-		const Eigen::Isometry3d to_camera = this->getCameraPose(path_state, to_pose);
-		const int num_steps = this->computeNumCameraSteps((to_camera.translation() - from_camera.translation()).norm(), Eigen::Quaterniond(from_camera.rotation()).angularDistance(Eigen::Quaterniond(to_camera.rotation())));
-		const std::vector<Joints> path = this->traceStraightCameraPath(path_state, from_pose, to_pose).second;
-		progress += static_cast<double>(path.size() - 1) / static_cast<double>(num_steps);
-	}
-	return progress;
+	return num_breaks_after <= num_breaks_before && has_gain;
 }
 
 // Pose slides along self-motion, with the object held still.
@@ -1222,17 +1133,6 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfCarriedBreakPoses(const
 		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(*this->state, viewpoint_index, carried_pose, blocking_multiple, 1.0, this->settings.method_switches.use_room_frees_jumps);
 		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
 	}
-	return margins;
-}
-
-// What moving the object can free on broken camera lines.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfReconfigurations(const TourSolution& solution, double blocking_multiple)
-{
-	std::vector<room_margins::Margin> margins = this->getMarginsOfBreakPoses(this->getBreakPosesOfReconfigurations(solution), blocking_multiple);
-	if (!this->settings.method_switches.use_jump_turn_margin)
-		return margins;
-	const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(this->getJumpStepsOfReconfigurations(solution), Eigen::Vector3d::Zero());
-	margins.insert(margins.end(), jump_margins.begin(), jump_margins.end());
 	return margins;
 }
 
