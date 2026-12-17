@@ -184,13 +184,6 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	this->last_kept_move_direction = Eigen::Vector3d::Zero();
 	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
 	this->logTourSolution("start", solution);
-	// The descent returns its best solution (most reached, then lowest cost), not the last one.
-	const auto is_better = [](const TourSolution& candidate, const TourSolution& incumbent)
-	{
-		if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
-			return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
-		return candidate.total_cost < incumbent.total_cost - 1e-9;
-	};
 	TourSolution best_solution = solution;
 	int best_iteration = 0;
 	int last_iteration = 0;
@@ -217,7 +210,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
 		if (switches.use_cpd && !object_frozen && (switches.use_cpd_before_reached || this->isAllReached(solution.placement_ik)))
 			any_step_kept = this->runCpdStep(solution, iteration) || any_step_kept;
-		if (is_better(solution, best_solution))
+		if (HasMoreReachedOrLowerCost(solution, best_solution))
 		{
 			best_solution = solution;
 			best_iteration = iteration;
@@ -247,6 +240,12 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	}
 	if (best_iteration != last_iteration)
 		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
+	// KME on reconfigurations can lose viewpoints, so the best may come before it within an iteration.
+	if (HasMoreReachedOrLowerCost(this->best_scored_solution, best_solution))
+	{
+		RCLCPP_INFO(this->node->get_logger(), "best of the descent came before KME on reconfigurations: reached %d vs %d at the end of iterations", this->best_scored_solution.placement_ik.num_reached, best_solution.placement_ik.num_reached);
+		best_solution = this->best_scored_solution;
+	}
 	this->logTourSolution("end", best_solution);
 	if (!this->isAllReached(best_solution.placement_ik))
 		this->logReachTimes("never reached all");
@@ -278,6 +277,9 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		}
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 	}
+	// KME on reconfigurations may lose viewpoints, so the state before it may be the best.
+	if (HasMoreReachedOrLowerCost(solution, this->best_scored_solution))
+		this->best_scored_solution = solution;
 	if (switches.use_kme && !switches.freeze_object_when_reached && (switches.use_room_before_reached || this->isAllReached(solution.placement_ik)) && solution.num_reconfigurations > 0)
 		moved = this->expandMarginsOfReconfigurations(solution, iteration) || moved;
 	if (switches.use_reconfiguration_slide && this->isAllReached(solution.placement_ik) && solution.num_reconfigurations + solution.num_blocked_edges > 0)
@@ -768,6 +770,15 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 const TourSolution& Optimizer::getFewestReconfigurationsSolution() const
 {
 	return this->fewest_reconfigurations_solution;
+}
+
+bool HasMoreReachedOrLowerCost(const TourSolution& candidate, const TourSolution& incumbent)
+{
+	if (candidate.order.empty() || incumbent.order.empty())
+		return !candidate.order.empty();
+	if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
+		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
+	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent)

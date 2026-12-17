@@ -78,6 +78,9 @@ struct TourSolution
 	std::vector<char> edge_used_ompl;             // per edge: no straight camera path
 };
 
+// Most reached, then lowest cost.
+bool HasMoreReachedOrLowerCost(const TourSolution& candidate, const TourSolution& incumbent);
+
 // Most reached, fewest failed edges, fewest reconfigurations, then lowest cost.
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent);
 
@@ -334,6 +337,7 @@ private:
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
 	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it
+	TourSolution best_scored_solution;  // best state before KME on reconfigurations, which can lose viewpoints
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
