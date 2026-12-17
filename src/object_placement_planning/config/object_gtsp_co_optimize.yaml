@@ -91,7 +91,7 @@
     co_room_before_reached: false         # true: the reconfiguration room step also runs while viewpoints are missed
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
     co_reach_frees_broken_edges: false    # true: the reach step also frees the broken edges between reached viewpoints
-    co_combine_reach_and_kme: false       # true: one object move along reach plus KME directions
+    co_reach_rejects_new_breaks: false    # true: a KME move for misses must not add reconfigurations
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
@@ -100,4 +100,5 @@
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour
     co_random_restart_radius: 0.15        # m per axis: random restarts around the best spot until the budget ends (0 = off); capped to the search box
     sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_random_restart_radius
+    sgd_max_stalled_steps: 10             # SGD baseline: restart after this many steps without moving (0 = off)
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

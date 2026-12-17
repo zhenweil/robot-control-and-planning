@@ -78,6 +78,9 @@ struct TourSolution
 	std::vector<char> edge_used_ompl;             // per edge: no straight camera path
 };
 
+// Most reached, fewest failed edges, fewest reconfigurations, then lowest cost.
+bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent);
+
 // Search box and run limits.
 struct DescentLimits
 {
@@ -103,10 +106,10 @@ struct MethodSwitches
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_room_tries_when_tight = false;  // the reconfiguration room step tries a move even if reached margins block it
 	bool use_tour_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
+	bool use_reach_rejects_new_breaks = false;  // a KME move for misses must not add breaks
 	bool use_room_before_reached = false;  // the reconfiguration room step also runs while viewpoints are missed
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_reach_frees_broken_edges = false;  // the reach step also frees the broken edges between reached viewpoints
-	bool use_combine_reach_and_kme = false;  // one move along reach plus KME directions
 	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
@@ -184,6 +187,8 @@ public:
 
 	// The one descent from start (abs, clamped to the search box).
 	TourSolution runDescent(const Eigen::Vector3d& start);
+	// The fewest-reconfiguration tour scored so far; empty order before any.
+	const TourSolution& getFewestReconfigurationsSolution() const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
 	void logReconfigurationCauses(const TourSolution& solution);
 	void logDetourCauses(const TourSolution& solution);
@@ -203,8 +208,9 @@ private:
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, const Eigen::Vector3d& combined_reach_direction, int iteration);
+	bool expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool expandMarginsOfReconfigurations(TourSolution& solution, int iteration);
+	bool addsBreaks(const TourSolution& solution, const PlacementIkSolutions& placement_ik_after_move);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool runReconfigurationSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
@@ -328,6 +334,7 @@ private:
 	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
+	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent

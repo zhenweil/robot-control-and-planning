@@ -119,6 +119,7 @@ public:
 		// Adam (Kingma and Ba, 2015) on the object position; the paper tunes these with Optuna, values not published.
 		const double time_budget = this->GetParameter<double>("sgd_time_budget_sec", 300.0);
 		const int max_steps = static_cast<int>(this->GetParameter<int64_t>("sgd_max_steps", 50));	// per restart
+		const int max_stalled_steps = static_cast<int>(this->GetParameter<int64_t>("sgd_max_stalled_steps", 10));	// standstill before restarting; 0 = off
 		const int ik_attempts = static_cast<int>(this->GetParameter<int64_t>("sgd_ik_attempts", 10));	// random start poses after the seed fails
 		const double learning_rate = this->GetParameter<double>("sgd_learning_rate", 0.02);	// m
 		const double beta1 = this->GetParameter<double>("sgd_beta1", 0.9);
@@ -221,6 +222,9 @@ public:
 		std::vector<Joints> kept_refined_tour_poses;
 		std::vector<std::array<double, 4>> latest_refined_edge_details;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
 		std::vector<std::array<double, 4>> kept_refined_edge_details;
+		// Second tour kept: fewest reconfigurations among all the refinements scored.
+		object_gtsp_co_optimize::TourSolution fewest_solution;
+		std::vector<Joints> fewest_tour_poses;
 		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
@@ -232,6 +236,11 @@ public:
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, rotation, home, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
 			latest_refined_solution = solution;
+			if (object_gtsp_co_optimize::HasFewerReconfigurations(refiner.getFewestReconfigurationsSolution(), fewest_solution))
+			{
+				fewest_solution = refiner.getFewestReconfigurationsSolution();
+				fewest_tour_poses = refiner.getPosesInTourOrder(fewest_solution.placement_ik, fewest_solution.order);
+			}
 			if (solution.placement_ik.num_reached < num_viewpoint)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
@@ -265,6 +274,8 @@ public:
 			Eigen::Vector3d position = restart == 0 ? start.cwiseMax(lo).cwiseMin(hi) : restart_near_last ? SampleNear(last_position) : Eigen::Vector3d(Eigen::Vector3d(best_position + Eigen::Vector3d(restart_offset(rng), restart_offset(rng), restart_offset(rng))).cwiseMax(lo).cwiseMin(hi));
 			std::vector<Joints> seeds(viewpoints.size(), home);
 			Eigen::Vector3d first_moment = Eigen::Vector3d::Zero(), second_moment = Eigen::Vector3d::Zero();
+			int num_stalled_steps = 0;
+			int most_exact_while_stalled = 0;
 			for (int step_index = 1; step_index <= max_steps && rclcpp::ok() && GetElapsedSeconds() < time_budget; ++step_index)
 			{
 				const StepResult step = SolveClosestIk(position, seeds);
@@ -330,8 +341,15 @@ public:
 				second_moment = beta2 * second_moment + (1.0 - beta2) * gradient.cwiseProduct(gradient);
 				const Eigen::Vector3d first_unbiased = first_moment / (1.0 - std::pow(beta1, step_index));
 				const Eigen::Vector3d second_unbiased = second_moment / (1.0 - std::pow(beta2, step_index));
+				const Eigen::Vector3d previous_position = position;
 				position -= learning_rate * first_unbiased.cwiseQuotient((second_unbiased.array().sqrt() + adam_epsilon).matrix());
 				position = position.cwiseMax(lo).cwiseMin(hi);
+				// Retries at one spot can still reach more, so wait before restarting.
+				const bool is_stalled = (position - previous_position).norm() < 1e-6 && step.num_exact <= most_exact_while_stalled;
+				num_stalled_steps = is_stalled ? num_stalled_steps + 1 : 0;
+				most_exact_while_stalled = is_stalled ? most_exact_while_stalled : step.num_exact;
+				if (max_stalled_steps > 0 && num_stalled_steps >= max_stalled_steps)
+					break;
 			}
 			last_position = position;
 			++restart;
@@ -466,6 +484,41 @@ public:
 				}
 				out["edge_paths"].append(path_json);
 			}
+		}
+		if (fewest_solution.placement_ik.num_reached == num_viewpoint)
+		{
+			double fewest_planned_length = 0.0;  // rad
+			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(model, group_name, "tool0", fewest_solution.edge_paths, fewest_solution.edge_used_ompl, /*count_last_joint=*/false))
+				fewest_planned_length += edge[0] < 0.0 ? base_settings.tour_settings.failed_edge_cost : edge[0];
+			Json::Value& fewest_json = out["fewest_reconfigurations"];
+			fewest_json["reconfigurations"] = fewest_solution.num_reconfigurations;
+			fewest_json["planned_travel_deg"] = fewest_planned_length * 180.0 / M_PI;
+			fewest_json["failed_edges"] = fewest_solution.num_failed_edges;
+			fewest_json["x"] = fewest_solution.placement_ik.object_position.x();
+			fewest_json["y"] = fewest_solution.placement_ik.object_position.y();
+			fewest_json["z"] = fewest_solution.placement_ik.object_position.z();
+			for (int viewpoint : fewest_solution.order)
+				fewest_json["tour_order"].append(viewpoint);
+			for (const Joints& pose : fewest_tour_poses)
+			{
+				Json::Value joints_json(Json::arrayValue);
+				for (double value : pose)
+					joints_json.append(value);
+				fewest_json["joint_solutions"].append(joints_json);
+			}
+			for (const std::vector<Joints>& path : fewest_solution.edge_paths)
+			{
+				Json::Value path_json(Json::arrayValue);
+				for (const Joints& waypoint : path)
+				{
+					Json::Value waypoint_json(Json::arrayValue);
+					for (double value : waypoint)
+						waypoint_json.append(value);
+					path_json.append(waypoint_json);
+				}
+				fewest_json["edge_paths"].append(path_json);
+			}
+			RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", fewest_solution.num_reconfigurations, fewest_planned_length * 180.0 / M_PI);
 		}
 		std::ofstream(output_dir + "/sgd_placement_result.json") << out;
 	}

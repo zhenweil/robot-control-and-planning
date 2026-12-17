@@ -77,6 +77,7 @@ public:
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
+		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
 		// Restarts from random spots around the best one while time is left, as SGD's.
 		const double random_restart_radius = this->getParameter<double>("co_random_restart_radius", 0.0);  // m per axis; 0 = off
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
@@ -92,6 +93,8 @@ public:
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
+			if (object_gtsp_co_optimize::HasFewerReconfigurations(restart_optimizer.getFewestReconfigurationsSolution(), fewest_solution))
+				fewest_solution = restart_optimizer.getFewestReconfigurationsSolution();
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
 			RCLCPP_INFO(this->get_logger(), "random restart from abs (%.4f, %.4f, %.4f): reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
@@ -219,6 +222,42 @@ public:
 				path_json.append(waypoint_json);
 			}
 			result_json["edge_paths"].append(path_json);
+		}
+		// Second tour kept: fewest reconfigurations; the fields above are the cheapest.
+		if (fewest_solution.placement_ik.num_reached == num_viewpoints)
+		{
+			double fewest_planned_length = 0.0;  // rad
+			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(this->model, this->group_name, "tool0", fewest_solution.edge_paths, fewest_solution.edge_used_ompl, /*count_last_joint=*/false))
+				fewest_planned_length += edge[0] < 0.0 ? settings.tour_settings.failed_edge_cost : edge[0];
+			Json::Value& fewest_json = result_json["fewest_reconfigurations"];
+			fewest_json["reconfigurations"] = fewest_solution.num_reconfigurations;
+			fewest_json["planned_travel_deg"] = fewest_planned_length * degrees_per_radian;
+			fewest_json["failed_edges"] = fewest_solution.num_failed_edges;
+			fewest_json["x"] = fewest_solution.placement_ik.object_position.x();
+			fewest_json["y"] = fewest_solution.placement_ik.object_position.y();
+			fewest_json["z"] = fewest_solution.placement_ik.object_position.z();
+			for (int viewpoint : fewest_solution.order)
+				fewest_json["tour_order"].append(viewpoint);
+			for (const Joints& pose : optimizer.getPosesInTourOrder(fewest_solution.placement_ik, fewest_solution.order))
+			{
+				Json::Value joints_json(Json::arrayValue);
+				for (double value : pose)
+					joints_json.append(value);
+				fewest_json["joint_solutions"].append(joints_json);
+			}
+			for (const std::vector<Joints>& path : fewest_solution.edge_paths)
+			{
+				Json::Value path_json(Json::arrayValue);
+				for (const Joints& waypoint : path)
+				{
+					Json::Value waypoint_json(Json::arrayValue);
+					for (double value : waypoint)
+						waypoint_json.append(value);
+					path_json.append(waypoint_json);
+				}
+				fewest_json["edge_paths"].append(path_json);
+			}
+			RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", fewest_solution.num_reconfigurations, fewest_planned_length * degrees_per_radian);
 		}
 		std::filesystem::create_directories(this->output_dir);
 		std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result.json") << result_json;

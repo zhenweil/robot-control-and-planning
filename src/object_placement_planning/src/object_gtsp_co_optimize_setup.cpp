@@ -81,7 +81,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.use_room_before_reached = GetParameter<bool>(node, "co_room_before_reached", false);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
 	switches.use_reach_frees_broken_edges = GetParameter<bool>(node, "co_reach_frees_broken_edges", false);
-	switches.use_combine_reach_and_kme = GetParameter<bool>(node, "co_combine_reach_and_kme", false);
+	switches.use_reach_rejects_new_breaks = GetParameter<bool>(node, "co_reach_rejects_new_breaks", false);
 	switches.use_reconfiguration_slide = GetParameter<bool>(node, "co_reconfiguration_slide", false);
 	return switches;
 }

@@ -261,16 +261,10 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	const MethodSwitches& switches = this->settings.method_switches;
 	bool moved = false;
 	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
-	const bool is_reach_combined_with_kme = switches.use_combine_reach_and_kme && switches.use_kme;
-	if (!is_reach_combined_with_kme && !this->isAllReached(solution.placement_ik))
+	if (!this->isAllReached(solution.placement_ik))
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
 	if (switches.use_kme && !this->isAllReached(solution.placement_ik))
-	{
-		Eigen::Vector3d combined_reach_direction = Eigen::Vector3d::Zero();
-		if (is_reach_combined_with_kme)
-			combined_reach_direction = this->computeMoveTowardMisses(solution.placement_ik).normalized();
-		moved = this->expandMarginsOfMisses(solution, this->settings.step_sizes.initial_step, kept_reach_direction, combined_reach_direction, iteration) || moved;
-	}
+		moved = this->expandMarginsOfMisses(solution, this->settings.step_sizes.initial_step, kept_reach_direction, iteration) || moved;
 	// Reach and KME change IK only; the tour is scored once here.
 	if (moved)
 	{
@@ -323,7 +317,7 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 }
 
 // KME on misses: kept if misses gain reach or margin, losing few.
-bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, const Eigen::Vector3d& combined_reach_direction, int iteration)
+bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration)
 {
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
 	if (missed_viewpoints.empty())
@@ -351,8 +345,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 	{
 		bool reached_viewpoint_margins_protected = false;
 		const std::chrono::steady_clock::time_point kme_start = std::chrono::steady_clock::now();
-		const Eigen::Vector3d kme_direction = this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected);
-		Eigen::Vector3d direction = this->trimAgainstLastKeptMove((kme_direction + combined_reach_direction).normalized());
+		Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
 		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - kme_start).count();
 		if (direction.isZero())
 			return false;
@@ -384,12 +377,7 @@ bool Optimizer::expandMarginsOfMisses(TourSolution& solution, double object_step
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
 		const bool loss_allowed = static_cast<double>(num_lost) <= this->settings.cost_weights.allowed_reach_loss * static_cast<double>(solution.placement_ik.num_reached);
-		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
-		bool has_more_room = smooth_minimum_after > smooth_minimum_before + 1e-3;
-		// A combined move must not reach fewer overall.
-		if (!combined_reach_direction.isZero())
-			has_more_room = has_more_room && all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached;
-		const bool kept = loss_allowed && (reaches_more || has_more_room);
+		const bool kept = loss_allowed && (all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3) && !this->addsBreaks(solution, all_viewpoint_ik_after_move);
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  smooth minimum margin %.2f -> %.2f floors  reached viewpoint margins protected: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), smooth_minimum_before, smooth_minimum_after, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
@@ -445,6 +433,41 @@ bool Optimizer::expandMarginsOfReconfigurations(TourSolution& solution, int iter
 		return true;
 	}
 	return false;
+}
+
+// Whether a move breaks more tour edges between viewpoints reached before and after it.
+bool Optimizer::addsBreaks(const TourSolution& solution, const PlacementIkSolutions& placement_ik_after_move)
+{
+	if (!this->settings.method_switches.use_reach_rejects_new_breaks || solution.order.empty())
+		return false;
+	auto count_breaks = [&](const PlacementIkSolutions& placement_ik)
+	{
+		int num_breaks = 0;
+		for (size_t tour_position : this->getReconfigurationEdges(placement_ik, solution.order))
+		{
+			const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
+			const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
+			const bool was_reached = solution.placement_ik.is_reached[from_viewpoint] && solution.placement_ik.is_reached[to_viewpoint];
+			num_breaks += was_reached && placement_ik_after_move.is_reached[from_viewpoint] && placement_ik_after_move.is_reached[to_viewpoint] ? 1 : 0;
+		}
+		return num_breaks;
+	};
+	const int num_breaks_before = count_breaks(solution.placement_ik);
+	// Keep this position's cached paths: checking a trial position would clear them.
+	const auto straight_paths = this->straight_path_cache;
+	const auto edge_paths = this->edge_path_cache;
+	const Eigen::Vector3d cache_position = this->straight_path_cache_position;
+	// Follow the lines first, as tour scoring does, so poses compare like with like.
+	PlacementIkSolutions followed_ik = this->unwrapFullTurnsAlongTour(placement_ik_after_move, solution.order);
+	this->followTourAlongStraightCameraPaths(followed_ik, solution.order);
+	const int num_breaks_after = count_breaks(followed_ik);
+	this->straight_path_cache = straight_paths;
+	this->edge_path_cache = edge_paths;
+	this->straight_path_cache_position = cache_position;
+	this->placeObjectAt(solution.placement_ik.object_position);
+	if (num_breaks_after > num_breaks_before)
+		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
+	return num_breaks_after > num_breaks_before;
 }
 
 // Move (share of the step) freeing the broken lines, keeping reached viewpoints.
@@ -731,7 +754,28 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 			if (this->isLineThroughObject(static_cast<size_t>(refined_solution.order[tour_position - 1]), static_cast<size_t>(refined_solution.order[tour_position])))
 				refined_solution.total_cost += weights.through_object_charge;
 	}
+	// Guessed detours are not real paths, so such tours are not remembered.
+	if (!this->is_guessing_detours && HasFewerReconfigurations(refined_solution, this->fewest_reconfigurations_solution))
+		this->fewest_reconfigurations_solution = refined_solution;
 	return refined_solution;
+}
+
+const TourSolution& Optimizer::getFewestReconfigurationsSolution() const
+{
+	return this->fewest_reconfigurations_solution;
+}
+
+bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent)
+{
+	if (candidate.order.empty() || incumbent.order.empty())
+		return !candidate.order.empty();
+	if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
+		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
+	if (candidate.num_failed_edges != incumbent.num_failed_edges)
+		return candidate.num_failed_edges < incumbent.num_failed_edges;
+	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
+		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
+	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
 // ---------------------------------------------------------------- Step directions
