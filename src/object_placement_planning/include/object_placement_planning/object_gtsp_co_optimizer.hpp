@@ -19,7 +19,6 @@
 #include <Eigen/Geometry>
 
 #include <rclcpp/rclcpp.hpp>
-#include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
@@ -153,7 +152,7 @@ struct TourSettings
 	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
 	double detour_guess_factor = 1.5;  // trial moves: guessed OMPL length over joint distance, 0 = off
-	double quick_ompl_time = 0.5;  // s, the last try for an edge
+	int quick_ompl_max_checks = 5000;  // state validity checks the last OMPL try for an edge may use
 	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
 	double failed_edge_cost = 100.0;  // edge cost when every path fails
 };
@@ -323,7 +322,6 @@ private:
 	bool is_guessing_detours = false;  // set only while a trial move is scored
 	std::set<std::pair<Joints, Joints>> guessed_edges;  // cached without OMPL
 	std::map<std::pair<Joints, Joints>, std::vector<Joints>> edge_path_cache;  // (from, to) -> path; empty = failed
-	planning_pipeline::PlanningPipelinePtr quick_ompl_pipeline;  // made on first use
 	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
@@ -358,6 +356,8 @@ private:
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
+	int last_ompl_checks = 0;  // validity checks the latest OMPL try used
+	int longest_ompl_success_checks = 0;
 	std::set<std::pair<std::string, int>> published_marker_keys;
 
 	// Logging

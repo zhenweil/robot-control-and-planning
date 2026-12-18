@@ -10,7 +10,12 @@
 #include <moveit/robot_state/conversions.h>
 #include <moveit/kinematic_constraints/utils.h>
 #include <geometric_shapes/shapes.h>
+#include <cstring>
 #include <ompl/util/RandomNumbers.h>
+#include <ompl/base/spaces/RealVectorStateSpace.h>
+#include <ompl/base/PlannerTerminationCondition.h>
+#include <ompl/geometric/SimpleSetup.h>
+#include <ompl/geometric/planners/rrt/RRTConnect.h>
 #include <random_numbers/random_numbers.h>
 
 
@@ -38,6 +43,31 @@ constexpr double radians_per_degree = M_PI / 180.0;
 constexpr double camera_body_length = 0.1;   // m
 constexpr double camera_body_radius = 0.01;  // m
 constexpr double camera_body_sample_spacing = 0.005;  // m
+constexpr double ompl_validity_resolution = 0.005;  // OMPL's collision check spacing, as a fraction of the joint range
+
+// OMPL samples from its own generator, seeded by the edge: the same edge gives the same tree on every run.
+class EdgeSeededSampler : public ompl::base::RealVectorStateSampler
+{
+public:
+	EdgeSeededSampler(const ompl::base::StateSpace* space, std::uint_fast32_t seed) : ompl::base::RealVectorStateSampler(space)
+	{
+		this->rng_ = ompl::RNG(seed);
+	}
+};
+
+// FNV-1a over the bits of both poses and the base seed.
+std::uint_fast32_t SeedOfEdge(const Joints& from_pose, const Joints& to_pose, int base_seed)
+{
+	std::uint64_t hash = 1469598103934665603ULL ^ static_cast<std::uint64_t>(base_seed);
+	for (const Joints* pose : {&from_pose, &to_pose})
+		for (double value : *pose)
+		{
+			std::uint64_t bits = 0;
+			std::memcpy(&bits, &value, sizeof(bits));
+			hash = (hash ^ bits) * 1099511628211ULL;
+		}
+	return static_cast<std::uint_fast32_t>(std::max<std::uint64_t>(1, hash % 4294967291ULL));
+}
 constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls KME (checked 2026-12-05).
 
 // Safe distances that one KME margin unit stands for.
@@ -248,7 +278,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 	this->logTourSolution("end", best_solution);
 	if (!this->isAllReached(best_solution.placement_ik))
 		this->logReachTimes("never reached all");
-	RCLCPP_INFO(this->node->get_logger(), "time (s): descent %.2f, IK %.2f, TSP %.2f, line checks %.2f, detours %.2f, of which OMPL %.2f (%d tries, %d failed, longest success %.2f)", std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->tsp_seconds, this->line_check_seconds, this->detour_seconds, this->ompl_seconds, this->num_ompl_tries, this->num_ompl_failures, this->longest_ompl_success_seconds);
+	RCLCPP_INFO(this->node->get_logger(), "time (s): descent %.2f, IK %.2f, TSP %.2f, line checks %.2f, detours %.2f, of which OMPL %.2f (%d tries, %d failed, longest success %.2f s and %d checks)", std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->tsp_seconds, this->line_check_seconds, this->detour_seconds, this->ompl_seconds, this->num_ompl_tries, this->num_ompl_failures, this->longest_ompl_success_seconds, this->longest_ompl_success_checks);
 	this->logMissedViewpoints(best_solution.placement_ik);
 	return best_solution;
 }
@@ -2162,44 +2192,73 @@ std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joi
 	if (ompl_path.empty())
 		++this->num_ompl_failures;
 	else
+	{
 		this->longest_ompl_success_seconds = std::max(this->longest_ompl_success_seconds, ompl_try_seconds);
+		this->longest_ompl_success_checks = std::max(this->longest_ompl_success_checks, this->last_ompl_checks);
+	}
 	moveit::core::RobotState path_state(*this->state);
 	return this->shortcutPath(path_state, ompl_path);
 }
 
-// One short OMPL attempt; empty if it fails.
+// One OMPL attempt; empty if it fails. It stops after a fixed number of validity checks, not a time, and
+// draws its samples from a generator seeded by the edge, so the same edge gives the same path on every run.
 std::vector<Joints> Optimizer::planQuickOmplPath(const Joints& from_pose, const Joints& to_pose)
 {
-	if (!this->quick_ompl_pipeline)
-	{
-		for (const char* logger_name : {"moveit.ompl_planning", "moveit.ros_planning", "moveit_ros"})
-			if (rcutils_logging_set_logger_level(logger_name, RCUTILS_LOG_SEVERITY_ERROR) != RCUTILS_RET_OK)
-				RCLCPP_WARN(this->node->get_logger(), "Failed to quiet %s logger", logger_name);
-		this->quick_ompl_pipeline = std::make_shared<planning_pipeline::PlanningPipeline>(this->model, this->node, "ompl");
-		this->quick_ompl_pipeline->displayComputedMotionPlans(false);
-		this->quick_ompl_pipeline->checkSolutionPaths(false);
-	}
+	this->last_ompl_checks = 0;
 	const planning_scene::PlanningSceneConstPtr current_scene = this->scene->getPlanningScene();
-	moveit::core::RobotState start_state(*this->state);
-	start_state.setJointGroupPositions(this->group, from_pose);
-	start_state.update();
-	moveit::core::RobotState goal_state(*this->state);
-	goal_state.setJointGroupPositions(this->group, to_pose);
-	goal_state.update();
-	if (!current_scene->isStateValid(start_state, this->group->getName()) || !current_scene->isStateValid(goal_state, this->group->getName()))
+	moveit::core::RobotState check_state(*this->state);
+	const std::string group_name = this->group->getName();
+	const auto is_pose_valid = [&](const Joints& pose)
+	{
+		check_state.setJointGroupPositions(this->group, pose);
+		check_state.update();
+		return current_scene->isStateValid(check_state, group_name);
+	};
+	if (!is_pose_valid(from_pose) || !is_pose_valid(to_pose))
 		return {};
-	planning_interface::MotionPlanRequest request;
-	request.group_name = this->group->getName();
-	request.allowed_planning_time = this->settings.tour_settings.quick_ompl_time;
-	request.num_planning_attempts = 1;
-	moveit::core::robotStateToRobotStateMsg(start_state, request.start_state);
-	request.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, this->group));
-	planning_interface::MotionPlanResponse response;
-	if (!this->quick_ompl_pipeline->generatePlan(current_scene, request, response) || !response.trajectory_)
+	const size_t num_joints = from_pose.size();
+	auto space = std::make_shared<ompl::base::RealVectorStateSpace>(num_joints);
+	ompl::base::RealVectorBounds space_bounds(num_joints);
+	for (size_t joint_index = 0; joint_index < num_joints; ++joint_index)
+	{
+		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+		const double turn_margin = 2.0 * M_PI;
+		space_bounds.setLow(joint_index, bounds.position_bounded_ ? bounds.min_position_ : std::min(from_pose[joint_index], to_pose[joint_index]) - turn_margin);
+		space_bounds.setHigh(joint_index, bounds.position_bounded_ ? bounds.max_position_ : std::max(from_pose[joint_index], to_pose[joint_index]) + turn_margin);
+	}
+	space->setBounds(space_bounds);
+	const std::uint_fast32_t edge_seed = SeedOfEdge(from_pose, to_pose, this->settings.ik_settings.random_ik_seed);
+	space->setStateSamplerAllocator([edge_seed](const ompl::base::StateSpace* sampler_space) { return std::make_shared<EdgeSeededSampler>(sampler_space, edge_seed); });
+	ompl::geometric::SimpleSetup setup(space);
+	int num_checks = 0;
+	setup.setStateValidityChecker([&](const ompl::base::State* state)
+	{
+		++num_checks;
+		const double* values = state->as<ompl::base::RealVectorStateSpace::StateType>()->values;
+		return is_pose_valid(Joints(values, values + num_joints));
+	});
+	setup.getSpaceInformation()->setStateValidityCheckingResolution(ompl_validity_resolution);
+	ompl::base::ScopedState<> start_state(space);
+	ompl::base::ScopedState<> goal_state(space);
+	for (size_t joint_index = 0; joint_index < num_joints; ++joint_index)
+	{
+		start_state[joint_index] = from_pose[joint_index];
+		goal_state[joint_index] = to_pose[joint_index];
+	}
+	setup.setStartAndGoalStates(start_state, goal_state);
+	setup.setPlanner(std::make_shared<ompl::geometric::RRTConnect>(setup.getSpaceInformation()));
+	const int max_checks = this->settings.tour_settings.quick_ompl_max_checks;
+	const ompl::base::PlannerTerminationCondition stop_after_checks([&]() { return num_checks >= max_checks; });
+	const ompl::base::PlannerStatus status = setup.solve(stop_after_checks);
+	this->last_ompl_checks = num_checks;
+	if (status != ompl::base::PlannerStatus::EXACT_SOLUTION)
 		return {};
-	std::vector<Joints> path(response.trajectory_->getWayPointCount());
-	for (size_t waypoint_index = 0; waypoint_index < path.size(); ++waypoint_index)
-		response.trajectory_->getWayPoint(waypoint_index).copyJointGroupPositions(this->group, path[waypoint_index]);
+	std::vector<Joints> path;
+	for (const ompl::base::State* path_state : setup.getSolutionPath().getStates())
+	{
+		const double* values = path_state->as<ompl::base::RealVectorStateSpace::StateType>()->values;
+		path.emplace_back(values, values + num_joints);
+	}
 	return path;
 }
 

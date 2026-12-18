@@ -42,7 +42,7 @@
     gtsp_two_opt_rounds: 5
     # Edge with no straight camera path: joint move, else back off, else OMPL
     co_back_off_distances: [0.05, 0.1, 0.2]  # m the camera backs off along its axis, tried in order
-    co_quick_ompl_time: 0.5               # s of OMPL, the last try
+    co_quick_ompl_max_checks: 5000        # state validity checks the last OMPL try may use (a count, so the same on every run)
     co_detour_guess_factor: 1.5           # trial moves: OMPL edge guessed as this times joint distance (0 = run OMPL)
     co_failed_edge_cost: 100.0            # edge cost when every path fails
     reconfiguration_deviation_threshold_m: 0.02  # m: an edge whose run path strays farther than this from the straight camera line counts as a reconfiguration (reported next to the MoveIt count)
