@@ -135,32 +135,6 @@ bool ClearPathToTarget(const planning_scene_monitor::PlanningSceneMonitorPtr& sc
 	return !result.collision;
 }
 
-scene_geometry::Vector6d GetPoseError(const Eigen::Isometry3d& target, const Eigen::Isometry3d& tool, bool ignore_roll)
-{
-	if (!ignore_roll)
-		return scene_geometry::PoseError(target, tool);
-	const Eigen::Vector3d tool_axis = tool.linear().col(2);
-	const Eigen::Vector3d target_axis = target.linear().col(2);
-	const Eigen::Vector3d cross = tool_axis.cross(target_axis);
-	const double angle = std::atan2(cross.norm(), tool_axis.dot(target_axis));
-	scene_geometry::Vector6d pose_error;
-	pose_error.head<3>() = target.translation() - tool.translation();
-	// Opposite axes: turn about any perpendicular.
-	pose_error.tail<3>() = cross.norm() > 1e-12 ? Eigen::Vector3d(cross.normalized() * angle) : Eigen::Vector3d(tool.linear().col(0) * angle);
-	return pose_error;
-}
-
-Eigen::MatrixXd GetToolJacobian(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const std::vector<double>& joints, bool ignore_roll)
-{
-	Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, group, tool, joints);
-	if (ignore_roll)
-	{
-		const Eigen::Vector3d axis = state.getGlobalLinkTransform(tool).linear().col(2);
-		jacobian.bottomRows<3>() = (Eigen::Matrix3d::Identity() - axis * axis.transpose()) * jacobian.bottomRows<3>();
-	}
-	return jacobian;
-}
-
 namespace
 {
 
@@ -286,7 +260,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 	{
 		state.setJointGroupPositions(group, joints);
 		state.update();
-		const scene_geometry::Vector6d pose_error = GetPoseError(target, state.getGlobalLinkTransform(tool), options.ignore_roll);
+		const scene_geometry::Vector6d pose_error = scene_geometry::PoseError(target, state.getGlobalLinkTransform(tool));
 		if (IsWithinExactTolerance(pose_error, options))
 		{
 			if (!scene_geometry::IsStateValid(scene, &state, group, joints.data()))
@@ -297,7 +271,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 				return {};
 			return {true, true, pose_error, scene_geometry::PoseGap(pose_error, options.rot_scale), joints};
 		}
-		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(GetToolJacobian(state, group, tool, joints, options.ignore_roll), damping) * pose_error;
+		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(manipulability::ToolJacobian(state, group, tool, joints), damping) * pose_error;
 		LimitJointStep(joint_step, max_joint_step);
 		joints = AddToJoints(joints, joint_step);
 		ClampIntoBounds(state, group, joints);
@@ -331,9 +305,9 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 {
 	const SolveSettings& options = context.options;
 	const Eigen::Index num_joints = static_cast<Eigen::Index>(joints.size());
-	const Eigen::MatrixXd jacobian = GetToolJacobian(state, context.group, context.tool, joints, options.ignore_roll);
+	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, context.group, context.tool, joints);
 	WeightedCost cost;
-	cost.pose_error = GetPoseError(context.target, state.getGlobalLinkTransform(context.tool), options.ignore_roll);
+	cost.pose_error = scene_geometry::PoseError(context.target, state.getGlobalLinkTransform(context.tool));
 	std::vector<double> residuals;
 	std::vector<Eigen::RowVectorXd> gradients;
 	auto add_residual = [&](double scale, double shortfall, const Eigen::RowVectorXd& shortfall_gradient)

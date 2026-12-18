@@ -34,6 +34,8 @@ planning_scene_monitor::PlanningSceneMonitorPtr BuildLocalCollisionScene(
 {
 	auto planning_scene_monitor =
 		std::make_shared<planning_scene_monitor::PlanningSceneMonitor>(node, "robot_description");
+	if (mesh_path.empty())
+		return planning_scene_monitor;	// no mesh: the scene has no object
 
 	Eigen::Vector3d scale(mesh_scale, mesh_scale, mesh_scale);
 	shapes::Mesh* m = shapes::createMeshFromResource("file://" + mesh_path, scale);

@@ -173,12 +173,12 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 
 // ---------------------------------------------------------------- Descent
 
-TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
+TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
 {
 	this->start_time = std::chrono::steady_clock::now();
 	const Eigen::Vector3d clamped_start = this->clampToSearchBox(start);
 	// Solve exact IK and closest IK, and run GTSP. 
-	TourSolution solution = this->solveTourAtPosition(clamped_start, std::vector<Joints>(this->viewpoints.size(), this->home_pose), {}, {});
+	TourSolution solution = this->solveTourAtPosition(clamped_start, start_poses.empty() ? std::vector<Joints>(this->viewpoints.size(), this->home_pose) : start_poses, {}, {});
 	this->object_trail.assign(1, clamped_start);
 	this->last_kept_move_direction = Eigen::Vector3d::Zero();
 	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
@@ -700,7 +700,7 @@ Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 	Eigen::Vector3d move = Eigen::Vector3d::Zero();
 	for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 	{
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
+		const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
 		const Eigen::MatrixXd joint_rate_per_object_move = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping).leftCols<3>();
 		move -= joint_rate_per_object_move.transpose() * length_gradients[viewpoint_index];
 	}
@@ -717,7 +717,7 @@ std::vector<Eigen::VectorXd> Optimizer::computePoseSlidesDownTourLength(const To
 	double largest_slide = 0.0;
 	for (size_t viewpoint_index : this->getReachedViewpointIndices(solution.placement_ik))
 	{
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
+		const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
 		slides[viewpoint_index] = -GetSelfMotionProjector(jacobian) * length_gradients[viewpoint_index];
 		largest_slide = std::max(largest_slide, slides[viewpoint_index].norm());
 	}
@@ -972,14 +972,13 @@ Eigen::Isometry3d Optimizer::getNextCameraPose(moveit::core::RobotState& state, 
 // Largest joint turn (rad) of the next camera step, pose and camera moved with the object.
 double Optimizer::computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move)
 {
-	const bool ignore_roll = this->settings.ik_settings.exact_solve_settings.ignore_roll;
 	const Joints moved_pose = this->carryPose(state, pose, object_move, 1.0);
 	Eigen::Isometry3d moved_camera = next_camera;
 	moved_camera.translation() += object_move;
 	state.setJointGroupPositions(this->group, moved_pose);
 	state.update();
-	const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(moved_camera, state.getGlobalLinkTransform(this->tool), ignore_roll);
-	const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, moved_pose, ignore_roll);
+	const scene_geometry::Vector6d pose_error = scene_geometry::PoseError(moved_camera, state.getGlobalLinkTransform(this->tool));
+	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, moved_pose);
 	const Joints next_pose = AddToJoints(moved_pose, scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error);
 	return GetLargestJointChange(moved_pose, next_pose);
 }
@@ -1878,12 +1877,12 @@ std::string Optimizer::solveLineStep(moveit::core::RobotState& state, const Eige
 	{
 		state.setJointGroupPositions(this->group, pose);
 		state.update();
-		const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(camera, state.getGlobalLinkTransform(this->tool), exact_solve_settings.ignore_roll);
+		const scene_geometry::Vector6d pose_error = scene_geometry::PoseError(camera, state.getGlobalLinkTransform(this->tool));
 		if (pose_error.head<3>().norm() < exact_solve_settings.exact_position_tolerance && pose_error.tail<3>().norm() < exact_solve_settings.exact_rotation_tolerance)
 			return "";
 		if (iteration == max_iterations)
 			break;
-		Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, pose, exact_solve_settings.ignore_roll);
+		Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, pose);
 		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error;
 		// Drop joints that would leave their range, then solve again with the rest.
 		for (bool has_new_limit = true; has_new_limit;)
@@ -1922,13 +1921,16 @@ void Optimizer::findLinesThroughObject(const Eigen::Vector3d& object_position)
 	{
 		planning_scene_monitor::LockedPlanningSceneRO locked(this->scene);
 		const collision_detection::World::ObjectConstPtr object = locked->getWorld()->getObject("object");
-		const shapes::Mesh* mesh = static_cast<const shapes::Mesh*>(object->shapes_.front().get());
-		std::set<std::array<int, 3>> taken_boxes;
-		for (unsigned int vertex_index = 0; vertex_index < mesh->vertex_count; ++vertex_index)
+		if (object)
 		{
-			const Eigen::Vector3d point = object->global_shape_poses_.front() * Eigen::Vector3d(mesh->vertices[3 * vertex_index], mesh->vertices[3 * vertex_index + 1], mesh->vertices[3 * vertex_index + 2]);
-			if (taken_boxes.insert({static_cast<int>(std::floor(point.x() / 0.003)), static_cast<int>(std::floor(point.y() / 0.003)), static_cast<int>(std::floor(point.z() / 0.003))}).second)
-				surface_grid[GetGridCell(point)].push_back(point);
+			const shapes::Mesh* mesh = static_cast<const shapes::Mesh*>(object->shapes_.front().get());
+			std::set<std::array<int, 3>> taken_boxes;
+			for (unsigned int vertex_index = 0; vertex_index < mesh->vertex_count; ++vertex_index)
+			{
+				const Eigen::Vector3d point = object->global_shape_poses_.front() * Eigen::Vector3d(mesh->vertices[3 * vertex_index], mesh->vertices[3 * vertex_index + 1], mesh->vertices[3 * vertex_index + 2]);
+				if (taken_boxes.insert({static_cast<int>(std::floor(point.x() / 0.003)), static_cast<int>(std::floor(point.y() / 0.003)), static_cast<int>(std::floor(point.z() / 0.003))}).second)
+					surface_grid[GetGridCell(point)].push_back(point);
+			}
 		}
 	}
 	const size_t num_viewpoints = this->viewpoints.size();
@@ -2337,7 +2339,7 @@ Joints Optimizer::unwrapFullTurns(const Joints& pose, const Joints& reference) c
 
 // ---------------------------------------------------------------- Small helpers
 
-std::vector<Joints> Optimizer::getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
+std::vector<Joints> Optimizer::getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
 	std::vector<Joints> tour_poses;
 	for (int viewpoint : order)

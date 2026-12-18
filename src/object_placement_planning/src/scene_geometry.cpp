@@ -57,6 +57,8 @@ bool IsStateValid(
 void MoveObject(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, const Eigen::Isometry3d& pose)
 {
 	planning_scene_monitor::LockedPlanningSceneRW locked(scene);
+	if (!locked->getWorld()->hasObject("object"))
+		return;
 	moveit_msgs::msg::CollisionObject obj;
 	obj.header.frame_id = locked->getRobotModel()->getRootLinkName();  // the robot's base link
 	obj.id = "object";

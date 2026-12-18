@@ -117,7 +117,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	options.self_distance_margin = GetParameter<double>(node, "closest_ik_self_distance_margin", 0.08);
 	options.joint_room_weight = GetParameter<double>(node, "closest_ik_joint_room_weight", 1e-3);
 	options.rot_scale = GetParameter<double>(node, "rot_metric_scale", 0.1);
-	options.ignore_roll = GetParameter<bool>(node, "ignore_camera_roll", false);
 	options.exact_margin = GetParameter<double>(node, "exact_ik_margin", 0.0);
 	options.exact_stretch_margin = GetParameter<double>(node, "exact_ik_stretch_margin", 0.0);
 	IkSettings ik_settings;

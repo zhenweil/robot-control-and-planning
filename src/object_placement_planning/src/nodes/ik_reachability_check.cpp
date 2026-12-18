@@ -88,7 +88,6 @@ public:
 		closest_ik::SolveSettings options;
 		options.margin = this->GetParameter<double>("closest_ik_margin", 0.02);
 		options.rot_scale = this->GetParameter<double>("rot_metric_scale", 0.1);
-		options.ignore_roll = this->GetParameter<bool>("ignore_camera_roll", false);
 		options.exact_margin = this->GetParameter<double>("exact_ik_margin", 0.0);
 		options.exact_stretch_margin = this->GetParameter<double>("exact_ik_stretch_margin", 0.0);
 
@@ -103,7 +102,7 @@ public:
 		const moveit::core::LinkModel* tool = model->getLinkModel("tool0");
 		const planning_scene_monitor::PlanningSceneMonitorPtr scene = BuildLocalCollisionScene(this->shared_from_this(), mesh_path, mesh_scale, nominal, rotation);
 		AddMountingSurface(scene);
-		RCLCPP_INFO(this->get_logger(), "%zu cases, %d exact-IK starts and %d closest-IK starts each; clearance %.3f / %.3f m; camera roll %s", cases.size() / 4, num_exact_starts, num_closest_starts, options.margin, narrow_margin, options.ignore_roll ? "free" : "fixed");
+		RCLCPP_INFO(this->get_logger(), "%zu cases, %d exact-IK starts and %d closest-IK starts each; clearance %.3f / %.3f m", cases.size() / 4, num_exact_starts, num_closest_starts, options.margin, narrow_margin);
 
 		closest_ik::SolveSettings exact_options = options;
 		exact_options.exact_only = true;

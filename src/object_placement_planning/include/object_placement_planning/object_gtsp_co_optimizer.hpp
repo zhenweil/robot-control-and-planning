@@ -184,8 +184,8 @@ public:
 	// viewpoints are relative to the object position.
 	Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConstPtr model, planning_scene_monitor::PlanningSceneMonitorPtr scene, const std::string& group_name, std::vector<Eigen::Isometry3d> viewpoints, const Eigen::Matrix3d& object_rotation, Joints home_pose, Settings settings, ProgressDisplay progress_display);
 
-	// The one descent from start (abs, clamped to the search box).
-	TourSolution runDescent(const Eigen::Vector3d& start);
+	// The one descent from start (abs, clamped to the search box). IK starts from start_poses, or home if empty.
+	TourSolution runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses = {});
 	// The fewest-reconfiguration tour scored so far; empty order before any.
 	const TourSolution& getFewestReconfigurationsSolution() const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
@@ -195,7 +195,7 @@ public:
 	const std::vector<int>& getCountedJoints() const;
 	const joint_travel::EdgeWeights& getEdgeWeights() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
-	std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
+	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	// IK for every viewpoint, then the order and poses improved and scored.
 	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
 	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const Eigen::Vector3d& object_direction);

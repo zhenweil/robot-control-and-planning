@@ -54,7 +54,6 @@ struct SolveSettings
 {
 	double margin = 0.02;  // m kept from collisions in the closest stage
 	double rot_scale = 0.1;  // m per rad in the gap
-	bool ignore_roll = false;  // camera spin about its axis is free
 	bool try_exact_first = true;
 	// Closest stage: one cost, each term weight x squared shortfall.
 	int weighted_iters = 20;
@@ -83,12 +82,6 @@ struct Result
 	double weighted_cost = std::numeric_limits<double>::max();  // closest stage only
 	int num_steps = 0;  // closest stage steps taken
 };
-
-// [position; rotation] error from tool to target; ignore_roll aligns only the z axis.
-scene_geometry::Vector6d GetPoseError(const Eigen::Isometry3d& target, const Eigen::Isometry3d& tool, bool ignore_roll);
-
-// Tool Jacobian; ignore_roll drops the spin about the tool's z axis.
-Eigen::MatrixXd GetToolJacobian(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const std::vector<double>& joints, bool ignore_roll);
 
 // Exact IK if reachable, else the closest collision-free pose.
 Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options);

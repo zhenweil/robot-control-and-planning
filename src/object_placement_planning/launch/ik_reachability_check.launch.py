@@ -12,7 +12,7 @@ import robots  # noqa: E402
 
 
 # One-off check: heavy IK search for missed viewpoints at given object positions (check_cases in cases_file).
-# Pass the same params_file as object_placement so both use the same IK settings and camera roll.
+# Pass the same params_file as object_placement so both use the same IK settings.
 def generate_launch_description():
     args = [
         DeclareLaunchArgument("robot", default_value="panda", description="Robot: panda, kinova, xarm7, ur5e or ur3e (see robots.py)."),

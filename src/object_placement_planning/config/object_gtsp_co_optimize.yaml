@@ -30,7 +30,6 @@
     closest_ik_self_distance_margin: 0.08 # m
     closest_ik_joint_room_weight: 0.0001   # per joint: x s^2/(1-s^2), s = share of the half range from the middle (steep near a limit)
     rot_metric_scale: 0.1                 # m per rad: weighs a gap's angle against its distance
-    ignore_camera_roll: false             # the camera's spin about its axis is free
     jacobian_damping: 0.001               # damped pseudo-inverse in how poses follow the object
 
     # Tour cost: tour length, the joint distance of straight moves (camera spin aside)
