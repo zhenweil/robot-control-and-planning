@@ -94,6 +94,17 @@ double GetLargestJointChange(const Joints& from, const Joints& to)
 	return largest_change;
 }
 
+// Projector onto the arm's self-motion: joint moves that keep the camera still.
+Eigen::MatrixXd GetSelfMotionProjector(const Eigen::MatrixXd& jacobian)
+{
+	const Eigen::JacobiSVD<Eigen::MatrixXd> svd(jacobian, Eigen::ComputeFullV);
+	const Eigen::VectorXd& singular_values = svd.singularValues();
+	const double tolerance = 1e-6 * std::max(1.0, singular_values.size() > 0 ? singular_values[0] : 0.0);
+	const Eigen::Index rank = (singular_values.array() > tolerance).count();
+	const Eigen::MatrixXd null_basis = svd.matrixV().rightCols(jacobian.cols() - rank);
+	return null_basis * null_basis.transpose();
+}
+
 int FindPoseIndex(const std::vector<Joints>& ik_pose_candidates, const Joints& pose)
 {
 	for (size_t candidate_index = 0; candidate_index < ik_pose_candidates.size(); ++candidate_index)
@@ -191,6 +202,8 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 			object_frozen = true;
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: all reached; object frozen at abs (%.4f, %.4f, %.4f)", iteration, solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z());
 		}
+		if (switches.use_slide)
+			any_step_kept = this->runPoseSlideStep(solution, iteration) || any_step_kept;
 		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
 		if (is_retrying_misses)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
@@ -414,6 +427,26 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	if (num_breaks_after > num_breaks_before)
 		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
 	return num_breaks_after <= num_breaks_before && has_gain;
+}
+
+// Pose slides along self-motion, with the object held still.
+bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
+{
+	const std::vector<Eigen::VectorXd> slides = this->computePoseSlidesDownTourLength(solution);
+	const bool has_slide = std::any_of(slides.begin(), slides.end(), [](const Eigen::VectorXd& slide) { return slide.size() > 0; });
+	double slide_scale = this->settings.step_sizes.initial_slide_scale_deg * radians_per_degree;
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && has_slide; ++attempt, slide_scale *= 0.5)
+	{
+		// Misses did not slide and the object stayed: keep their IK.
+		const TourSolution tour_after_slide = this->improveTourForPlacement(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
+		const bool kept = tour_after_slide.total_cost < solution.total_cost - this->settings.step_sizes.min_slide_gain;
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.tour_length * degrees_per_radian, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
+		if (!kept)
+			continue;
+		solution = tour_after_slide;
+		return true;
+	}
+	return false;
 }
 
 // Frozen object: new random IK starts for the misses at the same position; kept if more are reached.
@@ -656,6 +689,24 @@ Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 	return move.normalized();
 }
 
+// Self-motion slide per reached pose, down the tour length; largest is 1.
+std::vector<Eigen::VectorXd> Optimizer::computePoseSlidesDownTourLength(const TourSolution& solution)
+{
+	std::vector<Eigen::VectorXd> slides(this->viewpoints.size());
+	const std::vector<Eigen::VectorXd> length_gradients = this->computeTourLengthGradientPerViewpoint(solution.placement_ik, solution.order);
+	double largest_slide = 0.0;
+	for (size_t viewpoint_index : this->getReachedViewpointIndices(solution.placement_ik))
+	{
+		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
+		slides[viewpoint_index] = -GetSelfMotionProjector(jacobian) * length_gradients[viewpoint_index];
+		largest_slide = std::max(largest_slide, slides[viewpoint_index].norm());
+	}
+	for (Eigen::VectorXd& slide : slides)
+		if (slide.size() > 0)
+			slide = largest_slide > 1e-9 ? Eigen::VectorXd(slide / largest_slide) : Eigen::VectorXd();
+	return slides;
+}
+
 // Per viewpoint: gradient of the tour length with respect to its joints.
 std::vector<Eigen::VectorXd> Optimizer::computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
 {
@@ -684,6 +735,29 @@ std::vector<Eigen::VectorXd> Optimizer::computeTourLengthGradientPerViewpoint(co
 		gradients[static_cast<size_t>(order[tour_position - 1])] -= edge_gradient;
 	}
 	return gradients;
+}
+
+std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const
+{
+	// TODO: check if missed viewpoint needs to slide
+	std::vector<Joints> slid_poses = this->convertIkSolutionsToVectorOfJoints(placement_ik);
+	const double margin = this->settings.step_sizes.slide_joint_margin_deg * radians_per_degree;
+	for (size_t viewpoint_index = 0; viewpoint_index < slid_poses.size(); ++viewpoint_index)
+	{
+		if (slides[viewpoint_index].size() == 0)
+			continue;
+		for (size_t joint_index = 0; joint_index < slid_poses[viewpoint_index].size(); ++joint_index)
+		{
+			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+			double& value = slid_poses[viewpoint_index][joint_index];
+			const double before = value;
+			value += slide_scale * slides[viewpoint_index][static_cast<Eigen::Index>(joint_index)];
+			// Stay off the limits, but never push a joint further out; the free-spin joint has no margin.
+			if (bounds.position_bounded_ && !this->isFreeSpinJoint(joint_index))
+				value = std::clamp(value, std::min(before, bounds.min_position_ + margin), std::max(before, bounds.max_position_ - margin));
+		}
+	}
+	return slid_poses;
 }
 
 // Direction that most raises the margins, trimmed so reached viewpoints keep theirs if possible.
