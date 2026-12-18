@@ -22,7 +22,7 @@ def generate_launch_description():
         DeclareLaunchArgument("output_dir", default_value="/tmp/cmaes_placement_output"),
         DeclareLaunchArgument("tour_input_dir", default_value="/tmp/viewpoint_planner_output"),
         DeclareLaunchArgument("mesh_path", default_value="/home/zhenweil/mesh-processing/data/bunny_holding_eggs_repaired_cm_binary.stl", description="Object mesh (binary STL, cm: mesh_scale 0.01)."),
-        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML loaded last (e.g. object_placement_run.yaml)."),
+        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML loaded last (e.g. object_gtsp_co_optimize.yaml)."),
         DeclareLaunchArgument("use_rviz", default_value="false", description="Launch RViz with the robot; the node then keeps its final markers up until Ctrl-C."),
         DeclareLaunchArgument("execute_on_robot", default_value="false", description="Drive the robot through the final tour; needs move_group running (robot_sim.launch.py, or panda_arm.launch.py). Leave use_rviz false then."),
     ]

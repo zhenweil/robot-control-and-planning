@@ -51,13 +51,11 @@ add_library(object_placement_core STATIC
 	src/object_placement.cpp
 	src/object_gtsp_co_optimizer.cpp
 	src/object_gtsp_co_optimize_setup.cpp
-	src/object_placement_optimizer.cpp
 	src/potential_field_sampler.cpp
 	src/reachability_map.cpp
 	src/real_cost_planning.cpp
 	src/room_margins.cpp
 	src/scene_geometry.cpp
-	src/tour_placement.cpp
 	src/viewpoint_generation.cpp
 	src/viewpoint_io.cpp
 	)
@@ -75,7 +73,6 @@ target_precompile_headers(object_placement_core PRIVATE
 add_executable(viewpoint_planner_nn2opt src/nodes/viewpoint_planner_nn2opt_node.cpp)
 add_executable(viewpoint_planner_hgtsp src/nodes/viewpoint_planner_hgtsp_node.cpp)
 add_executable(bstar_placement src/nodes/bstar_placement_node.cpp)
-add_executable(object_placement src/nodes/object_placement_node.cpp)
 
 # Builds the reachability map that random_placement's weighted sampling loads.
 add_executable(build_reachability_map
@@ -85,13 +82,13 @@ add_executable(build_reachability_map
 target_include_directories(build_reachability_map PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 ament_target_dependencies(build_reachability_map rclcpp moveit_ros_planning random_numbers)
 
-# Viewpoints with no robot reachability check, for object_placement's tour_input_dir.
+# Viewpoints with no robot reachability check, for the placement nodes' tour_input_dir.
 add_executable(viewpoint_generator src/nodes/viewpoint_generator_node.cpp)
 
-# Random-sampling placement baseline (separate from object_placement).
+# Random-sampling placement baseline.
 add_executable(random_placement src/nodes/random_placement_node.cpp)
 
-# SGD placement baseline (Mayer and Althoff 2026), separate from object_placement.
+# SGD placement baseline (Mayer and Althoff 2026).
 add_executable(sgd_placement src/nodes/sgd_placement_node.cpp)
 
 # Object placement co-optimizing reach, reconfigurations, tour length and joint room in one descent.
@@ -109,7 +106,7 @@ add_executable(detour_planner_comparison src/nodes/detour_planner_comparison.cpp
 # Replays a saved tour in MoveIt (RViz planned path or execution through move_group) for visual debugging.
 add_executable(tour_replay src/nodes/tour_replay.cpp)
 
-foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement object_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay viewpoint_generator)
+foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay viewpoint_generator)
 	target_include_directories(${viewpoint_planner_target} PRIVATE
 		${CMAKE_CURRENT_SOURCE_DIR}/include
 		)
@@ -139,19 +136,18 @@ foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt 
 endforeach()
 
 target_link_libraries(object_placement_core ompl::ompl osqp::osqp)
-foreach(node_target viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement object_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay viewpoint_generator)
+foreach(node_target viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay viewpoint_generator)
 	target_link_libraries(${node_target} object_placement_core)
 endforeach()
 
-# OSQP: bstar_placement's linear programs and tour_placement's QP; OMPL: object_placement seeds it from RANDOM_SEED.
+# OSQP: bstar_placement's linear programs.
 target_link_libraries(bstar_placement osqp::osqp)
-target_link_libraries(object_placement ompl::ompl osqp::osqp)
 
 install (DIRECTORY meshes config
 		DESTINATION share/${PROJECT_NAME}
 	)
 
-install(TARGETS viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement object_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay build_reachability_map viewpoint_generator
+install(TARGETS viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement ik_reachability_check detour_planner_comparison tour_replay build_reachability_map viewpoint_generator
 	DESTINATION lib/${PROJECT_NAME}
 	)
 

@@ -1,6 +1,6 @@
 #pragma once
 // Object placement and coverage tour, optimized together in one descent.
-// Each iteration: reach step and KME, pose slides, then CPD.
+// Each iteration: reach step and KME, then CPD.
 
 #include <array>
 #include <atomic>
@@ -103,7 +103,6 @@ struct MethodSwitches
 	bool use_cpd = true;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
-	bool use_slide = true;  // pose slides along self-motion
 	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool solve_gtsp_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
@@ -119,16 +118,13 @@ struct CostWeights
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object
 };
 
-// Object step and pose slide sizes.
+// Object step sizes.
 struct StepSizes
 {
 	double min_step = 0.001;  // m
 	double initial_step = 0.02;  // m
 	double cpd_max_step = 0.02;  // m
-	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
-	double initial_slide_scale_deg = 17.18873;  // first-try scale on the normalized pose slides
-	double slide_joint_margin_deg = 2.86479;  // kept from each joint limit
 };
 
 struct IkSettings
@@ -208,7 +204,6 @@ private:
 	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
 	bool expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
-	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	
 	// Tour scoring at a fixed object position
@@ -220,9 +215,7 @@ private:
 	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
 	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
 	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
-	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
-	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
 	Eigen::Vector3d removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const;
 
 	// KME margins
@@ -246,8 +239,7 @@ private:
 
 	// IK
 	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
-	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts, bool push_for_clearance);
-	closest_ik::Result pushArmToExactClearance(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const closest_ik::Result& closest_result) const;
+	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts);
 	std::vector<IkSolution> keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const;
 	IkSolution scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const;
 	double computeClearanceShortfall(moveit::core::RobotState& state, const Joints& joints) const;
@@ -350,7 +342,6 @@ private:
 	std::atomic<int> num_closest_solves{0};
 	std::atomic<int> num_closest_steps{0};
 	std::atomic<int> num_capped_closest_solves{0};  // used every allowed step
-	std::atomic<int> num_clearance_pushes{0};
 	bool has_logged_reach_times = false;
 	double tsp_seconds = 0.0;
 	double line_check_seconds = 0.0;

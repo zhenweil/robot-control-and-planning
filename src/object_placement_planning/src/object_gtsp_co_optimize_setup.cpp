@@ -72,7 +72,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", true);
 	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
 	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
-	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", false);
 	switches.use_room_frees_jumps = GetParameter<bool>(node, "co_room_frees_jumps", false);
 	switches.use_jump_turn_margin = GetParameter<bool>(node, "co_jump_turn_margin", false);
@@ -97,9 +96,6 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	steps.initial_step = GetParameter<double>(node, "co_initial_step", 0.02);
 	steps.cpd_max_step = GetParameter<double>(node, "co_cpd_max_step", 0.02);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
-	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 17.18873);
-	steps.slide_joint_margin_deg = GetParameter<double>(node, "co_slide_joint_margin_deg", 2.86479);
-	steps.min_slide_gain = GetParameter<double>(node, "co_min_slide_gain", 0.05);
 	return steps;
 }
 
@@ -108,7 +104,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 {
 	closest_ik::SolveSettings options;
 	options.margin = GetParameter<double>(node, "closest_ik_margin", 0.02);
-	options.use_weighted_cost = GetParameter<bool>(node, "closest_ik_weighted_cost", false);
 	options.weighted_iters = GetIntParameter(node, "closest_ik_weighted_iters", 20);
 	options.position_weight = GetParameter<double>(node, "closest_ik_position_weight", 1.0);
 	options.angle_weight = GetParameter<double>(node, "closest_ik_angle_weight", 0.01);
@@ -118,7 +113,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	options.self_distance_margin = GetParameter<double>(node, "closest_ik_self_distance_margin", 0.08);
 	options.joint_room_weight = GetParameter<double>(node, "closest_ik_joint_room_weight", 1e-3);
 	options.rot_scale = GetParameter<double>(node, "rot_metric_scale", 0.1);
-	options.limit_sharpness = GetParameter<double>(node, "manipulability_limit_sharpness", 20.0);
 	options.ignore_roll = GetParameter<bool>(node, "ignore_camera_roll", false);
 	options.exact_margin = GetParameter<double>(node, "exact_ik_margin", 0.0);
 	options.exact_stretch_margin = GetParameter<double>(node, "exact_ik_stretch_margin", 0.0);

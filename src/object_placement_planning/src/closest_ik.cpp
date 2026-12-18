@@ -471,103 +471,6 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	return not_found;
 }
 
-// Priority steps: close pairs, then pose error, then manipulability.
-// Joints pushed past a limit are frozen and the step re-solved.
-Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
-{
-	const double damping = 0.01;
-	const double max_joint_step = 0.1;  // rad
-	const double manipulability_step = 0.02;  // rad
-	const int num_joints = static_cast<int>(group->getVariableCount());
-	const double window = options.exact_margin + options.margin;  // closest-IK margin on top of each pair's clearance
-	const collision_detection::DistanceRequest request = CloseRequest(state, group, window);
-	const std::set<std::string> camera_links = GetCameraLinks(tool);
-	std::vector<double> lower, upper;
-	GetJointBounds(state, group, lower, upper);
-	const std::set<std::string> tool_side = ToolSideLinks(tool);
-	const Eigen::MatrixXd identity = Eigen::MatrixXd::Identity(num_joints, num_joints);
-	std::vector<double> joints = start;
-	Result best;
-	std::vector<double> best_gap_history;
-	int num_steps = 0;
-	for (int iteration = 0; iteration <= options.iters; ++iteration)
-	{
-		state.setJointGroupPositions(group, joints);
-		state.update();
-		const scene_geometry::Vector6d pose_error = GetPoseError(target, state.getGlobalLinkTransform(tool), options.ignore_roll);
-		const double gap = scene_geometry::PoseGap(pose_error, options.rot_scale);
-		const ClosePairs pairs = FindClosePairs(scene, state, group, request, window);
-		// Full validity check: the distance query misses self-collisions near the base.
-		if (gap < best.gap && scene_geometry::IsStateValid(scene, &state, group, joints.data()) && ClearPathToTarget(scene, state, tool, target.translation(), tool_side))
-		{
-			best = {true, IsExact(scene, state, group, tool, pose_error, options), pose_error, gap, joints};
-			if (gap < 1e-6)
-				break;
-		}
-		if (iteration == options.iters || HasStalled(best_gap_history, gap))
-			break;
-		const Eigen::MatrixXd jacobian = GetToolJacobian(state, group, tool, joints, options.ignore_roll);
-		const Eigen::Index num_pairs = static_cast<Eigen::Index>(pairs.gradients.size());
-		Eigen::MatrixXd pair_jacobian(num_pairs, num_joints);
-		Eigen::VectorXd pair_push(num_pairs);
-		for (Eigen::Index pair_index = 0; pair_index < num_pairs; ++pair_index)
-		{
-			const double room = pairs.dists[static_cast<size_t>(pair_index)] - GetPairClearance(pairs.names[static_cast<size_t>(pair_index)], camera_links, options);
-			pair_jacobian.row(pair_index) = pairs.gradients[static_cast<size_t>(pair_index)];
-			pair_push(pair_index) = options.margin - room;
-			// Pairs with enough room don't push.
-			if (room >= options.margin)
-			{
-				pair_jacobian.row(pair_index).setZero();
-				pair_push(pair_index) = 0.0;
-			}
-		}
-		const Eigen::VectorXd manipulability_gradient = manipulability::Gradient(state, group, tool, joints, options.limit_sharpness);
-		auto get_step_with_free_joints = [&](const Eigen::VectorXd& free_joints)
-		{
-			const Eigen::MatrixXd free_jacobian = jacobian * free_joints.asDiagonal();
-			const Eigen::MatrixXd free_pinv = scene_geometry::DampedPinv(free_jacobian, damping);
-			Eigen::VectorXd step = free_pinv * pose_error;
-			const Eigen::VectorXd climb = (identity - free_pinv * free_jacobian) * free_joints.asDiagonal() * manipulability_gradient;
-			if (climb.norm() > 1e-12)
-				step += manipulability_step * climb / climb.norm();
-			if (num_pairs > 0)
-			{
-				const Eigen::MatrixXd free_pair_jacobian = pair_jacobian * free_joints.asDiagonal();
-				const Eigen::MatrixXd pair_pinv = scene_geometry::DampedPinv(free_pair_jacobian, damping);
-				step = pair_pinv * pair_push + (identity - pair_pinv * free_pair_jacobian) * step;
-			}
-			return step;
-		};
-		Eigen::VectorXd free_joints = Eigen::VectorXd::Ones(num_joints);
-		Eigen::VectorXd joint_step = get_step_with_free_joints(free_joints);
-		for (int pass = 0; pass < num_joints; ++pass)
-		{
-			bool changed = false;
-			for (int joint_index = 0; joint_index < num_joints; ++joint_index)
-			{
-				const size_t index = static_cast<size_t>(joint_index);
-				const bool pushed_below = joints[index] <= lower[index] + 1e-4 && joint_step(joint_index) < 0.0;
-				const bool pushed_above = joints[index] >= upper[index] - 1e-4 && joint_step(joint_index) > 0.0;
-				if (free_joints(joint_index) > 0.0 && (pushed_below || pushed_above))
-				{
-					free_joints(joint_index) = 0.0;
-					changed = true;
-				}
-			}
-			if (!changed)
-				break;
-			joint_step = get_step_with_free_joints(free_joints);
-		}
-		LimitJointStep(joint_step, max_joint_step);
-		joints = AddToJoints(joints, joint_step);
-		ClampIntoBounds(state, group, joints);
-		++num_steps;
-	}
-	best.num_steps = num_steps;
-	return best;
-}
-
 }  // namespace
 
 Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
@@ -576,7 +479,7 @@ Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, movei
 	if (options.try_exact_first || options.exact_only)
 		result = SolveExact(scene, state, group, tool, target, start, options);
 	if (!result.found && !options.exact_only)
-		result = options.use_weighted_cost ? SolveWeighted(scene, state, group, tool, target, start, options) : SolvePriority(scene, state, group, tool, target, start, options);
+		result = SolveWeighted(scene, state, group, tool, target, start, options);
 	// The solve is done: bring the free-spin joint back into +-180 deg, inside its limits.
 	const int free_joint = GetFreeSpinJoint(state, group);
 	if (result.found && !result.q.empty() && free_joint >= 0)

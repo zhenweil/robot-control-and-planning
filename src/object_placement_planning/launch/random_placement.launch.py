@@ -23,7 +23,7 @@ def generate_launch_description():
         DeclareLaunchArgument("weighted_by_reachability", default_value="false", description="Sample in proportion to the robot-only reachability score (needs the reachability map)."),
         DeclareLaunchArgument("output_dir", default_value="/tmp/random_placement_output"),
         DeclareLaunchArgument("tour_input_dir", default_value="/tmp/viewpoint_planner_output"),
-        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML loaded last (e.g. object_placement_run.yaml)."),
+        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML loaded last (e.g. object_gtsp_co_optimize.yaml)."),
     ]
 
     object_pose_config = PathJoinSubstitution([FindPackageShare("object_placement_planning"), "config", "object_pose.yaml"])

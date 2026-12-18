@@ -17,7 +17,7 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument("robot", default_value="panda", description="Robot: panda, kinova, xarm7, ur5e or ur3e (see robots.py)."),
         DeclareLaunchArgument("tour_input_dir", default_value="/tmp/viewpoint_planner_output"),
-        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML (e.g. object_placement_run.yaml)."),
+        DeclareLaunchArgument("params_file", default_value="", description="Optional YAML (e.g. object_gtsp_co_optimize.yaml)."),
         DeclareLaunchArgument("cases_file", description="YAML with check_cases: [x, y, z, viewpoint, ...] (abs m)."),
     ]
 

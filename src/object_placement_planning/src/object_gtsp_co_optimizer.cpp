@@ -94,17 +94,6 @@ double GetLargestJointChange(const Joints& from, const Joints& to)
 	return largest_change;
 }
 
-// Projector onto the arm's self-motion: joint moves that keep the camera still.
-Eigen::MatrixXd GetSelfMotionProjector(const Eigen::MatrixXd& jacobian)
-{
-	const Eigen::JacobiSVD<Eigen::MatrixXd> svd(jacobian, Eigen::ComputeFullV);
-	const Eigen::VectorXd& singular_values = svd.singularValues();
-	const double tolerance = 1e-6 * std::max(1.0, singular_values.size() > 0 ? singular_values[0] : 0.0);
-	const Eigen::Index rank = (singular_values.array() > tolerance).count();
-	const Eigen::MatrixXd null_basis = svd.matrixV().rightCols(jacobian.cols() - rank);
-	return null_basis * null_basis.transpose();
-}
-
 int FindPoseIndex(const std::vector<Joints>& ik_pose_candidates, const Joints& pose)
 {
 	for (size_t candidate_index = 0; candidate_index < ik_pose_candidates.size(); ++candidate_index)
@@ -202,8 +191,6 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start)
 			object_frozen = true;
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: all reached; object frozen at abs (%.4f, %.4f, %.4f)", iteration, solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z());
 		}
-		if (switches.use_slide)
-			any_step_kept = this->runPoseSlideStep(solution, iteration) || any_step_kept;
 		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
 		if (is_retrying_misses)
 			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
@@ -427,26 +414,6 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	if (num_breaks_after > num_breaks_before)
 		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
 	return num_breaks_after <= num_breaks_before && has_gain;
-}
-
-// Pose slides along self-motion, with the object held still.
-bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
-{
-	const std::vector<Eigen::VectorXd> slides = this->computePoseSlidesDownTourLength(solution);
-	const bool has_slide = std::any_of(slides.begin(), slides.end(), [](const Eigen::VectorXd& slide) { return slide.size() > 0; });
-	double slide_scale = this->settings.step_sizes.initial_slide_scale_deg * radians_per_degree;
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && has_slide; ++attempt, slide_scale *= 0.5)
-	{
-		// Misses did not slide and the object stayed: keep their IK.
-		const TourSolution tour_after_slide = this->improveTourForPlacement(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
-		const bool kept = tour_after_slide.total_cost < solution.total_cost - this->settings.step_sizes.min_slide_gain;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  blocked edges %d  tour length %.1f deg  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.tour_length * degrees_per_radian, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
-		if (!kept)
-			continue;
-		solution = tour_after_slide;
-		return true;
-	}
-	return false;
 }
 
 // Frozen object: new random IK starts for the misses at the same position; kept if more are reached.
@@ -689,24 +656,6 @@ Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 	return move.normalized();
 }
 
-// Self-motion slide per reached pose, down the tour length; largest is 1.
-std::vector<Eigen::VectorXd> Optimizer::computePoseSlidesDownTourLength(const TourSolution& solution)
-{
-	std::vector<Eigen::VectorXd> slides(this->viewpoints.size());
-	const std::vector<Eigen::VectorXd> length_gradients = this->computeTourLengthGradientPerViewpoint(solution.placement_ik, solution.order);
-	double largest_slide = 0.0;
-	for (size_t viewpoint_index : this->getReachedViewpointIndices(solution.placement_ik))
-	{
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints, this->settings.ik_settings.exact_solve_settings.ignore_roll);
-		slides[viewpoint_index] = -GetSelfMotionProjector(jacobian) * length_gradients[viewpoint_index];
-		largest_slide = std::max(largest_slide, slides[viewpoint_index].norm());
-	}
-	for (Eigen::VectorXd& slide : slides)
-		if (slide.size() > 0)
-			slide = largest_slide > 1e-9 ? Eigen::VectorXd(slide / largest_slide) : Eigen::VectorXd();
-	return slides;
-}
-
 // Per viewpoint: gradient of the tour length with respect to its joints.
 std::vector<Eigen::VectorXd> Optimizer::computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
 {
@@ -735,29 +684,6 @@ std::vector<Eigen::VectorXd> Optimizer::computeTourLengthGradientPerViewpoint(co
 		gradients[static_cast<size_t>(order[tour_position - 1])] -= edge_gradient;
 	}
 	return gradients;
-}
-
-std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const
-{
-	// TODO: check if missed viewpoint needs to slide
-	std::vector<Joints> slid_poses = this->convertIkSolutionsToVectorOfJoints(placement_ik);
-	const double margin = this->settings.step_sizes.slide_joint_margin_deg * radians_per_degree;
-	for (size_t viewpoint_index = 0; viewpoint_index < slid_poses.size(); ++viewpoint_index)
-	{
-		if (slides[viewpoint_index].size() == 0)
-			continue;
-		for (size_t joint_index = 0; joint_index < slid_poses[viewpoint_index].size(); ++joint_index)
-		{
-			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
-			double& value = slid_poses[viewpoint_index][joint_index];
-			const double before = value;
-			value += slide_scale * slides[viewpoint_index][static_cast<Eigen::Index>(joint_index)];
-			// Stay off the limits, but never push a joint further out; the free-spin joint has no margin.
-			if (bounds.position_bounded_ && !this->isFreeSpinJoint(joint_index))
-				value = std::clamp(value, std::min(before, bounds.min_position_ + margin), std::max(before, bounds.max_position_ - margin));
-		}
-	}
-	return slid_poses;
 }
 
 // Direction that most raises the margins, trimmed so reached viewpoints keep theirs if possible.
@@ -1140,7 +1066,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 		{
 			const std::chrono::steady_clock::time_point closest_start = std::chrono::steady_clock::now();
 			const std::vector<Joints> closest_starts = {start_poses[viewpoint_index]};
-			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, closest_starts, true);
+			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, closest_starts);
 			result = closest_ik::Result();
 			for (const closest_ik::Result& closest_result : closest_results)
 				if (closest_result.exact)
@@ -1180,7 +1106,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 }
 
 // Closest IK per start; then clearance push, or an exact finish if near.
-std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts, bool push_for_clearance)
+std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts)
 {
 	std::vector<closest_ik::Result> results;
 	for (const Joints& start : starts)
@@ -1193,11 +1119,7 @@ std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core
 		if (!result.found)
 			continue;
 		const bool short_of_clearance = this->computeClearanceShortfall(state, result.q) > 0.0;
-		if (short_of_clearance && push_for_clearance)
-			++this->num_clearance_pushes;
-		if (short_of_clearance && push_for_clearance)
-			result = this->pushArmToExactClearance(state, target, result);
-		else if (!short_of_clearance && !result.exact && result.gap < this->settings.ik_settings.max_closest_ik_gap_to_retry_exact_ik)
+		if (!short_of_clearance && !result.exact && result.gap < this->settings.ik_settings.max_closest_ik_gap_to_retry_exact_ik)
 		{
 			const closest_ik::Result exact = closest_ik::Solve(this->scene, state, this->group, this->tool, target, result.q, this->settings.ik_settings.exact_solve_settings);
 			if (exact.exact)
@@ -1210,93 +1132,22 @@ std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core
 	return results;
 }
 
-// Moves the arm out to the exact clearance along self-motion while tracking the target.
-closest_ik::Result Optimizer::pushArmToExactClearance(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const closest_ik::Result& closest_result) const
-{
-	const IkSettings& ik_settings = this->settings.ik_settings;
-	const double margin = ik_settings.exact_solve_settings.exact_margin;
-	if (margin <= 0.0)
-		return closest_result;
-	const double max_joint_step = 0.05;  // rad
-	const int max_iterations = 40;
-	Joints joints = closest_result.q;
-	for (int iteration = 0; iteration < max_iterations; ++iteration)
-	{
-		state.setJointGroupPositions(this->group, joints);
-		state.update();
-		const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, state, this->group, closest_ik::CloseRequest(state, this->group, margin), margin);
-		Eigen::VectorXd clearance_push = Eigen::VectorXd::Zero(static_cast<Eigen::Index>(joints.size()));
-		for (size_t pair_index = 0; pair_index < close_pairs.names.size(); ++pair_index)
-		{
-			if (closest_ik::PairHasAnyLink(close_pairs.names[pair_index], this->camera_links))
-				continue;
-			const Eigen::VectorXd gradient = close_pairs.gradients[pair_index].transpose();
-			clearance_push += (margin - close_pairs.dists[pair_index]) * gradient / (gradient.squaredNorm() + 1e-9);
-		}
-		if (clearance_push.norm() < 1e-9)
-			break;
-		const scene_geometry::Vector6d pose_error = closest_ik::GetPoseError(target, state.getGlobalLinkTransform(this->tool), ik_settings.exact_solve_settings.ignore_roll);
-		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, joints, ik_settings.exact_solve_settings.ignore_roll);
-		const Eigen::MatrixXd pseudo_inverse = scene_geometry::DampedPinv(jacobian, ik_settings.jacobian_damping);
-		const Eigen::MatrixXd self_motion = Eigen::MatrixXd::Identity(jacobian.cols(), jacobian.cols()) - pseudo_inverse * jacobian;
-		Eigen::VectorXd joint_step = pseudo_inverse * pose_error + self_motion * clearance_push;
-		if (joint_step.cwiseAbs().maxCoeff() > max_joint_step)
-			joint_step *= max_joint_step / joint_step.cwiseAbs().maxCoeff();
-		joints = AddToJoints(joints, joint_step);
-		state.setJointGroupPositions(this->group, joints);
-		state.enforceBounds(this->group);
-		state.copyJointGroupPositions(this->group, joints);
-	}
-	const closest_ik::Result exact = closest_ik::Solve(this->scene, state, this->group, this->tool, target, joints, ik_settings.exact_solve_settings);
-	if (exact.exact)
-		return exact;
-	if (!scene_geometry::IsStateValid(this->scene, &state, this->group, joints.data()))
-		return closest_result;
-	state.setJointGroupPositions(this->group, joints);
-	state.update();
-	closest_ik::Result pushed;
-	pushed.found = true;
-	pushed.exact = false;
-	pushed.pose_error = closest_ik::GetPoseError(target, state.getGlobalLinkTransform(this->tool), ik_settings.exact_solve_settings.ignore_roll);
-	pushed.gap = scene_geometry::PoseGap(pushed.pose_error, ik_settings.closest_solve_settings.rot_scale);
-	pushed.q = joints;
-	pushed.weighted_cost = closest_result.weighted_cost;
-	const double pushed_gap = pushed.gap + this->computeClearanceShortfall(state, joints);
-	const double closest_gap = scene_geometry::PoseGap(closest_result.pose_error, ik_settings.closest_solve_settings.rot_scale) + this->computeClearanceShortfall(state, closest_result.q);
-	if (pushed_gap < closest_gap)
-		return pushed;
-	return closest_result;
-}
-
-// Closest poses within max_gap_above_best_closest_ik_pose of the best.
+// The cheapest closest pose, plus those within max_gap_above_best_closest_ik_pose of its gap.
 std::vector<IkSolution> Optimizer::keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
 {
 	const IkSettings& ik_settings = this->settings.ik_settings;
 	std::vector<IkSolution> all_solutions;
-	double best_gap = std::numeric_limits<double>::max();
 	for (const closest_ik::Result& result : closest_results)
-	{
-		const IkSolution pose = this->scoreIkResult(state, result);
-		best_gap = std::min(best_gap, pose.gap);
-		all_solutions.push_back(pose);
-	}
-	if (ik_settings.closest_solve_settings.use_weighted_cost)
-	{
-		// The weighted cost already counts room and clearance: start from its cheapest.
-		size_t cheapest_index = 0;
-		for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
-			if (closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
-				cheapest_index = result_index;
-		std::vector<IkSolution> near_solutions = {all_solutions[cheapest_index]};
-		for (size_t pose_index = 0; pose_index < all_solutions.size(); ++pose_index)
-			if (pose_index != cheapest_index && all_solutions[pose_index].gap <= all_solutions[cheapest_index].gap + ik_settings.max_gap_above_best_closest_ik_pose)
-				near_solutions.push_back(all_solutions[pose_index]);
-		return near_solutions;
-	}
-	std::vector<IkSolution> near_solutions;
-	for (const IkSolution& pose : all_solutions)
-		if (pose.gap <= best_gap + ik_settings.max_gap_above_best_closest_ik_pose)
-			near_solutions.push_back(pose);
+		all_solutions.push_back(this->scoreIkResult(state, result));
+	// The weighted cost already counts room and clearance: start from its cheapest.
+	size_t cheapest_index = 0;
+	for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
+		if (closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
+			cheapest_index = result_index;
+	std::vector<IkSolution> near_solutions = {all_solutions[cheapest_index]};
+	for (size_t pose_index = 0; pose_index < all_solutions.size(); ++pose_index)
+		if (pose_index != cheapest_index && all_solutions[pose_index].gap <= all_solutions[cheapest_index].gap + ik_settings.max_gap_above_best_closest_ik_pose)
+			near_solutions.push_back(all_solutions[pose_index]);
 	return near_solutions;
 }
 
@@ -1550,7 +1401,7 @@ PlacementIkSolutions Optimizer::solveMissedViewpointIkFromTourNeighbors(const Pl
 		if (!result.exact)
 		{
 			// No clearance push: too slow for every (miss, neighbour) pair.
-			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, {start_pose}, false);
+			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, {start_pose});
 			result = closest_results.empty() ? closest_ik::Result() : closest_results.front();
 		}
 		NeighborIkResult neighbor_result;
@@ -2235,7 +2086,7 @@ void Optimizer::logReachTimes(const std::string& outcome)
 	if (this->has_logged_reach_times)
 		return;
 	this->has_logged_reach_times = true;
-	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d, clearance pushes %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load(), this->num_clearance_pushes.load());
+	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load());
 	RCLCPP_INFO(this->node->get_logger(), "IK solves ended by: start pose %d, fallback pose %d, random start %d, closest IK %d, unsolved %d", this->num_solved_by_start_pose.load(), this->num_solved_by_fallback_pose.load(), this->num_solved_by_random_start.load(), this->num_solved_by_closest_ik.load(), this->num_left_unsolved.load());
 }
 

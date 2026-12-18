@@ -3,8 +3,8 @@
 # ROS domain and log folder. Appends one CSV row per start to OUT; a start already in OUT is skipped (resumable).
 #
 # Usage: run_list.sh LIST OUT [NW=6] [SEED=42]
-# Env:   METHOD=object_placement|random_placement|sgd_placement   (default object_placement)
-#        BASEYAML=<params yaml>                  (default: the package's config/object_placement_run.yaml)
+# Env:   METHOD=object_gtsp_co_optimize|random_placement|sgd_placement   (default object_gtsp_co_optimize)
+#        BASEYAML=<params yaml>                  (default: the package's config/object_gtsp_co_optimize.yaml)
 #        TIME_BUDGET=<s>                         (random_placement and sgd_placement, default 90)
 #        TIMEOUT=<s>                             (per start, default 900)
 #        ROBOT=panda|kinova|xarm7|ur5e|ur3e      (default panda)
@@ -12,9 +12,9 @@
 #        MESH_PATH=<stl>                         (object mesh; must match TOUR_INPUT_DIR's viewpoints)
 set -u
 LIST=$1; OUT=$2; NW=${3:-6}; SEED=${4:-42}
-METHOD=${METHOD:-object_placement}
+METHOD=${METHOD:-object_gtsp_co_optimize}
 WS=$(cd "$(dirname "$0")/../.." && pwd)  # workspace root
-BASE=${BASEYAML:-$WS/src/object_placement_planning/config/object_placement_run.yaml}
+BASE=${BASEYAML:-$WS/src/object_placement_planning/config/object_gtsp_co_optimize.yaml}
 TIME_BUDGET=${TIME_BUDGET:-90}
 TIMEOUT=${TIMEOUT:-900}
 ROBOT=${ROBOT:-panda}
@@ -44,7 +44,7 @@ worker() {
     local args="params_file:=$yaml random_seed:=$SEED robot:=$ROBOT"
     [ -n "$TOUR_INPUT_DIR" ] && args="$args tour_input_dir:=$TOUR_INPUT_DIR"
     [ -n "$MESH_PATH" ] && args="$args mesh_path:=$MESH_PATH"
-    [ "$METHOD" != object_placement ] && args="$args time_budget_sec:=$TIME_BUDGET"
+    args="$args time_budget_sec:=$TIME_BUDGET"
     local before; before=$(ls -t "$ROS_LOG_DIR"/${METHOD}_*.log 2>/dev/null | head -1)
     local t0; t0=$(date +%s)
     setsid ros2 launch object_placement_planning "$METHOD.launch.py" $args > /dev/null 2>&1 &

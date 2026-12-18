@@ -101,13 +101,11 @@ public:
 		closest_ik::SolveSettings ik_options;
 		ik_options.margin = this->GetParameter<double>("closest_ik_margin", 0.02);
 		ik_options.rot_scale = this->GetParameter<double>("rot_metric_scale", 0.1);
-		ik_options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);
 		ik_options.ignore_roll = this->GetParameter<bool>("ignore_camera_roll", false);
 		ik_options.exact_margin = this->GetParameter<double>("exact_ik_margin", 0.0);
 		ik_options.exact_stretch_margin = this->GetParameter<double>("exact_ik_stretch_margin", 0.0);
 		ik_options.try_exact_first = true;
 		// The same closest IK as object_gtsp_co_optimize, so the comparison is between the methods only.
-		ik_options.use_weighted_cost = this->GetParameter<bool>("closest_ik_weighted_cost", false);
 		ik_options.weighted_iters = static_cast<int>(this->GetParameter<int64_t>("closest_ik_weighted_iters", 20));
 		ik_options.position_weight = this->GetParameter<double>("closest_ik_position_weight", 1.0);
 		ik_options.angle_weight = this->GetParameter<double>("closest_ik_angle_weight", 0.01);

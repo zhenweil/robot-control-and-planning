@@ -69,7 +69,6 @@ ROBOTS = {
         "base_link": "base_link",
         "home": {"joint_1": -0.0004, "joint_2": -0.1204, "joint_3": 1.1843, "joint_4": 0.0005, "joint_5": 1.9881, "joint_6": 3.1408},
     },
-    # 6 joints: no self-motion, so tour-placement's self-motion steps and the roomier-pose nudges do nothing.
     "ur5e": {
         "name": "ur5e",
         "package": "ur_arm_moveit",

@@ -1,5 +1,5 @@
 # Run settings for object_gtsp_co_optimize.launch.py params_file:=...
-# Same values as the runs so far (from object_placement_run.yaml). Positions and bounds are abs (m, base frame).
+# Values of the runs so far. Positions and bounds are abs (m, base frame).
 # random_seed, co_time_budget_sec and keep_alive come from the launch arguments.
 /**:
   ros__parameters:
@@ -21,7 +21,6 @@
 
     # IK
     closest_ik_margin: 0.01               # m: room the closest-IK search keeps on top of each pair's clearance
-    closest_ik_weighted_cost: true        # closest IK lowers one weighted cost (below) instead of the priority steps
     closest_ik_weighted_iters: 20         # steps per weighted closest-IK solve
     closest_ik_position_weight: 1.0       # per m^2 of position error to the viewpoint
     closest_ik_angle_weight: 0.01          # per rad^2 of angle error to the viewpoint
@@ -31,7 +30,6 @@
     closest_ik_self_distance_margin: 0.08 # m
     closest_ik_joint_room_weight: 0.0001   # per joint: x s^2/(1-s^2), s = share of the half range from the middle (steep near a limit)
     rot_metric_scale: 0.1                 # m per rad: weighs a gap's angle against its distance
-    manipulability_limit_sharpness: 20.0  # closest IK: joints near a limit count less in manipulability
     ignore_camera_roll: false             # the camera's spin about its axis is free
     jacobian_damping: 0.001               # damped pseudo-inverse in how poses follow the object
 
@@ -80,16 +78,11 @@
 
     # Reconfigurations
 
-    # Pose slides (tour length + joint room)
-    co_slide: true                        # each step also slides poses along their self-motion
     co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
     co_room_frees_jumps: false            # true: joint-jump breaks also give the room step margins
     co_jump_turn_margin: false            # true: KME also lowers the joint turn at camera-line jumps
     co_tour_before_reached: false         # true: GTSP also solves while viewpoints are missed, at their closest poses
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
-    co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
-    co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit
-    co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour

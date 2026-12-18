@@ -52,14 +52,11 @@ bool ClearPathToTarget(const planning_scene_monitor::PlanningSceneMonitorPtr& sc
 
 struct SolveSettings
 {
-	int iters = 60;  // closest stage steps
 	double margin = 0.02;  // m kept from collisions in the closest stage
 	double rot_scale = 0.1;  // m per rad in the gap
-	double limit_sharpness = 20.0;  // manipulability falloff near joint limits
 	bool ignore_roll = false;  // camera spin about its axis is free
 	bool try_exact_first = true;
-	// Weighted closest stage: one cost, each term weight x squared shortfall.
-	bool use_weighted_cost = false;
+	// Closest stage: one cost, each term weight x squared shortfall.
 	int weighted_iters = 20;
 	double position_weight = 1.0;  // per m^2
 	double angle_weight = 0.01;  // per rad^2
@@ -83,8 +80,8 @@ struct Result
 	scene_geometry::Vector6d pose_error = scene_geometry::Vector6d::Zero();
 	double gap = std::numeric_limits<double>::max();
 	std::vector<double> q;  // empty if nothing found
-	double weighted_cost = std::numeric_limits<double>::max();  // weighted stage only
-	int num_steps = 0;  // closest stage steps taken, priority stage only
+	double weighted_cost = std::numeric_limits<double>::max();  // closest stage only
+	int num_steps = 0;  // closest stage steps taken
 };
 
 // [position; rotation] error from tool to target; ignore_roll aligns only the z axis.
@@ -93,7 +90,7 @@ scene_geometry::Vector6d GetPoseError(const Eigen::Isometry3d& target, const Eig
 // Tool Jacobian; ignore_roll drops the spin about the tool's z axis.
 Eigen::MatrixXd GetToolJacobian(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const std::vector<double>& joints, bool ignore_roll);
 
-// Exact IK if reachable, else the closest collision-free pose (priority or weighted stage).
+// Exact IK if reachable, else the closest collision-free pose.
 Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options);
 
 }  // namespace closest_ik

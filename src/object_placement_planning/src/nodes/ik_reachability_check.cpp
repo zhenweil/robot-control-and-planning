@@ -88,7 +88,6 @@ public:
 		closest_ik::SolveSettings options;
 		options.margin = this->GetParameter<double>("closest_ik_margin", 0.02);
 		options.rot_scale = this->GetParameter<double>("rot_metric_scale", 0.1);
-		options.limit_sharpness = this->GetParameter<double>("manipulability_limit_sharpness", 20.0);
 		options.ignore_roll = this->GetParameter<bool>("ignore_camera_roll", false);
 		options.exact_margin = this->GetParameter<double>("exact_ik_margin", 0.0);
 		options.exact_stretch_margin = this->GetParameter<double>("exact_ik_stretch_margin", 0.0);
