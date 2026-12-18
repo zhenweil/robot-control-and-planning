@@ -291,6 +291,7 @@ private:
 	bool isAllReached(const PlacementIkSolutions& placement_ik) const;
 	Eigen::Vector3d clampToSearchBox(const Eigen::Vector3d& position) const;
 	const moveit::core::VariableBounds& getJointBounds(size_t joint_index) const;
+	bool isFreeSpinJoint(size_t joint_index) const;  // the last joint, if its range holds a full turn
 	std::vector<Joints> convertIkSolutionsToVectorOfJoints(const PlacementIkSolutions& placement_ik) const;
 	std::vector<size_t> getReachedViewpointIndices(const PlacementIkSolutions& placement_ik) const;
 	std::vector<size_t> getMissedViewpointIndices(const PlacementIkSolutions& placement_ik) const;

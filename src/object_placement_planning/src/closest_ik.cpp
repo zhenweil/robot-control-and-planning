@@ -180,12 +180,26 @@ void LimitJointStep(Eigen::VectorXd& joint_step, double max_joint_step)
 		joint_step *= max_joint_step / largest;
 }
 
-// Sets the joints, clamps them into bounds, and reads them back.
+// The last joint spins freely during a solve if its range holds a full turn; -1 if not.
+int GetFreeSpinJoint(const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group)
+{
+	const int last_joint = static_cast<int>(group->getVariableCount()) - 1;
+	const moveit::core::VariableBounds& bounds = state.getRobotModel()->getVariableBounds(group->getVariableNames()[static_cast<size_t>(last_joint)]);
+	if (bounds.position_bounded_ && (bounds.min_position_ > -M_PI || bounds.max_position_ < M_PI))
+		return -1;
+	return last_joint;
+}
+
+// Sets the joints, clamps them into bounds, and reads them back; the free-spin joint is not clamped.
 void ClampIntoBounds(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, std::vector<double>& joints)
 {
+	const int free_joint = GetFreeSpinJoint(state, group);
+	const double free_value = free_joint < 0 ? 0.0 : joints[static_cast<size_t>(free_joint)];
 	state.setJointGroupPositions(group, joints);
 	state.enforceBounds(group);
 	state.copyJointGroupPositions(group, joints);
+	if (free_joint >= 0)
+		joints[static_cast<size_t>(free_joint)] = free_value;
 }
 
 bool IsWithinExactTolerance(const scene_geometry::Vector6d& pose_error, const SolveSettings& options)
@@ -193,13 +207,20 @@ bool IsWithinExactTolerance(const scene_geometry::Vector6d& pose_error, const So
 	return pose_error.head<3>().norm() < options.exact_position_tolerance && pose_error.tail<3>().norm() < options.exact_rotation_tolerance;
 }
 
-// Joint bounds; an unbounded joint gets +-max.
+// Joint bounds; an unbounded or free-spin joint gets +-max.
 void GetJointBounds(const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, std::vector<double>& lower, std::vector<double>& upper)
 {
 	lower.resize(group->getVariableCount());
 	upper.resize(group->getVariableCount());
+	const int free_joint = GetFreeSpinJoint(state, group);
 	for (size_t joint_index = 0; joint_index < lower.size(); ++joint_index)
 	{
+		if (static_cast<int>(joint_index) == free_joint)
+		{
+			lower[joint_index] = -std::numeric_limits<double>::max();
+			upper[joint_index] = std::numeric_limits<double>::max();
+			continue;
+		}
 		const moveit::core::VariableBounds& bounds = state.getRobotModel()->getVariableBounds(group->getVariableNames()[joint_index]);
 		lower[joint_index] = bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::max();
 		upper[joint_index] = bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::max();
@@ -551,15 +572,16 @@ Result SolvePriority(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 
 Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
 {
+	Result result;
 	if (options.try_exact_first || options.exact_only)
-	{
-		const Result exact = SolveExact(scene, state, group, tool, target, start, options);
-		if (exact.found || options.exact_only)
-			return exact;
-	}
-	if (options.use_weighted_cost)
-		return SolveWeighted(scene, state, group, tool, target, start, options);
-	return SolvePriority(scene, state, group, tool, target, start, options);
+		result = SolveExact(scene, state, group, tool, target, start, options);
+	if (!result.found && !options.exact_only)
+		result = options.use_weighted_cost ? SolveWeighted(scene, state, group, tool, target, start, options) : SolvePriority(scene, state, group, tool, target, start, options);
+	// The solve is done: bring the free-spin joint back into +-180 deg, inside its limits.
+	const int free_joint = GetFreeSpinJoint(state, group);
+	if (result.found && !result.q.empty() && free_joint >= 0)
+		result.q[static_cast<size_t>(free_joint)] = std::remainder(result.q[static_cast<size_t>(free_joint)], 2.0 * M_PI);
+	return result;
 }
 
 }  // namespace closest_ik

@@ -752,8 +752,8 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 			double& value = slid_poses[viewpoint_index][joint_index];
 			const double before = value;
 			value += slide_scale * slides[viewpoint_index][static_cast<Eigen::Index>(joint_index)];
-			// Stay off the limits, but never push a joint further out.
-			if (bounds.position_bounded_)
+			// Stay off the limits, but never push a joint further out; the free-spin joint has no margin.
+			if (bounds.position_bounded_ && !this->isFreeSpinJoint(joint_index))
 				value = std::clamp(value, std::min(before, bounds.min_position_ + margin), std::max(before, bounds.max_position_ - margin));
 		}
 	}
@@ -1940,7 +1940,7 @@ std::string Optimizer::solveLineStep(moveit::core::RobotState& state, const Eige
 				const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
 				const Eigen::Index column = static_cast<Eigen::Index>(joint_index);
 				const double moved = pose[joint_index] + joint_step(column);
-				if (!bounds.position_bounded_ || jacobian.col(column).isZero() || (moved >= bounds.min_position_ && moved <= bounds.max_position_))
+				if (this->isFreeSpinJoint(joint_index) || !bounds.position_bounded_ || jacobian.col(column).isZero() || (moved >= bounds.min_position_ && moved <= bounds.max_position_))
 					continue;
 				jacobian.col(column).setZero();
 				limited_joint_name = this->group->getActiveJointModels()[joint_index]->getName();
@@ -2011,11 +2011,13 @@ bool Optimizer::isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) 
 	return this->is_line_through_object[from_viewpoint * this->viewpoints.size() + to_viewpoint] != 0;
 }
 
-// Empty if no joint jumps or passes its limit.
+// Empty if no joint jumps or passes its limit; the free-spin last joint is not tested.
 std::string Optimizer::describeBadJointStep(const Joints& before, const Joints& after) const
 {
 	for (size_t joint_index = 0; joint_index < after.size(); ++joint_index)
 	{
+		if (this->isFreeSpinJoint(joint_index))
+			continue;  // it turns evenly along the line, so it is not tested
 		const std::string joint_name = this->group->getActiveJointModels()[joint_index]->getName();
 		const double jump_deg = std::abs(after[joint_index] - before[joint_index]) / radians_per_degree;
 		if (jump_deg > this->settings.tour_settings.path_check_max_joint_jump_deg)
@@ -2350,7 +2352,7 @@ PlacementIkSolutions Optimizer::unwrapFullTurnsAlongTour(const PlacementIkSoluti
 	return unwrapped_ik;
 }
 
-// Shifts full-turn joints by whole turns toward the reference.
+// Shifts full-turn joints by whole turns toward the reference; the last joint is wrapped into +-180 deg instead.
 Joints Optimizer::unwrapFullTurns(const Joints& pose, const Joints& reference) const
 {
 	Joints unwrapped_pose = pose;
@@ -2361,6 +2363,12 @@ Joints Optimizer::unwrapFullTurns(const Joints& pose, const Joints& reference) c
 		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
 		if (bounds.position_bounded_ && bounds.max_position_ - bounds.min_position_ < full_turn)
 			continue;
+		// The last joint stays within +-180 deg, so a turn along a camera line has room both ways.
+		if (this->isFreeSpinJoint(joint_index))
+		{
+			unwrapped_pose[joint_index] = std::remainder(unwrapped_pose[joint_index], full_turn);
+			continue;
+		}
 		const double turns = std::round((reference[joint_index] - unwrapped_pose[joint_index]) / full_turn);
 		for (double shift : {turns, turns - 1.0, turns + 1.0})
 		{
@@ -2391,7 +2399,7 @@ double Optimizer::computeSmallestJointMargin(const std::vector<Joints>& joint_po
 		for (int joint_index : this->counted_joints)
 		{
 			const moveit::core::VariableBounds& bounds = this->getJointBounds(static_cast<size_t>(joint_index));
-			if (!bounds.position_bounded_)
+			if (!bounds.position_bounded_ || this->isFreeSpinJoint(static_cast<size_t>(joint_index)))
 				continue;
 			const double value = pose[static_cast<size_t>(joint_index)];
 			smallest_margin = std::min(smallest_margin, std::min(value - bounds.min_position_, bounds.max_position_ - value));
@@ -2420,6 +2428,14 @@ std::vector<Joints> Optimizer::convertIkSolutionsToVectorOfJoints(const Placemen
 const moveit::core::VariableBounds& Optimizer::getJointBounds(size_t joint_index) const
 {
 	return this->group->getActiveJointModels()[joint_index]->getVariableBounds()[0];
+}
+
+bool Optimizer::isFreeSpinJoint(size_t joint_index) const
+{
+	if (joint_index + 1 != this->group->getActiveJointModels().size())
+		return false;
+	const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+	return !bounds.position_bounded_ || (bounds.min_position_ <= -M_PI && bounds.max_position_ >= M_PI);
 }
 
 std::vector<size_t> Optimizer::getReachedViewpointIndices(const PlacementIkSolutions& placement_ik) const
