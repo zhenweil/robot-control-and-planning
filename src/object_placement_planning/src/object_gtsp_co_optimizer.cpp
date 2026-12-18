@@ -282,6 +282,9 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		}
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
+		// TEMP debug: the breaks left after the kept move.
+		if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
+			this->logReconfigurationBreaks(solution, iteration);
 	}
 	return moved;
 }
@@ -327,6 +330,11 @@ bool Optimizer::expandMargins(TourSolution& solution, double object_step_size, c
 	std::vector<std::pair<size_t, Joints>> break_poses;
 	break_poses = this->getBreakPosesOfReconfigurations(solution);
 	const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
+	// TEMP debug: the collision pairs KME holds for the break poses.
+	for (const room_margins::Margin& margin : break_margins)
+		if (margin.name.rfind("collision ", 0) == 0)
+			RCLCPP_INFO(this->node->get_logger(), "KME break margin: viewpoint %d, %s, room %.2f mm", margin.viewpoint_index, margin.name.c_str(), margin.value * 1000.0);
+	RCLCPP_INFO(this->node->get_logger(), "KME break poses %zu, break margins %zu", break_poses.size(), break_margins.size());
 	margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
 	std::vector<JumpStep> jump_steps;
 	if (this->settings.method_switches.use_jump_turn_margin)
@@ -583,9 +591,7 @@ TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 	const TourSolution solution_in_given_order = this->refinePosesAndScore(given);
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
 	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
-	const bool reaches_more = solution_in_gtsp_order.placement_ik.num_reached > solution_in_given_order.placement_ik.num_reached;
-	const bool cheaper = solution_in_gtsp_order.placement_ik.num_reached == solution_in_given_order.placement_ik.num_reached && solution_in_gtsp_order.total_cost < solution_in_given_order.total_cost;
-	if (reaches_more || cheaper)
+	if (HasFewerReconfigurationsThenShorterTour(solution_in_gtsp_order, solution_in_given_order))
 		return solution_in_gtsp_order;
 	return solution_in_given_order;
 }
@@ -654,6 +660,20 @@ bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution&
 	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
 		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
 	return candidate.total_cost < incumbent.total_cost - 1e-9;
+}
+
+// More reached, then fewer failed edges, then fewer reconfigurations, then shorter tour alone.
+bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
+{
+	if (candidate.order.empty() || incumbent.order.empty())
+		return !candidate.order.empty();
+	if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
+		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
+	if (candidate.num_failed_edges != incumbent.num_failed_edges)
+		return candidate.num_failed_edges < incumbent.num_failed_edges;
+	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
+		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
+	return candidate.tour_length < incumbent.tour_length - 1e-9;
 }
 
 // ---------------------------------------------------------------- Step directions
@@ -1052,8 +1072,17 @@ std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfiguration
 		const bool is_joint_jump = this->settings.method_switches.use_room_frees_jumps && break_reason.find(" jumps ") != std::string::npos;
 		if (is_joint_jump)
 			this->logJump(to_viewpoint, break_reason, from_pose, to_pose, path);
+		// TEMP debug: does KME take this broken edge into its set?
+		RCLCPP_INFO(this->node->get_logger(), "KME break edge %zu -> %zu: %s | added to KME set: %s", from_viewpoint, to_viewpoint, break_reason.c_str(), (is_joint_limit || is_arm_collision || is_joint_jump) ? "yes" : "no");
 		if (is_joint_limit || is_arm_collision || is_joint_jump)
 			break_poses.push_back({to_viewpoint, path.back()});
+		// A collision is freed at the pose right at the contact too.
+		if (is_arm_collision)
+		{
+			Joints contact_pose = path.back();
+			if (this->solveLineStep(path_state, this->getNextCameraPose(path_state, from_pose, to_pose, path), contact_pose).empty())
+				break_poses.push_back({to_viewpoint, contact_pose});
+		}
 		// The robot takes a detour here, so free the joint move too.
 		const Joints colliding_pose = this->findFirstCollidingPoseOnJointMove(path_state, from_pose, to_pose);
 		if (!colliding_pose.empty())
