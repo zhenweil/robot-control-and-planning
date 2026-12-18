@@ -71,7 +71,7 @@ public:
 		const std::string replay_solver = this->GetParameter<std::string>("replay_solver", "saved");
 		const double max_move_per_step = this->GetParameter<double>("reconfiguration_check_camera_move_per_step", 0.01);  // m
 		const double max_turn_per_step = this->GetParameter<double>("reconfiguration_check_camera_turn_per_step_deg", 2.00535) * M_PI / 180.0;
-		const double max_joint_jump = this->GetParameter<double>("path_check_max_joint_jump_deg", 11.45916) * M_PI / 180.0;
+		const double max_joint_jump = this->GetParameter<double>("path_check_max_joint_jump_deg", 10.0) * M_PI / 180.0;
 		const std::string replay_edges_text = this->GetParameter<std::string>("replay_edges", "");
 		const double pause_seconds = this->GetParameter<double>("pause_sec", 1.0);
 		const bool is_showing_collisions = this->GetParameter<bool>("show_collisions", true);

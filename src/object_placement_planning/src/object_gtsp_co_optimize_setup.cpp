@@ -141,14 +141,14 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 	tour_settings.edge_weights.joint_distance = GetParameter<double>(node, "joint_distance_weight", 1.0);
 	tour_settings.edge_weights.max_turn = GetParameter<double>(node, "max_joint_deviation_weight", 1.0);
 	tour_settings.edge_weights.time = GetParameter<double>(node, "travel_time_weight", 0.0);
-	tour_settings.quick_ompl_max_checks = GetIntParameter(node, "co_quick_ompl_max_checks", 5000);
+	tour_settings.quick_ompl_time = GetParameter<double>(node, "co_quick_ompl_time", 0.5);
 	tour_settings.detour_guess_factor = GetParameter<double>(node, "co_detour_guess_factor", 1.5);
 	tour_settings.failed_edge_cost = GetParameter<double>(node, "co_failed_edge_cost", 100.0);
 	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "co_back_off_distances", {0.05, 0.1, 0.2});
 	tour_settings.two_opt_rounds = GetIntParameter(node, "gtsp_two_opt_rounds", 5);
 	tour_settings.reconfiguration_check_camera_move_per_step = GetParameter<double>(node, "reconfiguration_check_camera_move_per_step", 0.01);
 	tour_settings.reconfiguration_check_camera_turn_per_step_deg = GetParameter<double>(node, "reconfiguration_check_camera_turn_per_step_deg", 2.00535);
-	tour_settings.path_check_max_joint_jump_deg = GetParameter<double>(node, "path_check_max_joint_jump_deg", 11.45916);
+	tour_settings.path_check_max_joint_jump_deg = GetParameter<double>(node, "path_check_max_joint_jump_deg", 10.0);
 	tour_settings.gtsp_penalty_rounds = GetIntParameter(node, "co_gtsp_blocked_rounds", 2);
 	tour_settings.num_extra_ik_starts_for_gtsp = GetIntParameter(node, "num_extra_ik_starts_for_gtsp", 4);
 	return tour_settings;
