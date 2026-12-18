@@ -58,11 +58,11 @@
 
     # Descent
     co_max_steps: 200                     # iterations of the one descent (each: reach step, IK in place, tour step)
-    co_stop_after_iterations: 2           # all reached: a descent stops if little gain over this many iterations (0 = off)
+    co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
-    co_initial_step: 0.04                 # m: KME moves start at this step; a rejected try halves it
+    co_initial_step: 0.06                 # m: KME moves start at this step; a rejected try halves it
     co_cpd_max_step: 0.02                 # m: largest CPD step
     co_min_step: 0.001                    # m: no try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
