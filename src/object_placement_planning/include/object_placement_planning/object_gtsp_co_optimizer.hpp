@@ -106,7 +106,7 @@ struct MethodSwitches
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_room_frees_jumps = true;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
-	bool use_jump_turn_margin = true;  // the joint turn a jumping camera step needs is a margin
+	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = true;  // reach and room moves drop the part of their direction that points against the last kept move
 };
