@@ -79,9 +79,8 @@
     # Pose slides (tour length + joint room)
     co_slide: true                        # each step also slides poses along their self-motion
     co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
-    co_room_frees_jumps: false            # true: joint-jump breaks also give the room step margins
-    co_jump_turn_margin: false            # true: KME also lowers the joint turn at camera-line jumps
-    co_tour_before_reached: false         # true: GTSP also solves while viewpoints are missed, at their closest poses
+    co_room_frees_jumps: true             # true: joint-jump breaks also give the room step margins
+    co_jump_turn_margin: true             # true: KME also lowers the joint turn at camera-line jumps
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit

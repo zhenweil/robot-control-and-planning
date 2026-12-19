@@ -7,11 +7,12 @@
 #include <numeric>
 #include <algorithm>
 #include <rcutils/logging.h>
+
+#include <ompl/util/RandomNumbers.h>
+#include <geometric_shapes/shapes.h>
+#include <random_numbers/random_numbers.h>
 #include <moveit/robot_state/conversions.h>
 #include <moveit/kinematic_constraints/utils.h>
-#include <geometric_shapes/shapes.h>
-#include <ompl/util/RandomNumbers.h>
-#include <random_numbers/random_numbers.h>
 
 
 #include "object_placement_planning/gtsp.hpp"
@@ -268,6 +269,10 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	if (!this->isAllReached(best_solution.placement_ik))
 		this->logReachTimes("never reached all");
 	RCLCPP_INFO(this->node->get_logger(), "time (s): descent %.2f, IK %.2f, TSP %.2f, line checks %.2f, detours %.2f, of which OMPL %.2f (%d tries, %d failed, longest success %.2f)", std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->tsp_seconds, this->line_check_seconds, this->detour_seconds, this->ompl_seconds, this->num_ompl_tries, this->num_ompl_failures, this->longest_ompl_success_seconds);
+	std::string back_off_counts;
+	for (size_t distance_index = 0; distance_index < this->settings.tour_settings.back_off_distances.size() && distance_index < this->num_back_off_detours_by_distance.size(); ++distance_index)
+		back_off_counts += " " + std::to_string(static_cast<int>(std::round(100.0 * this->settings.tour_settings.back_off_distances[distance_index]))) + " cm " + std::to_string(this->num_back_off_detours_by_distance[distance_index].load());
+	RCLCPP_INFO(this->node->get_logger(), "detours found by: straight joint move %d, back off:%s, OMPL %d of %d tries", this->num_straight_joint_detours.load(), back_off_counts.c_str(), this->num_ompl_tries - this->num_ompl_failures, this->num_ompl_tries);
 	RCLCPP_INFO(this->node->get_logger(), "step time (s): start solve %.2f, reach move %.2f, pose slide %.2f, retry misses %.2f, tour move %.2f", this->start_solve_seconds, this->reach_step_seconds, this->slide_step_seconds, this->retry_misses_seconds, this->tour_move_seconds);
 	RCLCPP_INFO(this->node->get_logger(), "reach move parts (s): toward misses %.2f, score reached state %.2f, KME %.2f (IK %.2f, keep check %.2f), score kept move %.2f", this->reach_toward_misses_seconds, this->reached_state_score_seconds, this->expand_margins_seconds, this->expand_ik_seconds, this->expand_keep_check_seconds, this->kept_move_score_seconds);
 	this->logMissedViewpoints(best_solution.placement_ik);
@@ -286,30 +291,27 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
 		this->reach_toward_misses_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
 	}
-	// The scoring: pose clean-up, then the tour solve once all are reached; it becomes the working state.
+	// The scoring: pose clean-up, then the tour solve; it becomes the working state.
 	auto score_moved_state = [&]()
 	{
-		// Viewpoint order only once all are reached.
 		solution = this->refinePosesAndScore(solution);
-		if (switches.solve_gtsp_before_reached || this->isAllReached(solution.placement_ik))
-		{
-			if (this->isAllReached(solution.placement_ik))
-				this->logReachTimes("all reached");
-			solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
-		}
+		if (this->isAllReached(solution.placement_ik))
+			this->logReachTimes("all reached");
+		solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
 		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
 		// TEMP debug: the breaks left after the kept move.
 		if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
 			this->logReconfigurationBreaks(solution, iteration);
 	};
-	// A reach move that completes the set is scored before KME: KME works on that tour, and it is the fallback if KME loses viewpoints.
+	// Tour solved after every reach move, before KME.
 	bool is_tour_scored_after_reach = false;
-	if (moved && this->isAllReached(solution.placement_ik))
+	if (moved)
 	{
 		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
 		score_moved_state();
 		this->reached_state_score_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
-		if (HasMoreReachedOrLowerCost(solution, this->best_scored_solution))
+		// Fallback if KME loses viewpoints.
+		if (this->isAllReached(solution.placement_ik) && HasMoreReachedOrLowerCost(solution, this->best_scored_solution))
 			this->best_scored_solution = solution;
 		is_tour_scored_after_reach = true;
 	}
@@ -543,7 +545,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 		return tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;
 	};
 	bool kept = is_move_kept();
-	const bool has_guesses = !this->guessed_edges.empty() && (!this->settings.method_switches.solve_gtsp_before_reached || this->isAllReached(tour_after_move.placement_ik));
+	const bool has_guesses = !this->guessed_edges.empty() && this->isAllReached(tour_after_move.placement_ik);
 	this->dropGuessedEdges();
 	// A move that passes on guesses must also pass on real paths.
 	if (kept && has_guesses)
@@ -631,9 +633,6 @@ TourSolution Optimizer::improveTourForPlacement(const PlacementIkSolutions& plac
 // Scores the given order and a GTSP reorder; keeps the better.
 TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 {
-	// Unless switched on, no GTSP until all are reached; the order stays as given.
-	if (!this->settings.method_switches.solve_gtsp_before_reached && !this->isAllReached(solution.placement_ik))
-		return this->refinePosesAndScore(solution);
 	TourSolution given = solution;
 	// No order yet: an empty tour would score as free.
 	if (given.order.empty())
@@ -2136,12 +2135,20 @@ std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotStat
 {
 	const std::vector<Joints> joint_path = this->traceStraightJointPath(state, from_pose, to_pose);
 	if (!joint_path.empty())
+	{
+		++this->num_straight_joint_detours;
 		return joint_path;
+	}
+	size_t back_off_index = 0;
 	for (double back_off_distance : this->settings.tour_settings.back_off_distances)
 	{
 		const std::vector<Joints> back_off_path = this->traceBackOffPath(state, from_pose, to_pose, back_off_distance);
 		if (!back_off_path.empty())
+		{
+			++this->num_back_off_detours_by_distance[std::min(back_off_index, this->num_back_off_detours_by_distance.size() - 1)];
 			return back_off_path;
+		}
+		++back_off_index;
 	}
 	return {};
 }
@@ -2251,7 +2258,7 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 	this->getReconfigurationEdges(placement_ik, order);
 	// A tour with misses is temporary: guess its detours instead of running OMPL.
 	const bool was_guessing = this->is_guessing_detours;
-	const bool is_temporary_tour = this->settings.method_switches.solve_gtsp_before_reached && !this->isAllReached(placement_ik);
+	const bool is_temporary_tour = !this->isAllReached(placement_ik);
 	if (is_temporary_tour && this->settings.tour_settings.detour_guess_factor > 0.0)
 		this->is_guessing_detours = true;
 	// Real tours must not reuse guessed paths.

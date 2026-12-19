@@ -101,15 +101,14 @@ struct DescentLimits
 struct MethodSwitches
 {
 	bool use_kme = true;  // KME on misses, then on reconfigurations
-	bool use_cpd = true;  // object moves that lower the tour cost
+	bool use_cpd = false;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
-	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
-	bool solve_gtsp_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
+	bool use_room_frees_jumps = true;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
+	bool use_jump_turn_margin = true;  // the joint turn a jumping camera step needs is a margin
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
-	bool use_no_reversal = false;  // reach and room moves drop the part of their direction that points against the last kept move
+	bool use_no_reversal = true;  // reach and room moves drop the part of their direction that points against the last kept move
 };
 
 // Cost terms and the KME keep rule.
@@ -188,17 +187,17 @@ public:
 	// The fewest-reconfiguration tour scored so far; empty order before any.
 	const TourSolution& getFewestReconfigurationsSolution() const;
 	// Diagnostic log: per reconfiguration, did the GTSP choices or wider IK hold a followable pose pair.
-	void logReconfigurationCauses(const TourSolution& solution);
-	void logDetourCauses(const TourSolution& solution);
-
+	
 	const std::vector<int>& getCountedJoints() const;
 	const joint_travel::EdgeWeights& getEdgeWeights() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	// IK for every viewpoint, then the order and poses improved and scored.
 	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
+	
+	void logDetourCauses(const TourSolution& solution);
+	void logReconfigurationCauses(const TourSolution& solution);
 	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const Eigen::Vector3d& object_direction);
-
 private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, int iteration);
@@ -368,6 +367,9 @@ private:
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
+	// Edges the local detours bridged, counted from the parallel detour search.
+	mutable std::atomic<int> num_straight_joint_detours{0};
+	mutable std::array<std::atomic<int>, 4> num_back_off_detours_by_distance{};
 	std::set<std::pair<std::string, int>> published_marker_keys;
 
 	// Logging
