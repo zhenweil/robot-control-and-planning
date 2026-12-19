@@ -168,6 +168,10 @@ public:
 		result_json["y"] = object_position.y();
 		result_json["z"] = object_position.z();
 		result_json["planned_travel_deg"] = all_reached ? planned_length * degrees_per_radian : -1.0;
+		double camera_travel = 0.0;  // m
+		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", solution.edge_paths))
+			camera_travel += std::max(edge_length, 0.0);
+		result_json["camera_travel_m"] = all_reached ? camera_travel : -1.0;
 		result_json["planned_time"] = all_reached ? planned_time : -1.0;  // s
 		result_json["straight_tour_cost_deg"] = solution.tour_length * degrees_per_radian;
 		result_json["failed_edges"] = solution.num_failed_edges;
@@ -214,6 +218,10 @@ public:
 			Json::Value& fewest_json = result_json["fewest_reconfigurations"];
 			fewest_json["reconfigurations"] = fewest_solution.num_reconfigurations;
 			fewest_json["planned_travel_deg"] = fewest_planned_length * degrees_per_radian;
+			double fewest_camera_travel = 0.0;  // m
+			for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", fewest_solution.edge_paths))
+				fewest_camera_travel += std::max(edge_length, 0.0);
+			fewest_json["camera_travel_m"] = fewest_camera_travel;
 			fewest_json["failed_edges"] = fewest_solution.num_failed_edges;
 			fewest_json["x"] = fewest_solution.placement_ik.object_position.x();
 			fewest_json["y"] = fewest_solution.placement_ik.object_position.y();

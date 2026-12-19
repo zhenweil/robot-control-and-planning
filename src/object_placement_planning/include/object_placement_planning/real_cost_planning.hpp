@@ -151,6 +151,13 @@ std::vector<double> PlanTourEdgeTimes(
 	double planning_time,
 	int num_planning_attempts);
 
+// Per saved edge path: how far the link travels in space (m), from its poses along the joint path. An empty path gives -1.
+std::vector<double> MeasureTourEdgeCameraLengths(
+	const moveit::core::RobotModelConstPtr& robot_model,
+	const std::string& group_name,
+	const std::string& link_name,
+	const std::vector<std::vector<std::vector<double>>>& edge_paths);
+
 // Per saved edge path: joint length (rad), link's largest distance (m) and angle (rad) from the straight
 // line, 1 if OMPL planned it. An empty path gives -1.
 std::vector<std::array<double, 4>> MeasureTourEdgePaths(

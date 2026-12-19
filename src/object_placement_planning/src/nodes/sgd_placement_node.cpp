@@ -354,6 +354,10 @@ private:
 		Json::Value fewest_json;
 		fewest_json["reconfigurations"] = this->fewest_solution.num_reconfigurations;
 		fewest_json["planned_travel_deg"] = planned_length * 180.0 / M_PI;
+		double fewest_camera_travel = 0.0;  // m
+		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", this->fewest_solution.edge_paths))
+			fewest_camera_travel += std::max(edge_length, 0.0);
+		fewest_json["camera_travel_m"] = fewest_camera_travel;
 		fewest_json["failed_edges"] = this->fewest_solution.num_failed_edges;
 		fewest_json["x"] = this->fewest_solution.placement_ik.object_position.x();
 		fewest_json["y"] = this->fewest_solution.placement_ik.object_position.y();
@@ -401,6 +405,10 @@ private:
 		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
 		out["has_refined_tour"] = this->has_plannable_tour;
 		out["refined_planned_length_deg"] = planned_travel * 180.0 / M_PI;
+		double camera_travel = 0.0;  // m
+		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths))
+			camera_travel += std::max(edge_length, 0.0);
+		out["camera_travel_m"] = all_reached ? camera_travel : -1.0;
 		out["refined_reconfigurations"] = num_reconfigurations;
 
 		// A reconfiguration by camera deviation: an edge whose run path strays farther than the threshold from the straight line.
