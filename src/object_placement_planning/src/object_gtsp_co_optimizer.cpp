@@ -29,8 +29,8 @@ namespace
 
 // A margin blocks if its room above the clearance is under this many safe distances.
 // TODO: 6 and 2 were never tuned; check other values on the hard cases.
-constexpr double miss_blocking_multiple = 6.0; //TODO: this magic numbers are stupid.
-constexpr double reached_blocking_multiple = 2.0;
+constexpr double miss_blocking_multiple = 1.0; //TODO: this magic numbers are stupid.
+constexpr double reached_blocking_multiple = 1.0;
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double joint_path_check_step_deg = 1.0;  // largest joint change between collision checks
 constexpr double radians_per_degree = M_PI / 180.0;
