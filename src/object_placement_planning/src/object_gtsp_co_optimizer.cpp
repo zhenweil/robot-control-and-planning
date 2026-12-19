@@ -29,20 +29,19 @@ namespace
 {
 
 // A margin blocks if its room above the clearance is under this many safe distances.
-// TODO: 6 and 2 were never tuned; check other values on the hard cases.
 constexpr double miss_blocking_multiple = 1.0; //TODO: this magic numbers are stupid.
 constexpr double reached_blocking_multiple = 1.0;
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double joint_path_check_step_deg = 1.0;  // largest joint change between collision checks
 constexpr double radians_per_degree = M_PI / 180.0;
-// The camera cylinder of the robot URDF, behind the tool point along its -z.
-constexpr double camera_body_length = 0.1;   // m
-constexpr double camera_body_radius = 0.01;  // m
-constexpr double camera_body_sample_spacing = 0.005;  // m
+// The tool body cylinder of the robot URDF, behind the tool point along its -z.
+constexpr double tool_body_length = 0.1;   // m
+constexpr double tool_body_radius = 0.01;  // m
+constexpr double tool_body_sample_spacing = 0.005;  // m
 constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls KME (checked 2026-12-05).
 
 // Safe distances that one KME margin unit stands for.
-constexpr double joint_safe_distance = 0.05;  // rad
+constexpr double joint_safe_distance = 3.0 * radians_per_degree;  // 3deg
 constexpr double stretch_safe_distance = 0.02;
 constexpr double collision_safe_distance = 0.01;  // m
 
@@ -54,16 +53,16 @@ Joints AddToJoints(const Joints& joints, const Eigen::VectorXd& change)
 	return result;
 }
 
-// Grid cell of a point, cells camera_body_radius wide.
+// Grid cell of a point, cells tool_body_radius wide.
 std::array<int, 3> GetGridCell(const Eigen::Vector3d& point)
 {
-	return {static_cast<int>(std::floor(point.x() / camera_body_radius)), static_cast<int>(std::floor(point.y() / camera_body_radius)), static_cast<int>(std::floor(point.z() / camera_body_radius))};
+	return {static_cast<int>(std::floor(point.x() / tool_body_radius)), static_cast<int>(std::floor(point.y() / tool_body_radius)), static_cast<int>(std::floor(point.z() / tool_body_radius))};
 }
 
 // Whether the camera body at this pose comes within its radius of a surface point.
 bool IsCameraTouchingSurface(const Eigen::Isometry3d& camera, const std::map<std::array<int, 3>, std::vector<Eigen::Vector3d>>& surface_grid)
 {
-	for (double depth = camera_body_radius; depth <= camera_body_length; depth += camera_body_sample_spacing)
+	for (double depth = tool_body_radius; depth <= tool_body_length; depth += tool_body_sample_spacing)
 	{
 		const Eigen::Vector3d body_point = camera * Eigen::Vector3d(0.0, 0.0, -depth);
 		const std::array<int, 3> center_cell = GetGridCell(body_point);
@@ -75,7 +74,7 @@ bool IsCameraTouchingSurface(const Eigen::Isometry3d& camera, const std::map<std
 					if (found == surface_grid.end())
 						continue;
 					for (const Eigen::Vector3d& surface_point : found->second)
-						if ((surface_point - body_point).squaredNorm() < camera_body_radius * camera_body_radius)
+						if ((surface_point - body_point).squaredNorm() < tool_body_radius * tool_body_radius)
 							return true;
 				}
 	}
@@ -451,20 +450,8 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	// Reaching more comes first: no break check.
 	if (placement_ik_after.num_reached > before.placement_ik.num_reached)
 		return true;
-	// Breaks between viewpoints reached both before and after the move.
-	auto count_breaks = [&](const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
-	{
-		int num_breaks = 0;
-		for (size_t tour_position : this->getReconfigurationEdges(placement_ik, order))
-		{
-			const size_t from_viewpoint = static_cast<size_t>(order[tour_position - 1]);
-			const size_t to_viewpoint = static_cast<size_t>(order[tour_position]);
-			const bool is_kept_edge = before.placement_ik.is_reached[from_viewpoint] && before.placement_ik.is_reached[to_viewpoint] && placement_ik_after.is_reached[from_viewpoint] && placement_ik_after.is_reached[to_viewpoint];
-			num_breaks += is_kept_edge ? 1 : 0;
-		}
-		return num_breaks;
-	};
-	const int num_breaks_before = count_breaks(before.placement_ik, before.order);
+	// Every broken edge counts, also one that ends at a missed viewpoint.
+	const int num_breaks_before = static_cast<int>(this->getReconfigurationEdges(before.placement_ik, before.order).size());
 	// Keep the cached paths: checking another position would clear them.
 	const auto straight_paths = this->straight_path_cache;
 	const auto edge_paths = this->edge_path_cache;
@@ -475,7 +462,7 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 		followed_ik = this->unwrapFullTurnsAlongTour(followed_ik, order_after);
 		this->followTourAlongStraightCameraPaths(followed_ik, order_after);
 	}
-	const int num_breaks_after = count_breaks(followed_ik, order_after);
+	const int num_breaks_after = static_cast<int>(this->getReconfigurationEdges(followed_ik, order_after).size());
 	const bool is_kept = num_breaks_after <= num_breaks_before && has_gain;
 	// A kept move keeps its new paths: the tour scoring that follows repeats this check.
 	if (!is_kept)
@@ -1033,7 +1020,7 @@ double Optimizer::computeNextStepTurn(moveit::core::RobotState& state, const Joi
 	return GetLargestJointChange(moved_pose, next_pose);
 }
 
-// Where the camera lines between reached viewpoints jump.
+// Where the camera lines jump, also into a missed viewpoint.
 std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const TourSolution& solution)
 {
 	std::vector<JumpStep> jump_steps;
@@ -1041,8 +1028,6 @@ std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const
 	{
 		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
-			continue;
 		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
 		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
 		moveit::core::RobotState path_state(*this->state);
@@ -1099,7 +1084,7 @@ void Optimizer::logJump(size_t to_viewpoint, const std::string& break_reason, co
 	RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg, next step turn %.1f deg, best after 2 cm object move %.1f deg (%s)", to_viewpoint, break_reason.c_str(), stretch, pose[4] / radians_per_degree, turn_now, best_turn, best_move.c_str());
 }
 
-// Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
+// Where the broken camera lines stop or collide, also into a missed viewpoint: viewpoint and pose.
 std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
 {
 	std::vector<std::pair<size_t, Joints>> break_poses;
@@ -1107,9 +1092,6 @@ std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfiguration
 	{
 		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		// An edge with a missed end is no reconfiguration yet.
-		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
-			continue;
 		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
 		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
 		moveit::core::RobotState path_state(*this->state);
