@@ -1175,7 +1175,7 @@ PlacementIkSolutions Optimizer::solveIkForAllViewpoints(const Eigen::Vector3d& o
 					result = closest_result;
 			if (!result.exact && !closest_results.empty())
 			{
-				placement_ik.closest_ik_candidates[viewpoint_index] = this->keepSolutionsNearBestGap(thread_state, closest_results);
+				placement_ik.closest_ik_candidates[viewpoint_index] = this->scoreCheapestClosestPose(thread_state, closest_results);
 				result = closest_ik::Result();
 				result.found = true;
 				result.q = placement_ik.closest_ik_candidates[viewpoint_index].front().joints;
@@ -1234,23 +1234,15 @@ std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core
 	return results;
 }
 
-// The cheapest closest pose, plus those within max_gap_above_best_closest_ik_pose of its gap.
-std::vector<IkSolution> Optimizer::keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
+// One closest pose is the GTSP choice: the one with the lowest weighted cost.
+std::vector<IkSolution> Optimizer::scoreCheapestClosestPose(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const
 {
-	const IkSettings& ik_settings = this->settings.ik_settings;
-	std::vector<IkSolution> all_solutions;
-	for (const closest_ik::Result& result : closest_results)
-		all_solutions.push_back(this->scoreIkResult(state, result));
-	// The weighted cost already counts room and clearance: start from its cheapest.
+	// The weighted cost already counts room and clearance.
 	size_t cheapest_index = 0;
 	for (size_t result_index = 1; result_index < closest_results.size(); ++result_index)
 		if (closest_results[result_index].weighted_cost < closest_results[cheapest_index].weighted_cost)
 			cheapest_index = result_index;
-	std::vector<IkSolution> near_solutions = {all_solutions[cheapest_index]};
-	for (size_t pose_index = 0; pose_index < all_solutions.size(); ++pose_index)
-		if (pose_index != cheapest_index && all_solutions[pose_index].gap <= all_solutions[cheapest_index].gap + ik_settings.max_gap_above_best_closest_ik_pose)
-			near_solutions.push_back(all_solutions[pose_index]);
-	return near_solutions;
+	return {this->scoreIkResult(state, closest_results[cheapest_index])};
 }
 
 IkSolution Optimizer::scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const

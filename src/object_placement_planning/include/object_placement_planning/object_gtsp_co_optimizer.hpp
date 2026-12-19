@@ -52,7 +52,7 @@ struct PlacementIkSolutions
 	std::vector<char> is_reached;                                // per viewpoint; char, not bool, for thread safety
 	std::vector<IkSolution> ik_solutions;                        // per viewpoint, the solution in use
 	Eigen::Vector3d object_position = Eigen::Vector3d::Zero();   // abs, m
-	std::vector<std::vector<IkSolution>> closest_ik_candidates;  // per missed viewpoint, within max_gap_above_best_closest_ik_pose of the best
+	std::vector<std::vector<IkSolution>> closest_ik_candidates;  // per missed viewpoint, its one closest pose (the cheapest)
 };
 
 // A missed viewpoint's IK solved from one neighbour's pose.
@@ -137,7 +137,6 @@ struct IkSettings
 	int random_ik_seed = 42;
 	double jacobian_damping = 1e-3;
 	int exact_ik_random_attempts = 10;  // exact IK from random starts when the current pose fails
-	double max_gap_above_best_closest_ik_pose = 0.005;  // TODO: check if this is needed
 	double max_closest_ik_gap_to_retry_exact_ik = 0.05;  // m; closer closest poses get an exact IK try
 	closest_ik::SolveSettings exact_solve_settings;
 	closest_ik::SolveSettings closest_solve_settings;
@@ -248,7 +247,7 @@ private:
 	// IK
 	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
 	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts);
-	std::vector<IkSolution> keepSolutionsNearBestGap(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const;
+	std::vector<IkSolution> scoreCheapestClosestPose(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const;
 	IkSolution scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const;
 	double computeClearanceShortfall(moveit::core::RobotState& state, const Joints& joints) const;
 	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
