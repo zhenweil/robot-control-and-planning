@@ -450,8 +450,20 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	// Reaching more comes first: no break check.
 	if (placement_ik_after.num_reached > before.placement_ik.num_reached)
 		return true;
-	// Every broken edge counts, also one that ends at a missed viewpoint.
-	const int num_breaks_before = static_cast<int>(this->getReconfigurationEdges(before.placement_ik, before.order).size());
+	// Breaks between viewpoints reached both before and after the move.
+	auto count_breaks = [&](const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
+	{
+		int num_breaks = 0;
+		for (size_t tour_position : this->getReconfigurationEdges(placement_ik, order))
+		{
+			const size_t from_viewpoint = static_cast<size_t>(order[tour_position - 1]);
+			const size_t to_viewpoint = static_cast<size_t>(order[tour_position]);
+			const bool is_kept_edge = before.placement_ik.is_reached[from_viewpoint] && before.placement_ik.is_reached[to_viewpoint] && placement_ik_after.is_reached[from_viewpoint] && placement_ik_after.is_reached[to_viewpoint];
+			num_breaks += is_kept_edge ? 1 : 0;
+		}
+		return num_breaks;
+	};
+	const int num_breaks_before = count_breaks(before.placement_ik, before.order);
 	// Keep the cached paths: checking another position would clear them.
 	const auto straight_paths = this->straight_path_cache;
 	const auto edge_paths = this->edge_path_cache;
@@ -462,7 +474,7 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 		followed_ik = this->unwrapFullTurnsAlongTour(followed_ik, order_after);
 		this->followTourAlongStraightCameraPaths(followed_ik, order_after);
 	}
-	const int num_breaks_after = static_cast<int>(this->getReconfigurationEdges(followed_ik, order_after).size());
+	const int num_breaks_after = count_breaks(followed_ik, order_after);
 	const bool is_kept = num_breaks_after <= num_breaks_before && has_gain;
 	// A kept move keeps its new paths: the tour scoring that follows repeats this check.
 	if (!is_kept)
@@ -1020,7 +1032,7 @@ double Optimizer::computeNextStepTurn(moveit::core::RobotState& state, const Joi
 	return GetLargestJointChange(moved_pose, next_pose);
 }
 
-// Where the camera lines jump, also into a missed viewpoint.
+// Where the camera lines between reached viewpoints jump.
 std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const TourSolution& solution)
 {
 	std::vector<JumpStep> jump_steps;
@@ -1028,6 +1040,8 @@ std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const
 	{
 		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
+		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
+			continue;
 		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
 		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
 		moveit::core::RobotState path_state(*this->state);
@@ -1084,7 +1098,7 @@ void Optimizer::logJump(size_t to_viewpoint, const std::string& break_reason, co
 	RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg, next step turn %.1f deg, best after 2 cm object move %.1f deg (%s)", to_viewpoint, break_reason.c_str(), stretch, pose[4] / radians_per_degree, turn_now, best_turn, best_move.c_str());
 }
 
-// Where the broken camera lines stop or collide, also into a missed viewpoint: viewpoint and pose.
+// Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
 std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
 {
 	std::vector<std::pair<size_t, Joints>> break_poses;
@@ -1092,6 +1106,9 @@ std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfiguration
 	{
 		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
+		// An edge with a missed end is no reconfiguration yet.
+		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
+			continue;
 		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
 		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
 		moveit::core::RobotState path_state(*this->state);
