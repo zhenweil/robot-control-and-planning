@@ -354,6 +354,17 @@ private:
 	double line_check_seconds = 0.0;
 	double detour_seconds = 0.0;
 	double ompl_seconds = 0.0;
+	double start_solve_seconds = 0.0;  // time per descent step, for the step time log
+	double reach_step_seconds = 0.0;
+	double slide_step_seconds = 0.0;
+	double retry_misses_seconds = 0.0;
+	double tour_move_seconds = 0.0;
+	double reach_toward_misses_seconds = 0.0;  // parts of the reach move
+	double reached_state_score_seconds = 0.0;
+	double expand_margins_seconds = 0.0;
+	double expand_ik_seconds = 0.0;
+	double expand_keep_check_seconds = 0.0;
+	double kept_move_score_seconds = 0.0;
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
