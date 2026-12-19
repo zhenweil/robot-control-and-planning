@@ -238,7 +238,8 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 		const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
 		iterations_without_more_reached = solution.placement_ik.num_reached > most_reached ? 0 : iterations_without_more_reached + 1;
 		most_reached = std::max(most_reached, solution.placement_ik.num_reached);
-		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(solution.placement_ik) && iterations_without_more_reached >= reach_window)
+		// Stop only while no state of this descent has reached everything.
+		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(best_solution.placement_ik) && iterations_without_more_reached >= reach_window)
 		{
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; descent stops", iteration, reach_window);
 			break;
