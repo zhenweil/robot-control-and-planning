@@ -2,26 +2,26 @@
 // Object placement and coverage tour, optimized together in one descent.
 // Each iteration: reach step and KME, pose slides, then CPD.
 
-#include <array>
-#include <atomic>
 #include <set>
 #include <map>
+#include <array>
 #include <mutex>
+#include <tuple>
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
 #include <cstdint>
-#include <tuple>
 #include <utility>
 #include <functional>
 #include <Eigen/Geometry>
 
 #include <rclcpp/rclcpp.hpp>
-#include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
+#include <moveit/planning_pipeline/planning_pipeline.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -68,14 +68,14 @@ struct TourSolution
 {
 	double total_cost = 0.0;             // tour length + gap and reconfiguration penalties
 	double tour_length = 0.0;            // sum of edge costs, from the first viewpoint
+	int num_failed_edges = 0;            // no camera path and OMPL failed
 	int num_blocked_edges = 0;           // edges whose straight joint move collides
 	int num_reconfigurations = 0;        // edges the camera can't follow on a straight path
-	int num_failed_edges = 0;            // no camera path and OMPL failed
 	double smallest_joint_margin = 0.0;  // rad, over the reached poses
-	std::vector<int> order;
-	PlacementIkSolutions placement_ik;
 	std::vector<std::vector<Joints>> edge_paths;  // per edge in tour order, the path run; empty = failed
+	PlacementIkSolutions placement_ik;
 	std::vector<char> edge_used_ompl;             // per edge: no straight camera path
+	std::vector<int> order;
 };
 
 // Most reached, then lowest cost.
@@ -105,7 +105,7 @@ struct MethodSwitches
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included
+	bool use_room_frees_jumps = false;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool solve_gtsp_before_reached = false;  // GTSP also solves while viewpoints are missed, at their closest poses
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
@@ -117,7 +117,7 @@ struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
-	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object
+	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 
 // Object step and pose slide sizes.
