@@ -473,13 +473,18 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 		this->followTourAlongStraightCameraPaths(followed_ik, order_after);
 	}
 	const int num_breaks_after = count_breaks(followed_ik, order_after);
-	this->straight_path_cache = straight_paths;
-	this->edge_path_cache = edge_paths;
-	this->straight_path_cache_position = cache_position;
+	const bool is_kept = num_breaks_after <= num_breaks_before && has_gain;
+	// A kept move keeps its new paths: the tour scoring that follows repeats this check.
+	if (!is_kept)
+	{
+		this->straight_path_cache = straight_paths;
+		this->edge_path_cache = edge_paths;
+		this->straight_path_cache_position = cache_position;
+	}
 	this->placeObjectAt(before.placement_ik.object_position);
 	if (num_breaks_after > num_breaks_before)
 		RCLCPP_INFO(this->node->get_logger(), "move rejected: it adds breaks, %d vs %d", num_breaks_after, num_breaks_before);
-	return num_breaks_after <= num_breaks_before && has_gain;
+	return is_kept;
 }
 
 // Pose slides along self-motion, with the object held still.
