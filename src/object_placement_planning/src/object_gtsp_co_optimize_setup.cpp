@@ -111,7 +111,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	options.position_weight = GetParameter<double>(node, "closest_ik_position_weight", 1.0);
 	options.angle_weight = GetParameter<double>(node, "closest_ik_angle_weight", 0.01);
 	options.collision_weight = GetParameter<double>(node, "closest_ik_collision_weight", 1.0);
-	options.camera_object_weight = GetParameter<double>(node, "closest_ik_camera_object_weight", 1.0);
 	options.self_distance_weight = GetParameter<double>(node, "closest_ik_self_distance_weight", 0.0);
 	options.self_distance_margin = GetParameter<double>(node, "closest_ik_self_distance_margin", 0.08);
 	options.joint_room_weight = GetParameter<double>(node, "closest_ik_joint_room_weight", 1e-3);
@@ -122,7 +121,6 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	ik_settings.exact_solve_settings = options;
 	ik_settings.exact_solve_settings.exact_only = true;
 	ik_settings.closest_solve_settings = options;
-	ik_settings.closest_solve_settings.try_exact_first = false;
 	ik_settings.jacobian_damping = GetParameter<double>(node, "jacobian_damping", 1e-3);
 	ik_settings.max_closest_ik_gap_to_retry_exact_ik = GetParameter<double>(node, "co_max_closest_ik_gap_to_retry_exact_ik", 0.05);
 	ik_settings.random_ik_seed = GetIntParameter(node, "random_seed", 42);

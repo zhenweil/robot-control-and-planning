@@ -107,7 +107,6 @@ public:
 		closest_ik::SolveSettings exact_options = options;
 		exact_options.exact_only = true;
 		closest_ik::SolveSettings wide_options = options;
-		wide_options.try_exact_first = false;
 		closest_ik::SolveSettings narrow_options = wide_options;
 		narrow_options.margin = narrow_margin;
 		const unsigned int num_threads = std::max(1u, std::thread::hardware_concurrency());

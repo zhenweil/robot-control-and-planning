@@ -339,8 +339,10 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 		const double room = world_pairs.dists[pair_index] - GetPairClearance(world_pairs.names[pair_index], context.camera_links, options);
 		if (room >= options.margin)
 			continue;
-		const double weight = IsCameraObjectPair(world_pairs.names[pair_index], context.camera_links) ? options.camera_object_weight : options.collision_weight;
-		add_residual(std::sqrt(weight), options.margin - room, -world_pairs.gradients[pair_index]);
+		// The camera may get near the object: only the final check rejects contact.
+		if (IsCameraObjectPair(world_pairs.names[pair_index], context.camera_links))
+			continue;
+		add_residual(std::sqrt(options.collision_weight), options.margin - room, -world_pairs.gradients[pair_index]);
 	}
 	const ClosePairs self_pairs = ClosePairGradients(self_distances, state, context.group, self_window);
 	for (size_t pair_index = 0; pair_index < self_pairs.names.size(); ++pair_index)
@@ -450,7 +452,7 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
 {
 	Result result;
-	if (options.try_exact_first || options.exact_only)
+	if (options.exact_only)
 		result = SolveExact(scene, state, group, tool, target, start, options);
 	if (!result.found && !options.exact_only)
 		result = SolveWeighted(scene, state, group, tool, target, start, options);
