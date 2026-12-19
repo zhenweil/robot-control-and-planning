@@ -650,8 +650,6 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 {
 	TourSolution refined_solution = solution;
 	refined_solution.placement_ik = this->unwrapFullTurnsAlongTour(refined_solution.placement_ik, refined_solution.order);
-	// Misses first: following camera paths may change poses after.
-	refined_solution.placement_ik = this->solveMissedViewpointIkFromTourNeighbors(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_blocked_edges = static_cast<int>(this->getBlockedEdges(refined_solution.placement_ik, refined_solution.order).size());
 	// The path starts at the first viewpoint; the move from home is free.
@@ -1493,104 +1491,6 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	const double per_reached_viewpoint = 1.0 / std::max(1, num_reached_viewpoints);
 	RCLCPP_INFO(this->node->get_logger(), "GTSP IK choices per reached viewpoint: %.2f, distinct %.2f = current 1 + neighbors %.2f + random starts %.2f (%d reached)", num_all_choices * per_reached_viewpoint, num_distinct_choices * per_reached_viewpoint, num_distinct_from_neighbors * per_reached_viewpoint, num_distinct_from_random_starts * per_reached_viewpoint, num_reached_viewpoints);
 	return ik_pose_candidates;
-}
-
-// Each miss tries IK from its tour neighbours; a smaller gap wins.
-PlacementIkSolutions Optimizer::solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
-{
-	PlacementIkSolutions ik_after_neighbor_solves = placement_ik;
-	std::vector<size_t> miss_positions;
-	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
-		if (!placement_ik.is_reached[static_cast<size_t>(order[tour_position])])
-			miss_positions.push_back(tour_position);
-	if (miss_positions.empty())
-		return ik_after_neighbor_solves;
-	this->placeObjectAt(placement_ik.object_position);
-	if (!(this->neighbor_ik_cache_position == placement_ik.object_position))
-	{
-		this->neighbor_ik_cache.clear();
-		this->neighbor_ik_cache_position = placement_ik.object_position;
-	}
-	// One solve per (miss, neighbour pose), previous neighbour first.
-	std::vector<size_t> pair_miss_index;
-	std::vector<Joints> pair_start_pose;
-	for (size_t miss_index = 0; miss_index < miss_positions.size(); ++miss_index)
-	{
-		const size_t tour_position = miss_positions[miss_index];
-		pair_miss_index.push_back(miss_index);
-		pair_start_pose.push_back(tour_position == 0 ? this->home_pose : placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints);
-		if (tour_position + 1 < order.size())
-		{
-			pair_miss_index.push_back(miss_index);
-			pair_start_pose.push_back(placement_ik.ik_solutions[static_cast<size_t>(order[tour_position + 1])].joints);
-		}
-	}
-	std::vector<NeighborIkResult> pair_results(pair_miss_index.size());
-	this->runInParallel(pair_miss_index.size(), [&](moveit::core::RobotState& thread_state, size_t pair_index)
-	{
-		const size_t viewpoint_index = static_cast<size_t>(order[miss_positions[pair_miss_index[pair_index]]]);
-		const Joints& start_pose = pair_start_pose[pair_index];
-		const std::pair<size_t, Joints> cache_key(viewpoint_index, start_pose);
-		{
-			std::lock_guard<std::mutex> lock(this->neighbor_ik_cache_mutex);
-			const auto entry = this->neighbor_ik_cache.find(cache_key);
-			if (entry != this->neighbor_ik_cache.end())
-			{
-				pair_results[pair_index] = entry->second;
-				return;
-			}
-		}
-		const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
-		closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, start_pose, this->settings.ik_settings.exact_solve_settings);
-		if (!result.exact)
-		{
-			// No clearance push: too slow for every (miss, neighbour) pair.
-			const std::vector<closest_ik::Result> closest_results = this->solveClosestIkFromStarts(thread_state, target, {start_pose});
-			result = closest_results.empty() ? closest_ik::Result() : closest_results.front();
-		}
-		NeighborIkResult neighbor_result;
-		neighbor_result.found = result.found;
-		neighbor_result.exact = result.exact;
-		neighbor_result.solution.joints = result.q;
-		if (result.found && !result.exact)
-			neighbor_result.solution = this->scoreIkResult(thread_state, result);
-		pair_results[pair_index] = neighbor_result;
-		std::lock_guard<std::mutex> lock(this->neighbor_ik_cache_mutex);
-		this->neighbor_ik_cache[cache_key] = neighbor_result;
-	});
-	// Per miss: a smaller gap wins; an exact pose ends the search.
-	std::vector<IkSolution> closer_solutions(miss_positions.size());
-	std::vector<char> found(miss_positions.size(), 0);
-	std::vector<char> miss_done(miss_positions.size(), 0);
-	std::vector<double> best_gap(miss_positions.size());
-	for (size_t miss_index = 0; miss_index < miss_positions.size(); ++miss_index)
-		best_gap[miss_index] = placement_ik.ik_solutions[static_cast<size_t>(order[miss_positions[miss_index]])].gap;
-	for (size_t pair_index = 0; pair_index < pair_miss_index.size(); ++pair_index)
-	{
-		const size_t miss_index = pair_miss_index[pair_index];
-		const NeighborIkResult& neighbor_result = pair_results[pair_index];
-		if (miss_done[miss_index] || !neighbor_result.found || neighbor_result.solution.gap >= best_gap[miss_index])
-			continue;
-		best_gap[miss_index] = neighbor_result.solution.gap;
-		closer_solutions[miss_index] = neighbor_result.solution;
-		found[miss_index] = 1;
-		if (neighbor_result.exact)
-			miss_done[miss_index] = 1;
-	}
-	for (size_t miss_index = 0; miss_index < miss_positions.size(); ++miss_index)
-	{
-		if (!found[miss_index])
-			continue;
-		const size_t viewpoint_index = static_cast<size_t>(order[miss_positions[miss_index]]);
-		ik_after_neighbor_solves.gap_sum += closer_solutions[miss_index].gap - ik_after_neighbor_solves.ik_solutions[viewpoint_index].gap;
-		ik_after_neighbor_solves.ik_solutions[viewpoint_index] = closer_solutions[miss_index];
-		if (closer_solutions[miss_index].gap <= 0.0)
-		{
-			ik_after_neighbor_solves.is_reached[viewpoint_index] = true;
-			ik_after_neighbor_solves.num_reached += 1;
-		}
-	}
-	return ik_after_neighbor_solves;
 }
 
 // Reached poses on followed edges take the arrival pose; returns reconfigurations.
