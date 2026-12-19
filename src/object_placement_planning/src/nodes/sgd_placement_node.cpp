@@ -230,24 +230,13 @@ private:
 	// Refines the tour with the object fixed at `position`, IK starting from SGD's poses; also remembers the tour with the fewest reconfigurations.
 	object_gtsp_co_optimize::TourSolution refineTour(const Eigen::Vector3d& position, const StepResult& step)
 	{
-		std::vector<Joints> start_poses;
-		for (const closest_ik::Result& result : step.closest)
-			start_poses.push_back(result.q);
 		object_gtsp_co_optimize::Settings refine_settings = this->settings;
 		refine_settings.descent_limits.time_budget = std::min(this->refine_time_budget, std::max(1.0, this->time_budget - (this->steady_clock.now() - this->start_time).seconds()));
 		object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
-		const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position, start_poses);
+		const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
 		if (object_gtsp_co_optimize::HasFewerReconfigurations(refiner.getFewestReconfigurationsSolution(), this->fewest_solution))
 			this->fewest_solution = refiner.getFewestReconfigurationsSolution();
 		return solution;
-	}
-
-	// Measured on the paths the refinement scored; empty unless every viewpoint is reached.
-	EdgeDetails measureTourEdges(const object_gtsp_co_optimize::TourSolution& solution) const
-	{
-		if (solution.placement_ik.num_reached < this->num_viewpoints)
-			return {};
-		return MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false);
 	}
 
 	// Refines an all-reached spot and keeps its tour if it plans and is the cheapest so far.
@@ -274,7 +263,7 @@ private:
 			this->best_step = step;
 			this->best_position = position;
 		}
-		const double planned_length = SumPlannedLength(this->measureTourEdges(solution), this->settings.tour_settings.failed_edge_cost);
+		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false), this->settings.tour_settings.failed_edge_cost);
 		RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.1f deg, %d reconfigurations (best cost %.2f)%s; restarting", this->num_restarts + 1, step_index, solution.total_cost, planned_length * 180.0 / M_PI, solution.num_reconfigurations, this->kept_solution.total_cost, is_cheapest ? "  <-- kept" : "");
 	}
 
@@ -359,25 +348,9 @@ private:
 		}
 	}
 
-	// Joint poses of a solution in tour order; empty unless every viewpoint is reached.
-	std::vector<Joints> getTourPoses(const object_gtsp_co_optimize::TourSolution& solution) const
-	{
-		if (solution.placement_ik.num_reached < this->num_viewpoints)
-			return {};
-		return object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(solution.placement_ik, solution.order);
-	}
-
-	// Independent count on the kept tour: MoveIt Cartesian paths along each edge, after the timed search.
-	std::vector<int> findCartesianReconfigurationEdges(const std::vector<Joints>& tour_poses)
-	{
-		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(this->best_position, this->object_rotation));
-		const object_gtsp_co_optimize::TourSettings& tour_settings = this->settings.tour_settings;
-		return FindStraightLineReconfigurationEdges(this->model, this->scene, this->group_name, "tool0", tour_poses, tour_settings.reconfiguration_check_camera_move_per_step, tour_settings.reconfiguration_check_camera_turn_per_step_deg * M_PI / 180.0, tour_settings.path_check_max_joint_jump_deg * M_PI / 180.0);
-	}
-
 	Json::Value describeFewestReconfigurationsTour()
 	{
-		const double planned_length = SumPlannedLength(this->measureTourEdges(this->fewest_solution), this->settings.tour_settings.failed_edge_cost);  // rad
+		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->fewest_solution.edge_paths, this->fewest_solution.edge_used_ompl, /*count_last_joint=*/false), this->settings.tour_settings.failed_edge_cost);  // rad
 		Json::Value fewest_json;
 		fewest_json["reconfigurations"] = this->fewest_solution.num_reconfigurations;
 		fewest_json["planned_travel_deg"] = planned_length * 180.0 / M_PI;
@@ -387,7 +360,7 @@ private:
 		fewest_json["z"] = this->fewest_solution.placement_ik.object_position.z();
 		for (int viewpoint_index : this->fewest_solution.order)
 			fewest_json["tour_order"].append(viewpoint_index);
-		fewest_json["joint_solutions"] = ConvertToJson(this->getTourPoses(this->fewest_solution));
+		fewest_json["joint_solutions"] = ConvertToJson(object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->fewest_solution.placement_ik, this->fewest_solution.order));
 		fewest_json["edge_paths"] = ConvertToJson(this->fewest_solution.edge_paths);
 		RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", this->fewest_solution.num_reconfigurations, planned_length * 180.0 / M_PI);
 		return fewest_json;
@@ -396,8 +369,13 @@ private:
 	void writeResult(double search_seconds)
 	{
 		const bool all_reached = this->has_plannable_tour || this->has_unplannable_spot;
-		const EdgeDetails edge_details = this->measureTourEdges(this->kept_solution);
-		const std::vector<Joints> tour_poses = this->getTourPoses(this->kept_solution);
+		EdgeDetails edge_details;
+		std::vector<Joints> tour_poses;
+		if (this->kept_solution.placement_ik.num_reached == this->num_viewpoints)
+		{
+			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths, this->kept_solution.edge_used_ompl, /*count_last_joint=*/false);
+			tour_poses = object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->kept_solution.placement_ik, this->kept_solution.order);
+		}
 		const double planned_travel = SumPlannedLength(edge_details, this->settings.tour_settings.failed_edge_cost);  // rad
 		const int num_reconfigurations = all_reached ? this->kept_solution.num_reconfigurations : -1;
 		const int num_reached = std::max(0, this->best_step.num_exact);
@@ -425,17 +403,6 @@ private:
 		out["refined_planned_length_deg"] = planned_travel * 180.0 / M_PI;
 		out["refined_reconfigurations"] = num_reconfigurations;
 
-		int num_cartesian_reconfigurations = -1;
-		std::vector<int> reconfiguration_edge_flags;
-		if (this->has_plannable_tour)
-		{
-			reconfiguration_edge_flags = this->findCartesianReconfigurationEdges(tour_poses);
-			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
-				num_cartesian_reconfigurations = static_cast<int>(std::count(reconfiguration_edge_flags.begin(), reconfiguration_edge_flags.end(), 1));
-			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (refinement counted %d)", num_cartesian_reconfigurations, num_reconfigurations);
-		}
-		out["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
-
 		// A reconfiguration by camera deviation: an edge whose run path strays farther than the threshold from the straight line.
 		int num_deviation_reconfigurations = -1;
 		if (!edge_details.empty())
@@ -445,12 +412,6 @@ private:
 			LogCameraDeviation(this->get_logger(), edge_details);
 		}
 		out["deviation_reconfigurations"] = num_deviation_reconfigurations;
-		if (!reconfiguration_edge_flags.empty() && reconfiguration_edge_flags.front() >= 0)
-			for (size_t edge_index = 0; edge_index < reconfiguration_edge_flags.size() && edge_index < edge_details.size(); ++edge_index)
-				if (reconfiguration_edge_flags[edge_index] == 1)
-					RCLCPP_INFO(this->get_logger(), "Reconfiguration edge %zu (MoveIt): camera %.1f cm off the straight line on the run path, %.0f deg, path %.1f rad, %s", edge_index, edge_details[edge_index][1] * 100.0, edge_details[edge_index][2] * 180.0 / M_PI, edge_details[edge_index][0], edge_details[edge_index][3] > 0.5 ? "planned by OMPL" : "straight camera path");
-		for (int flag : reconfiguration_edge_flags)
-			out["edge_reconfiguration"].append(flag == 1);
 		for (const std::array<double, 4>& edge : edge_details)
 		{
 			out["edge_planned_length_rad"].append(edge[0]);

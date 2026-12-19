@@ -173,23 +173,6 @@ std::vector<double> TimeTourEdgePaths(
 	const std::string& group_name,
 	const std::vector<std::vector<std::vector<double>>>& edge_paths);
 
-// Per tour edge (pose i to i + 1): 1 if the end-effector cannot follow the straight Cartesian line, else 0, by the same MoveIt check
-// as CountStraightLineReconfigurations. Every entry is -1 if the group has no IK solver.
-std::vector<int> FindStraightLineReconfigurationEdges(
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor, const std::string& group_name,
-	const std::string& link_name, const std::vector<std::vector<double>>& tour_poses, double max_move_per_step,
-	double max_turn_per_step, double max_joint_jump);
-
-// Independent reconfiguration count: tour edges whose end-effector cannot follow the straight Cartesian line (with an even
-// turn) from the previous pose to the next pose's tool frame, by MoveIt's computeCartesianPath (collision-checked, any joint
-// change above max_joint_jump fails). The move from home is not an edge. -1 if the group has no IK solver.
-int CountStraightLineReconfigurations(
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor, const std::string& group_name,
-	const std::string& link_name, const std::vector<std::vector<double>>& tour_poses, double max_move_per_step,
-	double max_turn_per_step, double max_joint_jump);
-
 // Plans each consecutive leg of selected from start_reference_joints, retrying num_planning_attempts
 // times per leg and keeping the shortest -- affordable since it's only selected.size() calls.
 std::vector<TourTrajectory> PlanFinalTourTrajectories(

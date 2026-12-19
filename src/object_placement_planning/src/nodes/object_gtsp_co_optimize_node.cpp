@@ -124,15 +124,6 @@ public:
 		}
 		const double smallest_margin = optimizer.computeSmallestJointMargin(tour_poses);
 		const double seconds = get_elapsed_seconds();
-		// Independent count, after the timed search: MoveIt Cartesian paths along each edge.
-		int num_cartesian_reconfigurations = -1;
-		std::vector<int> reconfiguration_edge_flags;
-		if (all_reached)
-		{
-			reconfiguration_edge_flags = FindStraightLineReconfigurationEdges(this->model, this->scene, this->group_name, "tool0", tour_poses, settings.tour_settings.reconfiguration_check_camera_move_per_step, settings.tour_settings.reconfiguration_check_camera_turn_per_step_deg / degrees_per_radian, settings.tour_settings.path_check_max_joint_jump_deg / degrees_per_radian);
-			if (reconfiguration_edge_flags.empty() || reconfiguration_edge_flags.front() >= 0)
-				num_cartesian_reconfigurations = static_cast<int>(std::count(reconfiguration_edge_flags.begin(), reconfiguration_edge_flags.end(), 1));
-		}
 		// How far the camera strays from the straight line between consecutive viewpoints on the path that is run, measured on the planned edges.
 		// A reconfiguration by camera deviation: an edge whose run path strays farther than this from the straight line between its viewpoints.
 		const double deviation_threshold = this->getParameter<double>("reconfiguration_deviation_threshold_m", 0.02);
@@ -159,14 +150,8 @@ public:
 			}
 			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges without a straight camera path; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * degrees_per_radian, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * degrees_per_radian : 0.0);
 		}
-		if (!reconfiguration_edge_flags.empty() && reconfiguration_edge_flags.front() >= 0)
-			for (size_t edge_index = 0; edge_index < reconfiguration_edge_flags.size() && edge_index < edge_details.size(); ++edge_index)
-				if (reconfiguration_edge_flags[edge_index] == 1)
-					RCLCPP_INFO(this->get_logger(), "Reconfiguration edge %zu (MoveIt): camera %.1f cm off the straight line on the run path, %.0f deg, path %.1f rad, %s", edge_index, edge_details[edge_index][1] * 100.0, edge_details[edge_index][2] * degrees_per_radian, edge_details[edge_index][0], edge_details[edge_index][3] > 0.5 ? "planned by OMPL" : "straight camera path");
 		if (all_reached)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length * degrees_per_radian, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_time, seconds);
-		if (all_reached)
-			RCLCPP_INFO(this->get_logger(), "MoveIt Cartesian check: %d reconfigurations (this node counted %d)", num_cartesian_reconfigurations, solution.num_reconfigurations);
 		if (all_reached)
 		{
 			optimizer.logReconfigurationCauses(solution);
@@ -187,15 +172,12 @@ public:
 		result_json["straight_tour_cost_deg"] = solution.tour_length * degrees_per_radian;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
-		result_json["cartesian_reconfigurations"] = num_cartesian_reconfigurations;
 		result_json["deviation_reconfigurations"] = num_deviation_reconfigurations;
 		result_json["smallest_joint_margin_deg"] = smallest_margin * degrees_per_radian;
 		result_json["search_seconds"] = search_seconds;
 		result_json["seconds"] = seconds;
 		for (int viewpoint : solution.order)
 			result_json["tour_order"].append(viewpoint);
-		for (int flag : reconfiguration_edge_flags)
-			result_json["edge_reconfiguration"].append(flag == 1);
 		for (const std::array<double, 4>& edge : edge_details)
 		{
 			result_json["edge_planned_length_rad"].append(edge[0]);
