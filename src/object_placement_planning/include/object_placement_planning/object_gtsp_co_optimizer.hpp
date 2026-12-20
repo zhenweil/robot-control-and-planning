@@ -333,7 +333,6 @@ private:
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
 	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it
-	TourSolution best_scored_solution;  // state a reach move completed, before KME can lose viewpoints
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent

@@ -238,8 +238,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 		const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
 		iterations_without_more_reached = solution.placement_ik.num_reached > most_reached ? 0 : iterations_without_more_reached + 1;
 		most_reached = std::max(most_reached, solution.placement_ik.num_reached);
-		// Stop only while no state of this descent has reached everything.
-		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(best_solution.placement_ik) && iterations_without_more_reached >= reach_window)
+		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(solution.placement_ik) && iterations_without_more_reached >= reach_window)
 		{
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; descent stops", iteration, reach_window);
 			break;
@@ -258,12 +257,6 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	}
 	if (best_iteration != last_iteration)
 		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
-	// KME can lose viewpoints, so the best may be the state the reach move completed within an iteration.
-	if (HasMoreReachedOrLowerCost(this->best_scored_solution, best_solution))
-	{
-		RCLCPP_INFO(this->node->get_logger(), "best of the descent was the state a reach move completed: reached %d vs %d at the end of iterations", this->best_scored_solution.placement_ik.num_reached, best_solution.placement_ik.num_reached);
-		best_solution = this->best_scored_solution;
-	}
 	this->logTourSolution("end", best_solution);
 	if (!this->isAllReached(best_solution.placement_ik))
 		this->logReachTimes("never reached all");
@@ -302,18 +295,6 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
 			this->logReconfigurationBreaks(solution, iteration);
 	};
-	// Tour solved after every reach move, before KME.
-	bool is_tour_scored_after_reach = false;
-	if (moved)
-	{
-		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
-		score_moved_state();
-		this->reached_state_score_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
-		// Fallback if KME loses viewpoints.
-		if (this->isAllReached(solution.placement_ik) && HasMoreReachedOrLowerCost(solution, this->best_scored_solution))
-			this->best_scored_solution = solution;
-		is_tour_scored_after_reach = true;
-	}
 	bool is_kme_moved = false;
 	if (switches.use_kme)
 	{
@@ -322,8 +303,8 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		this->expand_margins_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
 	}
 	moved = moved || is_kme_moved;
-	// Scored again only if KME moved the object, or no tour was scored after the reach move.
-	if (is_kme_moved || (moved && !is_tour_scored_after_reach))
+	// The tour is solved once, after the reach move and KME.
+	if (moved)
 	{
 		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
 		score_moved_state();
