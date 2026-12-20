@@ -158,6 +158,15 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 	this->tool = this->model->getLinkModel("tool0");
 	this->camera_links = closest_ik::GetCameraLinks(this->tool);
 	SetJointSpeedLimits(this->model, group_name, this->settings.tour_settings.edge_weights);
+	// Tour edges take the shorter way round every joint that can turn a full turn.
+	this->settings.tour_settings.edge_weights.lower_limit.clear();
+	this->settings.tour_settings.edge_weights.upper_limit.clear();
+	for (size_t joint_index = 0; joint_index < this->home_pose.size(); ++joint_index)
+	{
+		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+		this->settings.tour_settings.edge_weights.lower_limit.push_back(bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::infinity());
+		this->settings.tour_settings.edge_weights.upper_limit.push_back(bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::infinity());
+	}
 	this->counted_joints = joint_travel::AllJoints(static_cast<int>(this->home_pose.size()) - 1);  // the last joint only spins the camera
 	this->num_threads = std::max(1u, std::min(std::thread::hardware_concurrency(), static_cast<unsigned int>(this->viewpoints.size())));
 	random_numbers::RandomNumberGenerator extra_ik_start_rng(static_cast<uint32_t>(this->settings.ik_settings.random_ik_seed));
@@ -1350,6 +1359,8 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		PlacementIkSolutions tour_placement = placement_ik;
 		for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 			tour_placement.ik_solutions[static_cast<size_t>(tour.order[tour_position])].joints = tour.poses[tour_position];
+		// Each pose takes the whole turn closest to the previous pose in this order.
+		tour_placement = this->unwrapFullTurnsAlongTour(tour_placement, tour.order);
 		switches_per_solve += std::to_string(this->getReconfigurationEdges(tour_placement, tour.order).size()) + " ";
 		const std::vector<std::vector<Joints>> edge_paths = this->getTourEdgePaths(tour_placement, tour.order);
 		bool has_new_cost = false;
@@ -1378,6 +1389,7 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		PlacementIkSolutions tour_placement = placement_ik;
 		for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 			tour_placement.ik_solutions[static_cast<size_t>(tour.order[tour_position])].joints = tour.poses[tour_position];
+		tour_placement = this->unwrapFullTurnsAlongTour(tour_placement, tour.order);
 		switches_per_solve += std::to_string(this->getReconfigurationEdges(tour_placement, tour.order).size());
 	}
 	RCLCPP_INFO(this->node->get_logger(), "GTSP switches per solve: %s", switches_per_solve.c_str());
@@ -1396,6 +1408,7 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			placement_ik.ik_solutions[viewpoint_index] = closest_ik_candidate;
 		}
 	}
+	placement_ik = this->unwrapFullTurnsAlongTour(placement_ik, tour.order);
 	return tour.order;
 }
 
@@ -2117,7 +2130,9 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 // No straight camera path: joint move, back off, else OMPL.
 std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
-	const std::vector<Joints> joint_path = this->traceStraightJointPath(state, from_pose, to_pose);
+	// The detour takes the shorter way round every joint that can turn a full turn.
+	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
+	const std::vector<Joints> joint_path = this->traceStraightJointPath(state, from_pose, nearest_to_pose);
 	if (!joint_path.empty())
 	{
 		++this->num_straight_joint_detours;
@@ -2126,7 +2141,7 @@ std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotStat
 	size_t back_off_index = 0;
 	for (double back_off_distance : this->settings.tour_settings.back_off_distances)
 	{
-		const std::vector<Joints> back_off_path = this->traceBackOffPath(state, from_pose, to_pose, back_off_distance);
+		const std::vector<Joints> back_off_path = this->traceBackOffPath(state, from_pose, nearest_to_pose, back_off_distance);
 		if (!back_off_path.empty())
 		{
 			++this->num_back_off_detours_by_distance[std::min(back_off_index, this->num_back_off_detours_by_distance.size() - 1)];
@@ -2309,15 +2324,17 @@ std::vector<size_t> Optimizer::getBlockedEdges(const PlacementIkSolutions& place
 // The first pose on the straight joint move that collides; empty if the move is free.
 Joints Optimizer::findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
+	// The move takes the shorter way round every joint that can turn a full turn.
+	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
 	const double check_step = 0.02;  // rad
-	const int num_checks = std::max(1, static_cast<int>(std::ceil(GetLargestJointChange(from_pose, to_pose) / check_step)));
+	const int num_checks = std::max(1, static_cast<int>(std::ceil(GetLargestJointChange(from_pose, nearest_to_pose) / check_step)));
 	Joints interpolated_pose(from_pose.size());
 	// From the start pose on: home is not an IK pose and may touch the object.
 	for (int check_index = 0; check_index < num_checks; ++check_index)
 	{
 		const double fraction = static_cast<double>(check_index) / num_checks;
 		for (size_t joint_index = 0; joint_index < from_pose.size(); ++joint_index)
-			interpolated_pose[joint_index] = from_pose[joint_index] + fraction * (to_pose[joint_index] - from_pose[joint_index]);
+			interpolated_pose[joint_index] = from_pose[joint_index] + fraction * (nearest_to_pose[joint_index] - from_pose[joint_index]);
 		if (!scene_geometry::IsStateValid(this->scene, &state, this->group, interpolated_pose.data()))
 			return interpolated_pose;
 	}

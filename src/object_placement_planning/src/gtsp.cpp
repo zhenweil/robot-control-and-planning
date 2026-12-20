@@ -195,6 +195,12 @@ std::vector<Stop> Solver::TwoOpt(std::vector<Stop> stops) const
 						old_cost += this->EdgeCost(&stops[j], stops[j + 1]);
 						new_cost += this->EdgeCost(&stops[i], stops[j + 1]);
 					}
+					// Edges inside the segment run the other way after the reversal.
+					for (size_t position = i; position < j; ++position)
+					{
+						old_cost += this->EdgeCost(&stops[position], stops[position + 1]);
+						new_cost += this->EdgeCost(&stops[position + 1], stops[position]);
+					}
 					if (new_cost < old_cost - 1e-9)
 					{
 						std::reverse(

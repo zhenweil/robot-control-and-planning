@@ -16,7 +16,12 @@ struct EdgeWeights
 	double time = 0.0;  // per second of a straight move that stops at both ends; needs the limits below
 	std::vector<double> max_velocity;  // rad/s, every joint
 	std::vector<double> max_acceleration;  // rad/s^2, every joint
+	std::vector<double> lower_limit;  // rad, every joint; empty = poses are compared as written
+	std::vector<double> upper_limit;  // rad, every joint
 };
+
+// Joint values of pose shifted by whole turns toward reference, inside the limits.
+Joints ShiftToNearestTurn(const Joints& pose, const Joints& reference, const std::vector<double>& lower_limit, const std::vector<double>& upper_limit);
 
 // Indices 0 .. num_joints - 1.
 std::vector<int> AllJoints(int num_joints);
