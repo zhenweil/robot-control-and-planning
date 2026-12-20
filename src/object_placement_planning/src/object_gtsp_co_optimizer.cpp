@@ -334,13 +334,11 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 	if (direction.isZero())
 		return false;
 	double step = this->settings.step_sizes.initial_step;
-	// The reach move solves every viewpoint's IK from the home pose.
-	const std::vector<Joints> home_start_poses(this->viewpoints.size(), this->home_pose);
 
 	// Start reach step with 2cm step size. If rejected, half the step size.
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= this->settings.step_sizes.min_step; ++attempt, step *= 0.5)
 	{
-		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), home_start_poses, {});
+		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
 		const bool same_reach_gaps_not_larger = all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached && all_viewpoint_ik_after_move.gap_sum <= solution.placement_ik.gap_sum;
 		const bool kept = reaches_more || same_reach_gaps_not_larger;
@@ -1388,6 +1386,20 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		switches_per_solve += std::to_string(this->getReconfigurationEdges(tour_placement, tour.order).size());
 	}
 	RCLCPP_INFO(this->node->get_logger(), "GTSP switches per solve: %s", switches_per_solve.c_str());
+	// TEMP debug: every candidate of each viewpoint in tour order, joints 1-5 in degrees, and the one taken.
+	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
+	{
+		const size_t viewpoint_index = static_cast<size_t>(tour.order[tour_position]);
+		std::string candidate_text;
+		for (size_t candidate_index = 0; candidate_index < ik_pose_candidates[viewpoint_index].size(); ++candidate_index)
+		{
+			const Joints& candidate = ik_pose_candidates[viewpoint_index][candidate_index];
+			candidate_text += " " + std::to_string(candidate_index) + ":";
+			for (size_t joint_index = 0; joint_index < 5; ++joint_index)
+				candidate_text += std::to_string(std::lround(candidate[joint_index] * 180.0 / M_PI)) + (joint_index < 4 ? "/" : "");
+		}
+		RCLCPP_INFO(this->node->get_logger(), "GTSP candidates position %zu viewpoint %zu %s, took %d of %zu |%s", tour_position, viewpoint_index, placement_ik.is_reached[viewpoint_index] ? "reached" : "missed", FindPoseIndex(ik_pose_candidates[viewpoint_index], tour.poses[tour_position]), ik_pose_candidates[viewpoint_index].size(), candidate_text.c_str());
+	}
 	// Take the tour's poses; a missed viewpoint also takes its closest-IK candidate's gap.
 	for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 	{
