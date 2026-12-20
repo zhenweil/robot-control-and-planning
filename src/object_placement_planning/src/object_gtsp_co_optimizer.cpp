@@ -325,11 +325,13 @@ bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_d
 	if (direction.isZero())
 		return false;
 	double step = this->settings.step_sizes.initial_step;
+	// The reach move solves every viewpoint's IK from the home pose.
+	const std::vector<Joints> home_start_poses(this->viewpoints.size(), this->home_pose);
 
 	// Start reach step with 2cm step size. If rejected, half the step size.
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= this->settings.step_sizes.min_step; ++attempt, step *= 0.5)
 	{
-		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
+		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), home_start_poses, {});
 		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
 		const bool same_reach_gaps_not_larger = all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached && all_viewpoint_ik_after_move.gap_sum <= solution.placement_ik.gap_sum;
 		const bool kept = reaches_more || same_reach_gaps_not_larger;
