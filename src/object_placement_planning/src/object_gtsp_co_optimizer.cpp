@@ -158,7 +158,7 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 	this->tool = this->model->getLinkModel("tool0");
 	this->camera_links = closest_ik::GetCameraLinks(this->tool);
 	SetJointSpeedLimits(this->model, group_name, this->settings.tour_settings.edge_weights);
-	// Tour edges take the shorter way round every joint that can turn a full turn.
+	// Tour edges and straight joint moves take the shorter way round every joint.
 	this->settings.tour_settings.edge_weights.lower_limit.clear();
 	this->settings.tour_settings.edge_weights.upper_limit.clear();
 	for (size_t joint_index = 0; joint_index < this->home_pose.size(); ++joint_index)
@@ -632,7 +632,7 @@ TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 	const TourSolution solution_in_given_order = this->refinePosesAndScore(given);
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
 	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
-	if (IsBetterInReconfigurationsAndTourLength(solution_in_gtsp_order, solution_in_given_order))
+	if (HasFewerReconfigurationsThenShorterTour(solution_in_gtsp_order, solution_in_given_order))
 		return solution_in_gtsp_order;
 	return solution_in_given_order;
 }
@@ -703,8 +703,8 @@ bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution&
 	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
-// Reached and failed edges first, then better in reconfigurations and tour length together.
-bool IsBetterInReconfigurationsAndTourLength(const TourSolution& candidate, const TourSolution& incumbent)
+// More reached, then fewer failed edges, then fewer reconfigurations, then shorter tour alone.
+bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
 {
 	if (candidate.order.empty() || incumbent.order.empty())
 		return !candidate.order.empty();
@@ -712,11 +712,9 @@ bool IsBetterInReconfigurationsAndTourLength(const TourSolution& candidate, cons
 		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
 	if (candidate.num_failed_edges != incumbent.num_failed_edges)
 		return candidate.num_failed_edges < incumbent.num_failed_edges;
-	const bool has_more_reconfigurations = candidate.num_reconfigurations > incumbent.num_reconfigurations;
-	const bool has_longer_tour = candidate.tour_length > incumbent.tour_length + 1e-9;
-	if (has_more_reconfigurations || has_longer_tour)
-		return false;
-	return candidate.num_reconfigurations < incumbent.num_reconfigurations || candidate.tour_length < incumbent.tour_length - 1e-9;
+	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
+		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
+	return candidate.tour_length < incumbent.tour_length - 1e-9;
 }
 
 // ---------------------------------------------------------------- Step directions
@@ -1359,8 +1357,6 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		PlacementIkSolutions tour_placement = placement_ik;
 		for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 			tour_placement.ik_solutions[static_cast<size_t>(tour.order[tour_position])].joints = tour.poses[tour_position];
-		// Each pose takes the whole turn closest to the previous pose in this order.
-		tour_placement = this->unwrapFullTurnsAlongTour(tour_placement, tour.order);
 		switches_per_solve += std::to_string(this->getReconfigurationEdges(tour_placement, tour.order).size()) + " ";
 		const std::vector<std::vector<Joints>> edge_paths = this->getTourEdgePaths(tour_placement, tour.order);
 		bool has_new_cost = false;
@@ -1389,7 +1385,6 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		PlacementIkSolutions tour_placement = placement_ik;
 		for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
 			tour_placement.ik_solutions[static_cast<size_t>(tour.order[tour_position])].joints = tour.poses[tour_position];
-		tour_placement = this->unwrapFullTurnsAlongTour(tour_placement, tour.order);
 		switches_per_solve += std::to_string(this->getReconfigurationEdges(tour_placement, tour.order).size());
 	}
 	RCLCPP_INFO(this->node->get_logger(), "GTSP switches per solve: %s", switches_per_solve.c_str());
@@ -1408,7 +1403,6 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			placement_ik.ik_solutions[viewpoint_index] = closest_ik_candidate;
 		}
 	}
-	placement_ik = this->unwrapFullTurnsAlongTour(placement_ik, tour.order);
 	return tour.order;
 }
 
