@@ -623,7 +623,7 @@ TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 	const TourSolution solution_in_given_order = this->refinePosesAndScore(given);
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
 	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
-	if (HasFewerReconfigurationsThenShorterTour(solution_in_gtsp_order, solution_in_given_order))
+	if (IsBetterInReconfigurationsAndTourLength(solution_in_gtsp_order, solution_in_given_order))
 		return solution_in_gtsp_order;
 	return solution_in_given_order;
 }
@@ -694,8 +694,8 @@ bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution&
 	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
-// More reached, then fewer failed edges, then fewer reconfigurations, then shorter tour alone.
-bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
+// Reached and failed edges first, then better in reconfigurations and tour length together.
+bool IsBetterInReconfigurationsAndTourLength(const TourSolution& candidate, const TourSolution& incumbent)
 {
 	if (candidate.order.empty() || incumbent.order.empty())
 		return !candidate.order.empty();
@@ -703,9 +703,11 @@ bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, cons
 		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
 	if (candidate.num_failed_edges != incumbent.num_failed_edges)
 		return candidate.num_failed_edges < incumbent.num_failed_edges;
-	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
-		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
-	return candidate.tour_length < incumbent.tour_length - 1e-9;
+	const bool has_more_reconfigurations = candidate.num_reconfigurations > incumbent.num_reconfigurations;
+	const bool has_longer_tour = candidate.tour_length > incumbent.tour_length + 1e-9;
+	if (has_more_reconfigurations || has_longer_tour)
+		return false;
+	return candidate.num_reconfigurations < incumbent.num_reconfigurations || candidate.tour_length < incumbent.tour_length - 1e-9;
 }
 
 // ---------------------------------------------------------------- Step directions
