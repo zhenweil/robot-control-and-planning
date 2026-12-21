@@ -364,7 +364,11 @@ private:
 		fewest_json["z"] = this->fewest_solution.placement_ik.object_position.z();
 		for (int viewpoint_index : this->fewest_solution.order)
 			fewest_json["tour_order"].append(viewpoint_index);
-		fewest_json["joint_solutions"] = ConvertToJson(object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->fewest_solution.placement_ik, this->fewest_solution.order));
+		std::vector<Joints> fewest_poses_from_home_to_home = {this->home_pose};
+		const std::vector<Joints> fewest_tour_poses = object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->fewest_solution.placement_ik, this->fewest_solution.order);
+		fewest_poses_from_home_to_home.insert(fewest_poses_from_home_to_home.end(), fewest_tour_poses.begin(), fewest_tour_poses.end());
+		fewest_poses_from_home_to_home.push_back(this->home_pose);
+		fewest_json["joint_solutions"] = ConvertToJson(fewest_poses_from_home_to_home);
 		fewest_json["edge_paths"] = ConvertToJson(this->fewest_solution.edge_paths);
 		RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", this->fewest_solution.num_reconfigurations, planned_length * 180.0 / M_PI);
 		return fewest_json;
@@ -429,7 +433,11 @@ private:
 		}
 		if (!tour_poses.empty())
 		{
-			out["joint_solutions"] = ConvertToJson(tour_poses);
+			// The tour leaves home and returns to it, so edge i joins pose i and pose i + 1.
+			std::vector<Joints> poses_from_home_to_home = {this->home_pose};
+			poses_from_home_to_home.insert(poses_from_home_to_home.end(), tour_poses.begin(), tour_poses.end());
+			poses_from_home_to_home.push_back(this->home_pose);
+			out["joint_solutions"] = ConvertToJson(poses_from_home_to_home);
 			out["edge_paths"] = ConvertToJson(this->kept_solution.edge_paths);  // the scored waypoints, empty = failed; replay and execution use these
 		}
 		if (this->fewest_solution.placement_ik.num_reached == this->num_viewpoints)

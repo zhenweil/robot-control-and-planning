@@ -273,7 +273,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	std::string back_off_counts;
 	for (size_t distance_index = 0; distance_index < this->settings.tour_settings.back_off_distances.size() && distance_index < this->num_back_off_detours_by_distance.size(); ++distance_index)
 		back_off_counts += " " + std::to_string(static_cast<int>(std::round(100.0 * this->settings.tour_settings.back_off_distances[distance_index]))) + " cm " + std::to_string(this->num_back_off_detours_by_distance[distance_index].load());
-	RCLCPP_INFO(this->node->get_logger(), "detours found by: straight joint move %d, back off:%s, OMPL %d of %d tries", this->num_straight_joint_detours.load(), back_off_counts.c_str(), this->num_ompl_tries - this->num_ompl_failures, this->num_ompl_tries);
+	RCLCPP_INFO(this->node->get_logger(), "detours found by: back off:%s, OMPL %d of %d tries", back_off_counts.c_str(), this->num_ompl_tries - this->num_ompl_failures, this->num_ompl_tries);
 	RCLCPP_INFO(this->node->get_logger(), "step time (s): start solve %.2f, reach move %.2f, pose slide %.2f, retry misses %.2f, tour move %.2f", this->start_solve_seconds, this->reach_step_seconds, this->slide_step_seconds, this->retry_misses_seconds, this->tour_move_seconds);
 	RCLCPP_INFO(this->node->get_logger(), "reach move parts (s): toward misses %.2f, score reached state %.2f, KME %.2f (IK %.2f, keep check %.2f), score kept move %.2f", this->reach_toward_misses_seconds, this->reached_state_score_seconds, this->expand_margins_seconds, this->expand_ik_seconds, this->expand_keep_check_seconds, this->kept_move_score_seconds);
 	this->logMissedViewpoints(best_solution.placement_ik);
@@ -643,15 +643,19 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 	refined_solution.placement_ik = this->solveMissedViewpointIkFromTourNeighbors(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_blocked_edges = static_cast<int>(this->getBlockedEdges(refined_solution.placement_ik, refined_solution.order).size());
-	// The path starts at the first viewpoint; the move from home is free.
+	// The path leaves home, visits every viewpoint, and returns home.
 	refined_solution.edge_paths = this->getTourEdgePaths(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.edge_used_ompl.clear();
 	refined_solution.tour_length = 0.0;
 	refined_solution.num_failed_edges = 0;
 	for (size_t edge_index = 0; edge_index < refined_solution.edge_paths.size(); ++edge_index)
 	{
-		const std::pair<Joints, Joints> cache_key(refined_solution.placement_ik.ik_solutions[static_cast<size_t>(refined_solution.order[edge_index])].joints, refined_solution.placement_ik.ik_solutions[static_cast<size_t>(refined_solution.order[edge_index + 1])].joints);
-		refined_solution.edge_used_ompl.push_back(this->straight_path_cache.at(cache_key).first ? 0 : 1);
+		const std::pair<Joints, Joints> cache_key = this->getEdgeEndPoses(refined_solution.placement_ik, refined_solution.order, edge_index);
+		const bool is_followed = this->straight_path_cache.at(cache_key).first;
+		refined_solution.edge_used_ompl.push_back(is_followed ? 0 : 1);
+		// The edges at home count as reconfigurations too; the viewpoint edges are counted above.
+		if (!is_followed && (edge_index == 0 || edge_index + 1 == refined_solution.edge_paths.size()))
+			++refined_solution.num_reconfigurations;
 		refined_solution.tour_length += this->computePathCost(refined_solution.edge_paths[edge_index]);
 		refined_solution.num_failed_edges += refined_solution.edge_paths[edge_index].empty() ? 1 : 0;
 	}
@@ -1364,10 +1368,23 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			const size_t to_viewpoint = static_cast<size_t>(tour.order[tour_position]);
 			const std::pair<int, int> from_key = {tour.order[tour_position - 1], FindPoseIndex(ik_pose_candidates[from_viewpoint], tour.poses[tour_position - 1])};
 			const std::pair<int, int> to_key = {tour.order[tour_position], FindPoseIndex(ik_pose_candidates[to_viewpoint], tour.poses[tour_position])};
-			double extra_cost = this->computePathCost(edge_paths[tour_position - 1]) - joint_travel::EdgeCost(tour.poses[tour_position - 1], tour.poses[tour_position], tour_settings.edge_weights, this->counted_joints);
+			double extra_cost = this->computePathCost(edge_paths[tour_position]) - joint_travel::EdgeCost(tour.poses[tour_position - 1], tour.poses[tour_position], tour_settings.edge_weights, this->counted_joints);
 			if (through_object_charge > 0.0 && this->isLineThroughObject(from_viewpoint, to_viewpoint))
 				extra_cost += through_object_charge;
 			has_new_cost = solver.SetExtraEdgeCost(from_key, to_key, extra_cost) || has_new_cost;
+		}
+		// The edges at home: edge_paths holds the edge from home first and the edge back home last.
+		if (!tour.order.empty())
+		{
+			const size_t first_viewpoint = static_cast<size_t>(tour.order.front());
+			const size_t last_viewpoint = static_cast<size_t>(tour.order.back());
+			const std::pair<int, int> home_key = {-1, -1};
+			const std::pair<int, int> first_key = {tour.order.front(), FindPoseIndex(ik_pose_candidates[first_viewpoint], tour.poses.front())};
+			const std::pair<int, int> last_key = {tour.order.back(), FindPoseIndex(ik_pose_candidates[last_viewpoint], tour.poses.back())};
+			const double start_extra_cost = this->computePathCost(edge_paths.front()) - joint_travel::EdgeCost(this->home_pose, tour.poses.front(), tour_settings.edge_weights, this->counted_joints);
+			const double return_extra_cost = this->computePathCost(edge_paths.back()) - joint_travel::EdgeCost(tour.poses.back(), this->home_pose, tour_settings.edge_weights, this->counted_joints);
+			has_new_cost = solver.SetExtraEdgeCost(home_key, first_key, start_extra_cost) || has_new_cost;
+			has_new_cost = solver.SetExtraEdgeCost(last_key, home_key, return_extra_cost) || has_new_cost;
 		}
 		if (!has_new_cost)
 		{
@@ -1641,17 +1658,26 @@ std::vector<size_t> Optimizer::getReconfigurationEdges(const PlacementIkSolution
 	const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
 	std::vector<char> followed(order.size(), 0);  // char, not bool: written from several threads
 	std::vector<Joints> end_poses(order.size());
-	this->runInParallel(order.size(), [&](moveit::core::RobotState& thread_state, size_t tour_position)
+	// The two edges at home are followed too, so their paths are cached; they are not in the returned list.
+	this->runInParallel(order.size() + 1, [&](moveit::core::RobotState& thread_state, size_t edge_index)
 	{
+		if (edge_index == 0 || edge_index == order.size())
+		{
+			const auto [from_pose, to_pose] = this->getEdgeEndPoses(placement_ik, order, edge_index);
+			this->followStraightCameraPathToExactPose(thread_state, from_pose, to_pose);
+		}
+		if (edge_index == order.size())
+			return;
+		const size_t tour_position = edge_index;
 		const Joints& to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints;
-		// The move from home is not part of the path, so it is never a reconfiguration.
+		// The pose at the first viewpoint stays as it is; the edge from home is checked above.
 		if (tour_position == 0)
 		{
 			followed[tour_position] = 1;
 			end_poses[tour_position] = to_pose;
 			return;
 		}
-		followed[tour_position] = this->followStraightCameraPath(thread_state, tour_position == 0 ? this->home_pose : placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, to_pose, end_poses[tour_position]) ? 1 : 0;
+		followed[tour_position] = this->followStraightCameraPath(thread_state, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, to_pose, end_poses[tour_position]) ? 1 : 0;
 	});
 	std::vector<size_t> reconfiguration_edges;
 	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
@@ -1857,6 +1883,40 @@ bool Optimizer::followStraightCameraPath(moveit::core::RobotState& state, const 
 	if (is_followed)
 		this->edge_path_cache[cache_key] = path;
 	return is_followed;
+}
+
+// An edge at home counts as followed only when the camera line also ends on the exact pose of the edge; the path then ends on it.
+bool Optimizer::followStraightCameraPathToExactPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose)
+{
+	Joints end_pose;
+	if (!this->followStraightCameraPath(state, from_pose, to_pose, end_pose))
+		return false;
+	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, end_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
+	const bool is_exact = this->describeBadJointStep(end_pose, nearest_to_pose).empty();
+	const std::pair<Joints, Joints> cache_key(from_pose, to_pose);
+	std::lock_guard<std::mutex> lock(this->straight_path_cache_mutex);
+	if (!is_exact)
+	{
+		this->straight_path_cache[cache_key].first = false;
+		this->edge_path_cache.erase(cache_key);
+		return false;
+	}
+	std::vector<Joints>& path = this->edge_path_cache[cache_key];
+	if (path.empty() || path.back() != nearest_to_pose)
+		path.push_back(nearest_to_pose);
+	return true;
+}
+
+// The poses edge edge_index joins: edge 0 leaves home, and the edge after the last viewpoint returns to it.
+std::pair<Joints, Joints> Optimizer::getEdgeEndPoses(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, size_t edge_index) const
+{
+	Joints from_pose = this->home_pose;
+	if (edge_index > 0)
+		from_pose = placement_ik.ik_solutions[static_cast<size_t>(order[edge_index - 1])].joints;
+	Joints to_pose = this->home_pose;
+	if (edge_index < order.size())
+		to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[edge_index])].joints;
+	return {from_pose, to_pose};
 }
 
 // Straight camera path with an even turn, full IK at every step.
@@ -2133,17 +2193,11 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 	return short_path;
 }
 
-// No straight camera path: joint move, back off, else OMPL.
+// No straight camera path: back off, else OMPL.
 std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
 	// The detour takes the shorter way round every joint that can turn a full turn.
 	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
-	const std::vector<Joints> joint_path = this->traceStraightJointPath(state, from_pose, nearest_to_pose);
-	if (!joint_path.empty())
-	{
-		++this->num_straight_joint_detours;
-		return joint_path;
-	}
 	size_t back_off_index = 0;
 	for (double back_off_distance : this->settings.tour_settings.back_off_distances)
 	{
@@ -2259,6 +2313,8 @@ void Optimizer::dropGuessedEdges()
 
 std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
+	if (order.empty())
+		return {};
 	// Places the object and caches every followable edge's path.
 	this->getReconfigurationEdges(placement_ik, order);
 	// A tour with misses is temporary: guess its detours instead of running OMPL.
@@ -2272,9 +2328,9 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 	// Local detours of different edges are independent, so trace them in parallel.
 	const std::chrono::steady_clock::time_point local_timer_start = std::chrono::steady_clock::now();
 	std::vector<std::pair<Joints, Joints>> uncached_keys;
-	for (size_t tour_position = 1; tour_position < order.size(); ++tour_position)
+	for (size_t edge_index = 0; edge_index <= order.size(); ++edge_index)
 	{
-		const std::pair<Joints, Joints> cache_key(placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints);
+		const std::pair<Joints, Joints> cache_key = this->getEdgeEndPoses(placement_ik, order, edge_index);
 		if (this->edge_path_cache.count(cache_key) == 0)
 			uncached_keys.push_back(cache_key);
 	}
@@ -2288,9 +2344,9 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 			this->edge_path_cache.emplace(uncached_keys[key_index], local_paths[key_index]);
 	this->detour_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - local_timer_start).count();
 	std::vector<std::vector<Joints>> edge_paths;
-	for (size_t tour_position = 1; tour_position < order.size(); ++tour_position)
+	for (size_t edge_index = 0; edge_index <= order.size(); ++edge_index)
 	{
-		const std::pair<Joints, Joints> cache_key(placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints);
+		const std::pair<Joints, Joints> cache_key = this->getEdgeEndPoses(placement_ik, order, edge_index);
 		auto cached = this->edge_path_cache.find(cache_key);
 		if (cached == this->edge_path_cache.end())
 		{

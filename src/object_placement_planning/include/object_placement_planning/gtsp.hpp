@@ -30,7 +30,7 @@ class Solver
 {
 public:
 	// viewpoint_ik_poses: IK poses per viewpoint; empty = unreachable, left out of the tour. start_pose: the arm's pose before the
-	// first viewpoint; it only picks the first stop, and the move from it is free. two_opt_rounds: rounds of (segment reversals, then best pose per position). Every joint counts
+	// first viewpoint and after the last one; both moves count in the tour cost. two_opt_rounds: rounds of (segment reversals, then best pose per position). Every joint counts
 	// as travel until SetTravelJoints.
 	Solver(
 		std::vector<std::vector<joint_travel::Joints>> viewpoint_ik_poses, const joint_travel::Joints& start_pose,
@@ -52,8 +52,10 @@ public:
 	Tour SolveFixedOrder(const std::vector<int>& order) const;
 
 private:
-	// Cost of the move into `to`; from = nullptr means from the start pose, which is free.
+	// Cost of the move into `to`; from = nullptr means from the start pose.
 	double EdgeCost(const Stop* from, const Stop& to) const;
+	// Cost of the move from the last stop back to the start pose.
+	double ReturnCost(const Stop& last) const;
 	// Extra cost set by SetExtraEdgeCost between two poses (either order), else 0.
 	double GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to) const;
 	double TourCost(const std::vector<Stop>& stops) const;

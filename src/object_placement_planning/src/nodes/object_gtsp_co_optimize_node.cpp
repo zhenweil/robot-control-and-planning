@@ -189,7 +189,11 @@ public:
 			result_json["edge_camera_orientation_deviation_deg"].append(edge[2] * degrees_per_radian);
 			result_json["edge_used_ompl"].append(edge[3] > 0.5);
 		}
-		for (const Joints& pose : tour_poses)
+		// The tour leaves home and returns to it, so edge i joins pose i and pose i + 1.
+		std::vector<Joints> poses_from_home_to_home = {this->home_pose};
+		poses_from_home_to_home.insert(poses_from_home_to_home.end(), tour_poses.begin(), tour_poses.end());
+		poses_from_home_to_home.push_back(this->home_pose);
+		for (const Joints& pose : poses_from_home_to_home)
 		{
 			Json::Value joints_json(Json::arrayValue);
 			for (double value : pose)
@@ -228,7 +232,11 @@ public:
 			fewest_json["z"] = fewest_solution.placement_ik.object_position.z();
 			for (int viewpoint : fewest_solution.order)
 				fewest_json["tour_order"].append(viewpoint);
-			for (const Joints& pose : optimizer.getPosesInTourOrder(fewest_solution.placement_ik, fewest_solution.order))
+			std::vector<Joints> fewest_poses_from_home_to_home = {this->home_pose};
+			const std::vector<Joints> fewest_tour_poses = optimizer.getPosesInTourOrder(fewest_solution.placement_ik, fewest_solution.order);
+			fewest_poses_from_home_to_home.insert(fewest_poses_from_home_to_home.end(), fewest_tour_poses.begin(), fewest_tour_poses.end());
+			fewest_poses_from_home_to_home.push_back(this->home_pose);
+			for (const Joints& pose : fewest_poses_from_home_to_home)
 			{
 				Json::Value joints_json(Json::arrayValue);
 				for (double value : pose)
@@ -273,7 +281,7 @@ public:
 		if (this->execute_on_robot && !all_reached)
 			RCLCPP_WARN(this->get_logger(), "Not executing: the tour misses viewpoints.");
 		else if (this->execute_on_robot)
-			this->executeTour(solution, viewpoints, tour_poses, marker_publisher);
+			this->executeTour(solution, viewpoints, marker_publisher);
 		while (this->keep_alive && rclcpp::ok())
 		{
 			std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -310,7 +318,7 @@ private:
 	}
 
 	// Drives the robot through the tour along the paths the search scored.
-	void executeTour(const object_gtsp_co_optimize::TourSolution& solution, const std::vector<Eigen::Isometry3d>& viewpoints, const std::vector<Joints>& tour_poses, const MarkerArrayPublisher& marker_publisher)
+	void executeTour(const object_gtsp_co_optimize::TourSolution& solution, const std::vector<Eigen::Isometry3d>& viewpoints, const MarkerArrayPublisher& marker_publisher)
 	{
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
 		if (solution.num_failed_edges > 0)
@@ -337,24 +345,25 @@ private:
 		move_group->setNumPlanningAttempts(this->execution_planning_attempts);
 		move_group->setMaxVelocityScalingFactor(1.0);
 		move_group->setMaxAccelerationScalingFactor(1.0);
-		// Home, the approach and the return are not tour edges: move_group plans them.
-		if (!this->moveToPose(move_group, this->home_pose) || !this->moveToPose(move_group, tour_poses.front()))
+		// The first edge leaves home and the last one returns to it.
+		if (!this->moveToPose(move_group, this->home_pose))
 		{
-			RCLCPP_ERROR(this->get_logger(), "Not executing: could not reach the first tour pose.");
+			RCLCPP_ERROR(this->get_logger(), "Not executing: could not reach home.");
 			return;
 		}
 		for (size_t edge_index = 0; edge_index < edge_messages.size(); ++edge_index)
 		{
-			const Eigen::Isometry3d target = scene_geometry::Translation(object_position) * viewpoints[static_cast<size_t>(solution.order[edge_index + 1])];
-			marker_publisher->publish(BuildCurrentTargetMarkerArray(this->now(), scene_geometry::ToPoseMsg(target)));
+			if (edge_index < solution.order.size())
+			{
+				const Eigen::Isometry3d target = scene_geometry::Translation(object_position) * viewpoints[static_cast<size_t>(solution.order[edge_index])];
+				marker_publisher->publish(BuildCurrentTargetMarkerArray(this->now(), scene_geometry::ToPoseMsg(target)));
+			}
 			if (move_group->execute(edge_messages[edge_index]) != moveit::core::MoveItErrorCode::SUCCESS)
 			{
 				RCLCPP_ERROR(this->get_logger(), "Aborting execution: edge %zu failed to execute.", edge_index);
 				return;
 			}
 		}
-		if (!this->moveToPose(move_group, this->home_pose))
-			RCLCPP_ERROR(this->get_logger(), "Failed to return to home after executing tour");
 	}
 
 	bool moveToPose(const moveit::planning_interface::MoveGroupInterfacePtr& move_group, const Joints& pose)

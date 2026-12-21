@@ -92,7 +92,7 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 		{
 			if (k == 0)
 			{
-				best[k][j] = 0.0;  // the move from the start pose is free
+				best[k][j] = this->EdgeCost(nullptr, {order[k], static_cast<int>(j)});
 				continue;
 			}
 			const size_t u = static_cast<size_t>(order[k - 1]);
@@ -109,9 +109,18 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 		}
 	}
 	tour.poses.resize(order.size());
-	const auto last = std::min_element(best.back().begin(), best.back().end());
-	tour.cost = *last;
-	int j = static_cast<int>(last - best.back().begin());
+	// The tour returns to the start pose after its last viewpoint.
+	int j = -1;
+	tour.cost = std::numeric_limits<double>::max();
+	for (size_t last_pose = 0; last_pose < best.back().size(); ++last_pose)
+	{
+		const double cost_with_return = best.back()[last_pose] + this->ReturnCost({order.back(), static_cast<int>(last_pose)});
+		if (cost_with_return < tour.cost)
+		{
+			tour.cost = cost_with_return;
+			j = static_cast<int>(last_pose);
+		}
+	}
 	for (size_t k = order.size(); k-- > 0;)
 	{
 		tour.poses[k] = poses[static_cast<size_t>(order[k])][static_cast<size_t>(j)];
@@ -122,18 +131,26 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 
 double Solver::EdgeCost(const Stop* from, const Stop& to) const
 {
-	// The tour starts at its first viewpoint; the move from the start pose is free.
-	if (!from)
-		return 0.0;
 	const joint_travel::Joints& to_pose =
 		this->viewpoint_ik_poses[static_cast<size_t>(to.viewpoint)][static_cast<size_t>(to.pose)];
+	// The first move leaves the start pose.
+	if (!from)
+		return joint_travel::EdgeCost(this->start_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({-1, -1}, {to.viewpoint, to.pose});
 	const joint_travel::Joints& from_pose = this->viewpoint_ik_poses[static_cast<size_t>(from->viewpoint)][static_cast<size_t>(from->pose)];
 	return joint_travel::EdgeCost(from_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({from->viewpoint, from->pose}, {to.viewpoint, to.pose});
 }
 
+double Solver::ReturnCost(const Stop& last) const
+{
+	const joint_travel::Joints& last_pose = this->viewpoint_ik_poses[static_cast<size_t>(last.viewpoint)][static_cast<size_t>(last.pose)];
+	return joint_travel::EdgeCost(last_pose, this->start_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({last.viewpoint, last.pose}, {-1, -1});
+}
+
 double Solver::TourCost(const std::vector<Stop>& stops) const
 {
-	double total = 0.0;
+	if (stops.empty())
+		return 0.0;
+	double total = this->ReturnCost(stops.back());
 	for (size_t k = 0; k < stops.size(); ++k)
 		total += this->EdgeCost(k == 0 ? nullptr : &stops[k - 1], stops[k]);
 	return total;
@@ -157,7 +174,7 @@ std::vector<Stop> Solver::NearestNeighborTour() const
 				for (size_t j = 0; j < this->viewpoint_ik_poses[v].size(); ++j)
 				{
 					const Stop cand{static_cast<int>(v), static_cast<int>(j)};
-					// The first stop is the one nearest the start pose; its move is still free in the tour cost.
+					// The first stop is the one nearest the start pose.
 					const double cost = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) : this->EdgeCost(&stops.back(), cand);
 					if (!picked || cost < best)
 					{
@@ -195,6 +212,11 @@ std::vector<Stop> Solver::TwoOpt(std::vector<Stop> stops) const
 						old_cost += this->EdgeCost(&stops[j], stops[j + 1]);
 						new_cost += this->EdgeCost(&stops[i], stops[j + 1]);
 					}
+					else
+					{
+						old_cost += this->ReturnCost(stops[j]);
+						new_cost += this->ReturnCost(stops[i]);
+					}
 					// Edges inside the segment run the other way after the reversal.
 					for (size_t position = i; position < j; ++position)
 					{
@@ -220,6 +242,8 @@ std::vector<Stop> Solver::TwoOpt(std::vector<Stop> stops) const
 				double cost = edge_after(pos, cand);
 				if (pos + 1 < stops.size())
 					cost += this->EdgeCost(&cand, stops[pos + 1]);
+				else
+					cost += this->ReturnCost(cand);
 				if (cost < best_cost)
 				{
 					best_cost = cost;

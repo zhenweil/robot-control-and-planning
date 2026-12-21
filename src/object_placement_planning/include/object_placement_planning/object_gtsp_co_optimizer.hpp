@@ -278,6 +278,8 @@ private:
 	std::vector<Joints> traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planDetourPath(const Joints& from_pose, const Joints& to_pose);
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
+	bool followStraightCameraPathToExactPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose);
+	std::pair<Joints, Joints> getEdgeEndPoses(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, size_t edge_index) const;
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	PlacementIkSolutions wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const;
@@ -373,7 +375,6 @@ private:
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
 	// Edges the local detours bridged, counted from the parallel detour search.
-	mutable std::atomic<int> num_straight_joint_detours{0};
 	mutable std::array<std::atomic<int>, 4> num_back_off_detours_by_distance{};
 	std::set<std::pair<std::string, int>> published_marker_keys;
 };

@@ -7,7 +7,8 @@ import yaml
 from moveit_configs_utils import MoveItConfigsBuilder
 
 # home: the tour's start pose (overrides object_pose.yaml's initial_joints). The other robots' homes put tool0 at the
-# Panda home's tool0 pose, so all robots start the tour from the same camera pose.
+# Panda home's tool0 pose, so all robots start the tour from the same camera pose. The a0509 and ur5e homes have joint 1 turned
+# 90 deg from that pose, so the arm waits beside the workspace; the tour starts and ends there.
 ROBOTS = {
     "panda": {
         "name": "panda",
@@ -67,7 +68,7 @@ ROBOTS = {
         "controllers": "config/moveit_controllers.yaml",
         "group": "manipulator",
         "base_link": "base_link",
-        "home": {"joint_1": -0.0004, "joint_2": -0.1204, "joint_3": 1.1843, "joint_4": 0.0005, "joint_5": 1.9881, "joint_6": 3.1408},
+        "home": {"joint_1": -0.0004 + math.pi / 2.0, "joint_2": -0.1204, "joint_3": 1.1843, "joint_4": 0.0005, "joint_5": 1.9881, "joint_6": 3.1408},
     },
     "ur5e": {
         "name": "ur5e",
@@ -77,7 +78,7 @@ ROBOTS = {
         "controllers": "config/moveit_controllers.yaml",
         "group": "ur_manipulator",
         "base_link": "base_link",
-        "home": {"shoulder_pan_joint": -0.5083, "shoulder_lift_joint": -2.0888, "elbow_joint": 1.6225, "wrist_1_joint": -1.1827, "wrist_2_joint": -1.5273, "wrist_3_joint": -2.0778},
+        "home": {"shoulder_pan_joint": -0.5083 + math.pi / 2.0, "shoulder_lift_joint": -2.0888, "elbow_joint": 1.6225, "wrist_1_joint": -1.1827, "wrist_2_joint": -1.5273, "wrist_3_joint": -2.0778},
     },
     # 500 mm reach: its home keeps the Panda home's camera orientation and x/y but sits lower (z = 0.30 m).
     "ur3e": {
