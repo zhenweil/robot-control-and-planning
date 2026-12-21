@@ -97,7 +97,7 @@ public:
 
 		// A new best that reaches every viewpoint is refined (frozen object) and planned, as for SGD; the cheapest plannable tour is kept.
 		const double refine_time_budget = this->getParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
-		// Returns (failed edges, total cost, planned length in rad, reconfigurations) of the refined tour.
+		// Returns (failed edges, total cost, planned length in m, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
 			object_gtsp_co_optimize::Settings refine_settings = settings;
@@ -109,13 +109,13 @@ public:
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
 			double planned_length = 0.0;
-			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(model, group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false))
+			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(model, group_name, "tool0", solution.edge_paths, solution.edge_used_ompl))
 				planned_length += edge[0] < 0.0 ? settings.tour_settings.failed_edge_cost : edge[0];
 			return std::make_tuple(solution.num_failed_edges, solution.total_cost, planned_length, solution.num_reconfigurations);
 		};
 		bool has_plannable_tour = false;
 		double best_tour_cost = std::numeric_limits<double>::max();
-		double best_planned_length = -1.0;  // rad, of the kept refined tour
+		double best_planned_length = -1.0;  // m, of the kept refined tour
 		int best_reconfigurations = -1;
 		Eigen::Vector3d best_tour_position = best_solution.placement_ik.object_position;
 
@@ -155,7 +155,7 @@ public:
 					best_reconfigurations = num_reconfigurations;
 					best_tour_position = best_solution.placement_ik.object_position;
 				}
-				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.1f deg, %d reconfigurations (best plannable cost %.2f)%s", num_generations, num_failed_edges, tour_cost, planned_length * 180.0 / M_PI, num_reconfigurations, best_tour_cost, is_cheapest ? "  <-- kept" : "");
+				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.3f m, %d reconfigurations (best plannable cost %.2f)%s", num_generations, num_failed_edges, tour_cost, planned_length, num_reconfigurations, best_tour_cost, is_cheapest ? "  <-- kept" : "");
 			}
 			const Eigen::VectorXd& mean = search.getMean();
 			RCLCPP_INFO(this->get_logger(), "generation %d: best of generation reached %d/%d  gap sum %.4f m  reconfigurations %d  tour length %.2f  cost %.2f%s | mean abs (%.4f, %.4f, %.4f)  step %.4f m  %d evaluations  %.0f s", num_generations, generation.front().placement_ik.num_reached, num_viewpoint, generation.front().placement_ik.gap_sum, generation.front().num_reconfigurations, generation.front().tour_length, generation.front().total_cost, improved ? "  <-- new best" : "", mean(0), mean(1), mean(2), search.getStepSize(), num_evaluations, GetElapsedSeconds());
@@ -183,7 +183,7 @@ public:
 		out["seconds"] = seconds;
 		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
 		out["has_refined_tour"] = has_plannable_tour;
-		out["refined_planned_length_deg"] = best_planned_length * 180.0 / M_PI;
+		out["refined_planned_length_m"] = best_planned_length;
 		out["refined_reconfigurations"] = best_reconfigurations;
 		std::ofstream(output_dir + "/cmaes_placement_result.json") << out;
 	}

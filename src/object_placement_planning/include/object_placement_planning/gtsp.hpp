@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
+
 #include "object_placement_planning/joint_travel.hpp"
 
 namespace gtsp
@@ -39,6 +41,10 @@ public:
 	// Indices of the joints that count as travel; empty = all.
 	void SetTravelJoints(const std::vector<int>& indices);
 
+	// Tool position of every IK pose (same shape as viewpoint_ik_poses) and of the start pose. Every edge then also costs
+	// edge.tool_distance per meter of tool travel.
+	void SetToolPositions(std::vector<std::vector<Eigen::Vector3d>> candidate_positions, const Eigen::Vector3d& start_position);
+
 	// Extra cost on the edge between two poses, either direction; true if it changed. A pose is (viewpoint,
 	// index in its IK poses); the start pose is (-1, -1).
 	bool SetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost);
@@ -58,6 +64,8 @@ private:
 	double ReturnCost(const Stop& last) const;
 	// Extra cost set by SetExtraEdgeCost between two poses (either order), else 0.
 	double GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to) const;
+	// Tool travel cost between two poses; the start pose is (-1, -1). Zero without tool positions.
+	double GetToolCost(std::pair<int, int> from, std::pair<int, int> to) const;
 	double TourCost(const std::vector<Stop>& stops) const;
 	std::vector<Stop> NearestNeighborTour() const;
 	// Rounds of segment reversals, then each stop's best pose with its neighbours held fixed.
@@ -70,6 +78,8 @@ private:
 	joint_travel::Joints start_pose;
 	std::vector<int> travel_joints;  // indices of the joints that count as travel
 	std::vector<std::vector<joint_travel::Joints>> viewpoint_ik_poses;
+	std::vector<std::vector<Eigen::Vector3d>> candidate_tool_positions;
+	Eigen::Vector3d start_tool_position = Eigen::Vector3d::Zero();
 	std::map<std::pair<std::pair<int, int>, std::pair<int, int>>, double> extra_edge_costs;  // keyed with the smaller end first
 };
 

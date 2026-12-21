@@ -23,6 +23,12 @@ void Solver::SetTravelJoints(const std::vector<int>& indices)
 	this->travel_joints = indices.empty() ? joint_travel::AllJoints(static_cast<int>(this->start_pose.size())) : indices;
 }
 
+void Solver::SetToolPositions(std::vector<std::vector<Eigen::Vector3d>> candidate_positions, const Eigen::Vector3d& start_position)
+{
+	this->candidate_tool_positions = std::move(candidate_positions);
+	this->start_tool_position = start_position;
+}
+
 bool Solver::SetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to, double cost)
 {
 	const bool is_changed = std::abs(this->GetExtraEdgeCost(from, to) - cost) > 1e-6;
@@ -36,6 +42,15 @@ double Solver::GetExtraEdgeCost(std::pair<int, int> from, std::pair<int, int> to
 		return 0.0;
 	const auto found = this->extra_edge_costs.find({std::min(from, to), std::max(from, to)});
 	return found == this->extra_edge_costs.end() ? 0.0 : found->second;
+}
+
+double Solver::GetToolCost(std::pair<int, int> from, std::pair<int, int> to) const
+{
+	if (this->edge.tool_distance <= 0.0 || this->candidate_tool_positions.empty())
+		return 0.0;
+	const Eigen::Vector3d& from_position = from.first < 0 ? this->start_tool_position : this->candidate_tool_positions[static_cast<size_t>(from.first)][static_cast<size_t>(from.second)];
+	const Eigen::Vector3d& to_position = to.first < 0 ? this->start_tool_position : this->candidate_tool_positions[static_cast<size_t>(to.first)][static_cast<size_t>(to.second)];
+	return this->edge.tool_distance * (to_position - from_position).norm();
 }
 
 Tour Solver::Solve(const std::vector<int>& initial_order) const
@@ -99,7 +114,7 @@ Tour Solver::SolveFixedOrder(const std::vector<int>& order_in) const
 			for (size_t i = 0; i < poses[u].size(); ++i)
 			{
 				const double c =
-					best[k - 1][i] + joint_travel::EdgeCost(poses[u][i], poses[v][j], this->edge, this->travel_joints) + this->GetExtraEdgeCost({static_cast<int>(u), static_cast<int>(i)}, {static_cast<int>(v), static_cast<int>(j)});
+					best[k - 1][i] + joint_travel::EdgeCost(poses[u][i], poses[v][j], this->edge, this->travel_joints) + this->GetExtraEdgeCost({static_cast<int>(u), static_cast<int>(i)}, {static_cast<int>(v), static_cast<int>(j)}) + this->GetToolCost({static_cast<int>(u), static_cast<int>(i)}, {static_cast<int>(v), static_cast<int>(j)});
 				if (c < best[k][j])
 				{
 					best[k][j] = c;
@@ -135,15 +150,15 @@ double Solver::EdgeCost(const Stop* from, const Stop& to) const
 		this->viewpoint_ik_poses[static_cast<size_t>(to.viewpoint)][static_cast<size_t>(to.pose)];
 	// The first move leaves the start pose.
 	if (!from)
-		return joint_travel::EdgeCost(this->start_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({-1, -1}, {to.viewpoint, to.pose});
+		return joint_travel::EdgeCost(this->start_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({-1, -1}, {to.viewpoint, to.pose}) + this->GetToolCost({-1, -1}, {to.viewpoint, to.pose});
 	const joint_travel::Joints& from_pose = this->viewpoint_ik_poses[static_cast<size_t>(from->viewpoint)][static_cast<size_t>(from->pose)];
-	return joint_travel::EdgeCost(from_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({from->viewpoint, from->pose}, {to.viewpoint, to.pose});
+	return joint_travel::EdgeCost(from_pose, to_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({from->viewpoint, from->pose}, {to.viewpoint, to.pose}) + this->GetToolCost({from->viewpoint, from->pose}, {to.viewpoint, to.pose});
 }
 
 double Solver::ReturnCost(const Stop& last) const
 {
 	const joint_travel::Joints& last_pose = this->viewpoint_ik_poses[static_cast<size_t>(last.viewpoint)][static_cast<size_t>(last.pose)];
-	return joint_travel::EdgeCost(last_pose, this->start_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({last.viewpoint, last.pose}, {-1, -1});
+	return joint_travel::EdgeCost(last_pose, this->start_pose, this->edge, this->travel_joints) + this->GetExtraEdgeCost({last.viewpoint, last.pose}, {-1, -1}) + this->GetToolCost({last.viewpoint, last.pose}, {-1, -1});
 }
 
 double Solver::TourCost(const std::vector<Stop>& stops) const
@@ -175,7 +190,7 @@ std::vector<Stop> Solver::NearestNeighborTour() const
 				{
 					const Stop cand{static_cast<int>(v), static_cast<int>(j)};
 					// The first stop is the one nearest the start pose.
-					const double cost = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) : this->EdgeCost(&stops.back(), cand);
+					const double cost = stops.empty() ? joint_travel::EdgeCost(this->start_pose, this->viewpoint_ik_poses[v][j], this->edge, this->travel_joints) + this->GetToolCost({-1, -1}, {static_cast<int>(v), static_cast<int>(j)}) : this->EdgeCost(&stops.back(), cand);
 					if (!picked || cost < best)
 					{
 						best = cost;
@@ -266,21 +281,31 @@ std::vector<int> Solver::WithMissingInserted(std::vector<int> order) const
 {
 	const std::vector<std::vector<joint_travel::Joints>>& poses = this->viewpoint_ik_poses;
 	const std::vector<int>& joints = this->travel_joints;
+	// Tool travel when the tool positions are known, else joint distance; always each viewpoint's first pose.
+	const bool uses_tool_distance = this->edge.tool_distance > 0.0 && !this->candidate_tool_positions.empty();
+	const auto get_distance = [&](std::pair<int, int> from, std::pair<int, int> to)
+	{
+		if (uses_tool_distance)
+			return this->GetToolCost(from, to);
+		const joint_travel::Joints& from_pose = from.first < 0 ? this->start_pose : poses[static_cast<size_t>(from.first)].front();
+		const joint_travel::Joints& to_pose = to.first < 0 ? this->start_pose : poses[static_cast<size_t>(to.first)].front();
+		return joint_travel::JointDistance(from_pose, to_pose, joints);
+	};
 	for (size_t v = 0; v < poses.size(); ++v)
 	{
 		if (poses[v].empty() || std::find(order.begin(), order.end(), static_cast<int>(v)) != order.end())
 			continue;
-		const joint_travel::Joints& qv = poses[v].front();
+		const std::pair<int, int> inserted_pose{static_cast<int>(v), 0};
 		size_t best_pos = order.size();
 		double best_detour = std::numeric_limits<double>::max();
 		for (size_t pos = 0; pos <= order.size(); ++pos)
 		{
-			const joint_travel::Joints& qa = pos == 0 ? this->start_pose : poses[static_cast<size_t>(order[pos - 1])].front();
-			double detour = joint_travel::JointDistance(qa, qv, joints);
+			const std::pair<int, int> before_pose = pos == 0 ? std::pair<int, int>{-1, -1} : std::pair<int, int>{order[pos - 1], 0};
+			double detour = get_distance(before_pose, inserted_pose);
 			if (pos < order.size())
 			{
-				const joint_travel::Joints& qb = poses[static_cast<size_t>(order[pos])].front();
-				detour += joint_travel::JointDistance(qv, qb, joints) - joint_travel::JointDistance(qa, qb, joints);
+				const std::pair<int, int> after_pose{order[pos], 0};
+				detour += get_distance(inserted_pose, after_pose) - get_distance(before_pose, after_pose);
 			}
 			if (detour < best_detour)
 			{

@@ -860,8 +860,11 @@ std::pair<double, double> MeasureLinkDeviationFromStraightLine(const moveit::cor
 
 std::vector<std::array<double, 4>> MeasureTourEdgePaths(
 	const moveit::core::RobotModelConstPtr& robot_model, const std::string& group_name, const std::string& link_name,
-	const std::vector<std::vector<std::vector<double>>>& edge_paths, const std::vector<char>& edge_used_ompl, bool count_last_joint)
+	const std::vector<std::vector<std::vector<double>>>& edge_paths, const std::vector<char>& edge_used_ompl)
 {
+	moveit::core::RobotState state(robot_model);
+	state.setToDefaultValues();
+	const moveit::core::JointModelGroup* group = state.getJointModelGroup(group_name);
 	std::vector<std::array<double, 4>> edges;
 	for (size_t edge_index = 0; edge_index < edge_paths.size(); ++edge_index)
 	{
@@ -872,14 +875,41 @@ std::vector<std::array<double, 4>> MeasureTourEdgePaths(
 			edges.push_back({-1.0, -1.0, -1.0, used_ompl});
 			continue;
 		}
-		const int num_counted = static_cast<int>(path.front().size()) - (count_last_joint ? 0 : 1);
-		double length = 0.0;
-		for (size_t waypoint_index = 1; waypoint_index < path.size(); ++waypoint_index)
-			length += joint_travel::JointDistance(path[waypoint_index - 1], path[waypoint_index], joint_travel::AllJoints(num_counted));
+		const double length = MeasureToolPathLength(state, group, link_name, path);
 		const std::pair<double, double> deviation = MeasureLinkDeviationFromStraightLine(robot_model, group_name, link_name, path);
 		edges.push_back({length, deviation.first, deviation.second, used_ompl});
 	}
 	return edges;
+}
+
+double MeasureToolPathLength(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const std::string& link_name, const std::vector<std::vector<double>>& path)
+{
+	const double check_step = 0.01;  // rad of the largest joint change between two checked poses
+	state.setJointGroupPositions(group, path.front());
+	state.update();
+	Eigen::Vector3d previous_position = state.getGlobalLinkTransform(link_name).translation();
+	double length = 0.0;
+	for (size_t waypoint_index = 1; waypoint_index < path.size(); ++waypoint_index)
+	{
+		const std::vector<double>& from_joints = path[waypoint_index - 1];
+		const std::vector<double>& to_joints = path[waypoint_index];
+		double largest_change = 0.0;
+		for (size_t joint_index = 0; joint_index < from_joints.size(); ++joint_index)
+			largest_change = std::max(largest_change, std::abs(to_joints[joint_index] - from_joints[joint_index]));
+		const int num_steps = std::max(1, static_cast<int>(std::ceil(largest_change / check_step)));
+		for (int step = 1; step <= num_steps; ++step)
+		{
+			std::vector<double> joints(from_joints.size());
+			for (size_t joint_index = 0; joint_index < joints.size(); ++joint_index)
+				joints[joint_index] = from_joints[joint_index] + static_cast<double>(step) / num_steps * (to_joints[joint_index] - from_joints[joint_index]);
+			state.setJointGroupPositions(group, joints);
+			state.update();
+			const Eigen::Vector3d position = state.getGlobalLinkTransform(link_name).translation();
+			length += (position - previous_position).norm();
+			previous_position = position;
+		}
+	}
+	return length;
 }
 
 std::vector<double> MeasureTourEdgeCameraLengths(
@@ -889,7 +919,6 @@ std::vector<double> MeasureTourEdgeCameraLengths(
 	moveit::core::RobotState state(robot_model);
 	state.setToDefaultValues();
 	const moveit::core::JointModelGroup* group = state.getJointModelGroup(group_name);
-	const double check_step = 0.01;  // rad of the largest joint change between two checked poses
 	std::vector<double> lengths;
 	for (const std::vector<std::vector<double>>& path : edge_paths)
 	{
@@ -898,31 +927,7 @@ std::vector<double> MeasureTourEdgeCameraLengths(
 			lengths.push_back(-1.0);
 			continue;
 		}
-		state.setJointGroupPositions(group, path.front());
-		state.update();
-		Eigen::Vector3d previous_position = state.getGlobalLinkTransform(link_name).translation();
-		double length = 0.0;
-		for (size_t waypoint_index = 1; waypoint_index < path.size(); ++waypoint_index)
-		{
-			const std::vector<double>& from_joints = path[waypoint_index - 1];
-			const std::vector<double>& to_joints = path[waypoint_index];
-			double largest_change = 0.0;
-			for (size_t joint_index = 0; joint_index < from_joints.size(); ++joint_index)
-				largest_change = std::max(largest_change, std::abs(to_joints[joint_index] - from_joints[joint_index]));
-			const int num_steps = std::max(1, static_cast<int>(std::ceil(largest_change / check_step)));
-			for (int step = 1; step <= num_steps; ++step)
-			{
-				std::vector<double> joints(from_joints.size());
-				for (size_t joint_index = 0; joint_index < joints.size(); ++joint_index)
-					joints[joint_index] = from_joints[joint_index] + static_cast<double>(step) / num_steps * (to_joints[joint_index] - from_joints[joint_index]);
-				state.setJointGroupPositions(group, joints);
-				state.update();
-				const Eigen::Vector3d position = state.getGlobalLinkTransform(link_name).translation();
-				length += (position - previous_position).norm();
-				previous_position = position;
-			}
-		}
-		lengths.push_back(length);
+		lengths.push_back(MeasureToolPathLength(state, group, link_name, path));
 	}
 	return lengths;
 }

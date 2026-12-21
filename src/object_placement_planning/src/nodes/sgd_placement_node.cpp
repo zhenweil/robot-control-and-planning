@@ -263,8 +263,8 @@ private:
 			this->best_step = step;
 			this->best_position = position;
 		}
-		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false), this->settings.tour_settings.failed_edge_cost);
-		RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.1f deg, %d reconfigurations (best cost %.2f)%s; restarting", this->num_restarts + 1, step_index, solution.total_cost, planned_length * 180.0 / M_PI, solution.num_reconfigurations, this->kept_solution.total_cost, is_cheapest ? "  <-- kept" : "");
+		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl), this->settings.tour_settings.failed_edge_cost);
+		RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.3f m, %d reconfigurations (best cost %.2f)%s; restarting", this->num_restarts + 1, step_index, solution.total_cost, planned_length, solution.num_reconfigurations, this->kept_solution.total_cost, is_cheapest ? "  <-- kept" : "");
 	}
 
 	// One Adam descent; ends when all are reached, the object stands still, or the steps or time run out.
@@ -350,10 +350,10 @@ private:
 
 	Json::Value describeFewestReconfigurationsTour()
 	{
-		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->fewest_solution.edge_paths, this->fewest_solution.edge_used_ompl, /*count_last_joint=*/false), this->settings.tour_settings.failed_edge_cost);  // rad
+		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->fewest_solution.edge_paths, this->fewest_solution.edge_used_ompl), this->settings.tour_settings.failed_edge_cost);  // m
 		Json::Value fewest_json;
 		fewest_json["reconfigurations"] = this->fewest_solution.num_reconfigurations;
-		fewest_json["planned_travel_deg"] = planned_length * 180.0 / M_PI;
+		fewest_json["planned_travel_m"] = planned_length;
 		double fewest_camera_travel = 0.0;  // m
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", this->fewest_solution.edge_paths))
 			fewest_camera_travel += std::max(edge_length, 0.0);
@@ -370,7 +370,7 @@ private:
 		fewest_poses_from_home_to_home.push_back(this->home_pose);
 		fewest_json["joint_solutions"] = ConvertToJson(fewest_poses_from_home_to_home);
 		fewest_json["edge_paths"] = ConvertToJson(this->fewest_solution.edge_paths);
-		RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", this->fewest_solution.num_reconfigurations, planned_length * 180.0 / M_PI);
+		RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.3f m", this->fewest_solution.num_reconfigurations, planned_length);
 		return fewest_json;
 	}
 
@@ -381,15 +381,15 @@ private:
 		std::vector<Joints> tour_poses;
 		if (this->kept_solution.placement_ik.num_reached == this->num_viewpoints)
 		{
-			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths, this->kept_solution.edge_used_ompl, /*count_last_joint=*/false);
+			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths, this->kept_solution.edge_used_ompl);
 			tour_poses = object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->kept_solution.placement_ik, this->kept_solution.order);
 		}
-		const double planned_travel = SumPlannedLength(edge_details, this->settings.tour_settings.failed_edge_cost);  // rad
+		const double planned_travel = SumPlannedLength(edge_details, this->settings.tour_settings.failed_edge_cost);  // m
 		const int num_reconfigurations = all_reached ? this->kept_solution.num_reconfigurations : -1;
 		const int num_reached = std::max(0, this->best_step.num_exact);
 		const double seconds = (this->steady_clock.now() - this->start_time).seconds();
 		if (all_reached)
-			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned travel %.2f rad (%d restarts, %d steps, %.1f s).", this->best_position.x(), this->best_position.y(), this->best_position.z(), this->num_viewpoints, planned_travel, this->num_restarts, this->num_steps, seconds);
+			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned travel %.3f m (%d restarts, %d steps, %.1f s).", this->best_position.x(), this->best_position.y(), this->best_position.z(), this->num_viewpoints, planned_travel, this->num_restarts, this->num_steps, seconds);
 		else
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%d restarts, %d steps, %.1f s).", this->best_position.x(), this->best_position.y(), this->best_position.z(), num_reached, this->num_viewpoints, this->num_restarts, this->num_steps, seconds);
 
@@ -408,7 +408,7 @@ private:
 		out["seconds"] = seconds;
 		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
 		out["has_refined_tour"] = this->has_plannable_tour;
-		out["refined_planned_length_deg"] = planned_travel * 180.0 / M_PI;
+		out["refined_planned_length_m"] = planned_travel;
 		double camera_travel = 0.0;  // m
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths))
 			camera_travel += std::max(edge_length, 0.0);
@@ -426,7 +426,7 @@ private:
 		out["deviation_reconfigurations"] = num_deviation_reconfigurations;
 		for (const std::array<double, 4>& edge : edge_details)
 		{
-			out["edge_planned_length_rad"].append(edge[0]);
+			out["edge_planned_length_m"].append(edge[0]);
 			out["edge_camera_position_deviation_m"].append(edge[1]);
 			out["edge_camera_orientation_deviation_deg"].append(edge[2] * 180.0 / M_PI);
 			out["edge_used_ompl"].append(edge[3] > 0.5);

@@ -109,11 +109,11 @@ public:
 		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(object_position, this->object_rotation));
 		// Measured on the paths the search scored; a failed edge counts the failed cost.
 		std::vector<std::array<double, 4>> edge_details;
-		double planned_length = 0.0;  // rad
+		double planned_length = 0.0;  // m
 		double planned_time = 0.0;  // s, for reference
 		if (all_reached)
 		{
-			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl, /*count_last_joint=*/false);
+			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl);
 			const std::vector<double> edge_times = TimeTourEdgePaths(this->model, this->group_name, solution.edge_paths);
 			for (size_t edge_index = 0; edge_index < edge_details.size(); ++edge_index)
 			{
@@ -151,7 +151,7 @@ public:
 			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges without a straight camera path; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * degrees_per_radian, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * degrees_per_radian : 0.0);
 		}
 		if (all_reached)
-			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.1f deg (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length * degrees_per_radian, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_time, seconds);
+			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.3f m (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_time, seconds);
 		if (all_reached)
 		{
 			optimizer.logReconfigurationCauses(solution);
@@ -167,13 +167,13 @@ public:
 		result_json["x"] = object_position.x();
 		result_json["y"] = object_position.y();
 		result_json["z"] = object_position.z();
-		result_json["planned_travel_deg"] = all_reached ? planned_length * degrees_per_radian : -1.0;
+		result_json["planned_travel_m"] = all_reached ? planned_length : -1.0;
 		double camera_travel = 0.0;  // m
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", solution.edge_paths))
 			camera_travel += std::max(edge_length, 0.0);
 		result_json["camera_travel_m"] = all_reached ? camera_travel : -1.0;
 		result_json["planned_time"] = all_reached ? planned_time : -1.0;  // s
-		result_json["straight_tour_cost_deg"] = solution.tour_length * degrees_per_radian;
+		result_json["straight_tour_cost_m"] = solution.tour_length;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
 		result_json["deviation_reconfigurations"] = num_deviation_reconfigurations;
@@ -184,7 +184,7 @@ public:
 			result_json["tour_order"].append(viewpoint);
 		for (const std::array<double, 4>& edge : edge_details)
 		{
-			result_json["edge_planned_length_rad"].append(edge[0]);
+			result_json["edge_planned_length_m"].append(edge[0]);
 			result_json["edge_camera_position_deviation_m"].append(edge[1]);
 			result_json["edge_camera_orientation_deviation_deg"].append(edge[2] * degrees_per_radian);
 			result_json["edge_used_ompl"].append(edge[3] > 0.5);
@@ -216,12 +216,12 @@ public:
 		// Second tour kept: fewest reconfigurations; the fields above are the cheapest.
 		if (fewest_solution.placement_ik.num_reached == num_viewpoints)
 		{
-			double fewest_planned_length = 0.0;  // rad
-			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(this->model, this->group_name, "tool0", fewest_solution.edge_paths, fewest_solution.edge_used_ompl, /*count_last_joint=*/false))
+			double fewest_planned_length = 0.0;  // m
+			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(this->model, this->group_name, "tool0", fewest_solution.edge_paths, fewest_solution.edge_used_ompl))
 				fewest_planned_length += edge[0] < 0.0 ? settings.tour_settings.failed_edge_cost : edge[0];
 			Json::Value& fewest_json = result_json["fewest_reconfigurations"];
 			fewest_json["reconfigurations"] = fewest_solution.num_reconfigurations;
-			fewest_json["planned_travel_deg"] = fewest_planned_length * degrees_per_radian;
+			fewest_json["planned_travel_m"] = fewest_planned_length;
 			double fewest_camera_travel = 0.0;  // m
 			for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", fewest_solution.edge_paths))
 				fewest_camera_travel += std::max(edge_length, 0.0);
@@ -255,7 +255,7 @@ public:
 				}
 				fewest_json["edge_paths"].append(path_json);
 			}
-			RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.1f deg", fewest_solution.num_reconfigurations, fewest_planned_length * degrees_per_radian);
+			RCLCPP_INFO(this->get_logger(), "Fewest-reconfiguration tour: %d reconfigurations, planned length %.3f m", fewest_solution.num_reconfigurations, fewest_planned_length);
 		}
 		std::filesystem::create_directories(this->output_dir);
 		std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result.json") << result_json;

@@ -11,6 +11,7 @@ using Joints = std::vector<double>;
 // Weights of one tour edge's cost.
 struct EdgeWeights
 {
+	double tool_distance = 0.0;  // per meter of tool travel; the solver and the path cost add it when tool positions are known
 	double joint_distance = 1.0;  // per rad of joint distance (L2)
 	double max_turn = 1.0;	// per rad of the largest single-joint turn
 	double time = 0.0;  // per second of a straight move that stops at both ends; needs the limits below
