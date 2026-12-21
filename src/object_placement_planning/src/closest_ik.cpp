@@ -456,10 +456,16 @@ Result Solve(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, movei
 		result = SolveExact(scene, state, group, tool, target, start, options);
 	if (!result.found && !options.exact_only)
 		result = SolveWeighted(scene, state, group, tool, target, start, options);
-	// The solve is done: bring the free-spin joint back into +-180 deg, inside its limits.
-	const int free_joint = GetFreeSpinJoint(state, group);
-	if (result.found && !result.q.empty() && free_joint >= 0)
-		result.q[static_cast<size_t>(free_joint)] = std::remainder(result.q[static_cast<size_t>(free_joint)], 2.0 * M_PI);
+	// The solve is done: bring every joint back into +-180 deg, unless that leaves its limits.
+	if (!result.found || result.q.empty())
+		return result;
+	for (size_t joint_index = 0; joint_index < result.q.size() && joint_index < group->getVariableCount(); ++joint_index)
+	{
+		const moveit::core::VariableBounds& bounds = state.getRobotModel()->getVariableBounds(group->getVariableNames()[joint_index]);
+		const double wrapped_value = std::remainder(result.q[joint_index], 2.0 * M_PI);
+		if (!bounds.position_bounded_ || (wrapped_value >= bounds.min_position_ && wrapped_value <= bounds.max_position_))
+			result.q[joint_index] = wrapped_value;
+	}
 	return result;
 }
 

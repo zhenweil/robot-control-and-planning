@@ -461,7 +461,7 @@ bool Optimizer::isKmeMoveKept(const TourSolution& before, const PlacementIkSolut
 	PlacementIkSolutions followed_ik = placement_ik_after;
 	if (!is_followed)
 	{
-		followed_ik = this->unwrapFullTurnsAlongTour(followed_ik, order_after);
+		followed_ik = this->wrapFullTurnsOfAllPoses(followed_ik);
 		this->followTourAlongStraightCameraPaths(followed_ik, order_after);
 	}
 	const int num_breaks_after = count_breaks(followed_ik, order_after);
@@ -638,7 +638,7 @@ TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 {
 	TourSolution refined_solution = solution;
-	refined_solution.placement_ik = this->unwrapFullTurnsAlongTour(refined_solution.placement_ik, refined_solution.order);
+	refined_solution.placement_ik = this->wrapFullTurnsOfAllPoses(refined_solution.placement_ik);
 	// Misses first: following camera paths may change poses after.
 	refined_solution.placement_ik = this->solveMissedViewpointIkFromTourNeighbors(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.num_reconfigurations = this->followTourAlongStraightCameraPaths(refined_solution.placement_ik, refined_solution.order);
@@ -1432,7 +1432,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 			continue;
 		for (IkSolution& closest_ik_candidate : placement_ik.closest_ik_candidates[viewpoint_index])
 		{
-			closest_ik_candidate.joints = this->unwrapFullTurns(closest_ik_candidate.joints, chosen_joints);
+			closest_ik_candidate.joints = this->wrapFullTurns(closest_ik_candidate.joints);
 			if (closest_ik_candidate.joints != chosen_joints)
 				ik_pose_candidates[viewpoint_index].push_back(closest_ik_candidate.joints);
 		}
@@ -1455,7 +1455,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 				closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, extra_ik_start, exact_solve_settings);
 				if (!result.exact)
 					continue;
-				result.q = this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
+				result.q = this->wrapFullTurns(result.q);
 				const bool is_new = std::none_of(ik_pose_candidates[viewpoint_index].begin(), ik_pose_candidates[viewpoint_index].end(), [&](const Joints& ik_pose_candidate) { return joint_travel::JointDistance(ik_pose_candidate, result.q, this->counted_joints) < same_pose_distance; });
 				if (is_new)
 					ik_pose_candidates[viewpoint_index].push_back(result.q);
@@ -1464,7 +1464,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	}
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 		for (Joints& ik_pose_candidate : ik_pose_candidates[viewpoint_index])
-			ik_pose_candidate = this->unwrapFullTurns(ik_pose_candidate, placement_ik.ik_solutions[viewpoint_index].joints);
+			ik_pose_candidate = this->wrapFullTurns(ik_pose_candidate);
 	// Choices per reached viewpoint, and how many are distinct (0.1 rad apart).
 	int num_reached_viewpoints = 0;
 	int num_all_choices = 0;
@@ -1692,7 +1692,7 @@ void Optimizer::logReconfigurationCauses(const TourSolution& solution)
 			closest_ik::Result result = closest_ik::Solve(this->scene, check_state, this->group, this->tool, target, wide_ik_start, exact_solve_settings);
 			if (!result.exact)
 				continue;
-			result.q = this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
+			result.q = this->wrapFullTurns(result.q);
 			if (std::none_of(wide_choices.begin(), wide_choices.end(), [&](const Joints& wide_choice) { return joint_travel::JointDistance(wide_choice, result.q, this->counted_joints) < same_pose_distance; }))
 				wide_choices.push_back(result.q);
 		}
@@ -1779,7 +1779,7 @@ void Optimizer::logDetourCauses(const TourSolution& solution)
 			closest_ik::Result result = closest_ik::Solve(this->scene, check_state, this->group, this->tool, target, wide_ik_start, exact_solve_settings);
 			if (!result.exact)
 				continue;
-			result.q = this->unwrapFullTurns(result.q, placement_ik.ik_solutions[viewpoint_index].joints);
+			result.q = this->wrapFullTurns(result.q);
 			if (std::none_of(wide_choices.begin(), wide_choices.end(), [&](const Joints& wide_choice) { return joint_travel::JointDistance(wide_choice, result.q, this->counted_joints) < same_pose_distance; }))
 				wide_choices.push_back(result.q);
 		}
@@ -2352,46 +2352,29 @@ bool Optimizer::isStraightJointMoveCollisionFree(moveit::core::RobotState& state
 	return this->findFirstCollidingPoseOnJointMove(state, from_pose, to_pose).empty();
 }
 
-PlacementIkSolutions Optimizer::unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const
+PlacementIkSolutions Optimizer::wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const
 {
-	PlacementIkSolutions unwrapped_ik = placement_ik;
-	const Joints* previous = &this->home_pose;
-	for (int viewpoint : order)
-	{
-		Joints& pose = unwrapped_ik.ik_solutions[static_cast<size_t>(viewpoint)].joints;
-		pose = this->unwrapFullTurns(pose, *previous);
-		previous = &pose;
-	}
-	return unwrapped_ik;
+	PlacementIkSolutions wrapped_ik = placement_ik;
+	for (IkSolution& ik_solution : wrapped_ik.ik_solutions)
+		ik_solution.joints = this->wrapFullTurns(ik_solution.joints);
+	return wrapped_ik;
 }
 
-// Shifts full-turn joints by whole turns toward the reference; the last joint is wrapped into +-180 deg instead.
-Joints Optimizer::unwrapFullTurns(const Joints& pose, const Joints& reference) const
+// Every joint is brought back into +-180 deg, unless that leaves its limits.
+Joints Optimizer::wrapFullTurns(const Joints& pose) const
 {
-	Joints unwrapped_pose = pose;
+	Joints wrapped_pose = pose;
 	const size_t num_joints = this->group->getActiveJointModels().size();
 	const double full_turn = 2.0 * M_PI;
-	for (size_t joint_index = 0; joint_index < unwrapped_pose.size() && joint_index < num_joints && joint_index < reference.size(); ++joint_index)
+	for (size_t joint_index = 0; joint_index < wrapped_pose.size() && joint_index < num_joints; ++joint_index)
 	{
 		const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
-		if (bounds.position_bounded_ && bounds.max_position_ - bounds.min_position_ < full_turn)
-			continue;
-		// The last joint stays within +-180 deg, so a turn along a camera line has room both ways.
-		if (this->isFreeSpinJoint(joint_index))
-		{
-			unwrapped_pose[joint_index] = std::remainder(unwrapped_pose[joint_index], full_turn);
-			continue;
-		}
-		const double turns = std::round((reference[joint_index] - unwrapped_pose[joint_index]) / full_turn);
-		for (double shift : {turns, turns - 1.0, turns + 1.0})
-		{
-			const double value = unwrapped_pose[joint_index] + shift * full_turn;
-			const bool inside = !bounds.position_bounded_ || (value >= bounds.min_position_ && value <= bounds.max_position_);
-			if (inside && std::abs(value - reference[joint_index]) < std::abs(unwrapped_pose[joint_index] - reference[joint_index]))
-				unwrapped_pose[joint_index] = value;
-		}
+		const double value = std::remainder(wrapped_pose[joint_index], full_turn);
+		const bool inside = !bounds.position_bounded_ || (value >= bounds.min_position_ && value <= bounds.max_position_);
+		if (inside)
+			wrapped_pose[joint_index] = value;
 	}
-	return unwrapped_pose;
+	return wrapped_pose;
 }
 
 // ---------------------------------------------------------------- Small helpers

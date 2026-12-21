@@ -280,8 +280,8 @@ private:
 	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
 	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	PlacementIkSolutions unwrapFullTurnsAlongTour(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
-	Joints unwrapFullTurns(const Joints& pose, const Joints& reference) const;
+	PlacementIkSolutions wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const;
+	Joints wrapFullTurns(const Joints& pose) const;
 
 	// Small helpers
 	void placeObjectAt(const Eigen::Vector3d& object_position);
