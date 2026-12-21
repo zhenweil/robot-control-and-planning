@@ -249,7 +249,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 				return {};
 			if (!HasStretchClearance(state, group, tool, options.exact_stretch_margin))
 				return {};
-			return {true, true, pose_error, scene_geometry::PoseGap(pose_error, options.rot_scale), joints};
+			return {true, true, pose_error, pose_error.head<3>().norm(), joints};
 		}
 		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(manipulability::ToolJacobian(state, group, tool, joints), damping) * pose_error;
 		LimitJointStep(joint_step, max_joint_step);
@@ -259,7 +259,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 	return {};
 }
 
-// Pose error and collision cost at one pose: total = |residuals|^2.
+// Position error and collision cost at one pose: total = |residuals|^2.
 struct WeightedCost
 {
 	double total = 0.0;
@@ -293,9 +293,9 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 		residuals.push_back(scale * shortfall);
 		gradients.push_back(scale * shortfall_gradient);
 	};
-	// Pose error: metres, and the angle scaled to metres.
-	for (Eigen::Index row = 0; row < 6; ++row)
-		add_residual(row < 3 ? 1.0 : options.rot_scale, cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
+	// Position error only; orientation is left free.
+	for (Eigen::Index row = 0; row < 3; ++row)
+		add_residual(1.0, cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
 	// Collision shortfall, on top of each pair's clearance.
 	const double window = options.exact_margin + options.margin;
 	collision_detection::DistanceRequest request = CloseRequest(state, context.group, window);
@@ -332,7 +332,7 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	{
 		if (!scene_geometry::IsStateValid(scene, &state, group, joints.data()) || !ClearPathToTarget(scene, state, tool, target.translation(), tool_side))
 			return Result();
-		return Result{true, IsExact(scene, state, group, tool, cost.pose_error, options), cost.pose_error, scene_geometry::PoseGap(cost.pose_error, options.rot_scale), joints, cost.total};
+		return Result{true, IsExact(scene, state, group, tool, cost.pose_error, options), cost.pose_error, cost.pose_error.head<3>().norm(), joints, cost.total};
 	};
 	std::vector<double> joints = start;
 	WeightedCost cost = GetWeightedCost(context, state, joints);
@@ -349,7 +349,7 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 			if (result.exact)
 				return result;
 		}
-		if (HasStalled(best_gap_history, scene_geometry::PoseGap(cost.pose_error, options.rot_scale)))
+		if (HasStalled(best_gap_history, cost.pose_error.head<3>().norm()))
 			break;
 		++num_steps;
 		const Eigen::VectorXd gradient = 2.0 * cost.residual_gradients.transpose() * cost.residuals;

@@ -22,7 +22,6 @@
     # IK
     closest_ik_margin: 0.01               # m: room the closest-IK search keeps on top of each pair's clearance
     closest_ik_weighted_iters: 20         # steps per weighted closest-IK solve
-    rot_metric_scale: 0.1                 # m per rad: weighs a gap's angle against its distance
     jacobian_damping: 0.001               # damped pseudo-inverse in how poses follow the object
 
     # Tour cost: tour length, the joint distance of straight moves (camera spin aside)
