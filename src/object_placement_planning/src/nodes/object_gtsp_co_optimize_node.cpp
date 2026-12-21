@@ -76,15 +76,41 @@ public:
 		auto get_elapsed_seconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
+		// Keep searching until the budget is used: every start that reaches all viewpoints gets its tour solved and refined, and the
+		// cheapest tour is kept. The search time is the time to the first all-reached spot.
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
-		// Until all are reached, restart anywhere in the search box, as SGD does.
+		object_gtsp_co_optimize::TourSolution best_tour;
+		bool has_tour = false;
+		double search_seconds = -1.0;
+		int num_tours = 0;
+		int num_restarts = 0;
+		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner)
+		{
+			if (found.placement_ik.num_reached < num_viewpoints)
+				return;
+			if (search_seconds < 0.0)
+			{
+				search_seconds = get_elapsed_seconds();
+				RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", num_viewpoints, search_seconds, num_restarts);
+			}
+			const double tour_start = get_elapsed_seconds();
+			const object_gtsp_co_optimize::TourSolution tour = owner.refineTour(found.placement_ik);
+			++num_tours;
+			const bool is_cheapest = !has_tour || tour.total_cost < best_tour.total_cost - 1e-9;
+			RCLCPP_INFO(this->get_logger(), "Tour %d refined in %.1f s at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, get_elapsed_seconds() - tour_start, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
+			if (is_cheapest)
+			{
+				best_tour = tour;
+				has_tour = true;
+			}
+		};
+		consider(solution, optimizer);
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
 		std::uniform_real_distribution<double> restart_x(limits.search_box_lower_bound.x(), limits.search_box_upper_bound.x());
 		std::uniform_real_distribution<double> restart_y(limits.search_box_lower_bound.y(), limits.search_box_upper_bound.y());
 		std::uniform_real_distribution<double> restart_z(limits.search_box_lower_bound.z(), limits.search_box_upper_bound.z());
-		int num_restarts = 0;
-		while (solution.placement_ik.num_reached < num_viewpoints && rclcpp::ok())
+		while (rclcpp::ok())
 		{
 			const double time_left = limits.time_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
@@ -98,26 +124,21 @@ public:
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
-			if (object_gtsp_co_optimize::HasFewerReconfigurations(restart_optimizer.getFewestReconfigurationsSolution(), fewest_solution))
-				fewest_solution = restart_optimizer.getFewestReconfigurationsSolution();
 			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
-			// SGD's best: most reached, then smallest gap.
+			consider(restarted, restart_optimizer);
+			// The best reach so far: most reached, then smallest gap.
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool has_smaller_gap = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.placement_ik.gap_sum < solution.placement_ik.gap_sum;
 			if (reaches_more || has_smaller_gap)
 				solution = restarted;
 		}
-		if (solution.placement_ik.num_reached == num_viewpoints)
-			RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", num_viewpoints, get_elapsed_seconds(), num_restarts);
+		if (has_tour)
+			solution = best_tour;
 		else
 			RCLCPP_WARN(this->get_logger(), "Not all viewpoints reached within %.1f s (%d restarts).", get_elapsed_seconds(), num_restarts);
-		const double search_seconds = get_elapsed_seconds();
-		// The tour is solved and refined only once all viewpoints are reached, after the search time is taken; the object stays put.
-		if (solution.placement_ik.num_reached == num_viewpoints)
-		{
-			solution = optimizer.refineTour(solution.placement_ik);
-			RCLCPP_INFO(this->get_logger(), "Tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m.", get_elapsed_seconds() - search_seconds, solution.num_reconfigurations, solution.num_failed_edges, solution.tour_length);
-		}
+		if (search_seconds < 0.0)
+			search_seconds = get_elapsed_seconds();
+		RCLCPP_INFO(this->get_logger(), "Budget used: %d restarts, %d tours solved, %.1f s.", num_restarts, num_tours, get_elapsed_seconds());
 		// A moving object solves no tour: save the reach result only.
 		if (solution.order.empty())
 		{

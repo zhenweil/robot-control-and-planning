@@ -123,7 +123,8 @@ public:
 		this->readParameters();
 		this->loadProblem();
 		this->searchPlacement();
-		const double search_seconds = (this->steady_clock.now() - this->start_time).seconds();
+		// The search time is the time to the first all-reached spot; without one, the whole budget.
+		const double search_seconds = this->first_reach_seconds >= 0.0 ? this->first_reach_seconds : (this->steady_clock.now() - this->start_time).seconds();
 		this->finishKeptTour();
 		this->writeResult(search_seconds);
 	}
@@ -186,15 +187,26 @@ private:
 		return step;
 	}
 
-	// All reached: the object stays where it is, and the tour is solved and refined, as in the co-optimize node.
+	// All reached: the object stays where it is, and the tour is solved and refined, as in the co-optimize node. The search goes on
+	// until the budget is used, and the cheapest tour is kept.
 	void solveTourAtReachedSpot(const Eigen::Vector3d& position, const StepResult& step, int step_index)
 	{
-		this->kept_solution = this->ik_solver->refineTour(step.placement_ik);
+		if (!this->has_plannable_tour)
+		{
+			this->first_reach_seconds = (this->steady_clock.now() - this->start_time).seconds();
+			RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", this->num_viewpoints, this->first_reach_seconds, this->num_restarts);
+		}
+		const double tour_start = (this->steady_clock.now() - this->start_time).seconds();
+		const object_gtsp_co_optimize::TourSolution tour = this->ik_solver->refineTour(step.placement_ik);
+		const bool is_cheapest = !this->has_plannable_tour || tour.total_cost < this->kept_solution.total_cost - 1e-9;
+		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", this->num_restarts + 1, step_index, (this->steady_clock.now() - this->start_time).seconds() - tour_start, tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
+		if (is_cheapest)
+		{
+			this->kept_solution = tour;
+			this->best_step = step;
+			this->best_position = position;
+		}
 		this->has_plannable_tour = true;
-		this->best_step = step;
-		this->best_position = position;
-		this->stop_search = true;
-		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined: %d reconfigurations, %d failed edges, tour length %.3f m", this->num_restarts + 1, step_index, this->kept_solution.num_reconfigurations, this->kept_solution.num_failed_edges, this->kept_solution.tour_length);
 	}
 
 	// One Adam descent; ends when all are reached, a step is too small, or steps or time run out.
@@ -247,7 +259,7 @@ private:
 		this->start_time = this->steady_clock.now();
 		this->best_position = this->start_position.cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
 		this->best_step.num_exact = -1;
-		while (!this->stop_search && rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget)
+		while (rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget)
 		{
 			// The first descent starts at the given start, later ones anywhere in the box.
 			Eigen::Vector3d position = this->best_position;
@@ -403,8 +415,8 @@ private:
 	StepResult best_step;
 	int num_restarts = 0;
 	int num_steps = 0;
-	bool stop_search = false;
 	bool has_plannable_tour = false;
+	double first_reach_seconds = -1.0;
 	object_gtsp_co_optimize::TourSolution kept_solution;
 	object_gtsp_co_optimize::TourSolution fewest_solution;  // fewest reconfigurations among all refinements
 };
