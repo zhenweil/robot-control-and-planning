@@ -295,6 +295,9 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	// The scoring: pose clean-up, then the tour solve; it becomes the working state.
 	auto score_moved_state = [&]()
 	{
+		// The tour solve starts every viewpoint's IK from the home pose.
+		const std::vector<Joints> home_start_poses(this->viewpoints.size(), this->home_pose);
+		solution.placement_ik = this->solveIkForAllViewpoints(solution.placement_ik.object_position, home_start_poses, {});
 		solution = this->refinePosesAndScore(solution);
 		if (this->isAllReached(solution.placement_ik))
 			this->logReachTimes("all reached");
@@ -630,7 +633,7 @@ TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
 	const TourSolution solution_in_given_order = this->refinePosesAndScore(given);
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
 	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
-	if (HasFewerReconfigurationsThenShorterTour(solution_in_gtsp_order, solution_in_given_order))
+	if (HasFewerReconfigurationsOrShorterTour(solution_in_gtsp_order, solution_in_given_order))
 		return solution_in_gtsp_order;
 	return solution_in_given_order;
 }
@@ -701,8 +704,8 @@ bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution&
 	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
-// More reached, then fewer failed edges, then fewer reconfigurations, then shorter tour alone.
-bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
+// More reached, then fewer failed edges, then either fewer reconfigurations or a shorter tour.
+bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
 {
 	if (candidate.order.empty() || incumbent.order.empty())
 		return !candidate.order.empty();
@@ -710,8 +713,8 @@ bool HasFewerReconfigurationsThenShorterTour(const TourSolution& candidate, cons
 		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
 	if (candidate.num_failed_edges != incumbent.num_failed_edges)
 		return candidate.num_failed_edges < incumbent.num_failed_edges;
-	if (candidate.num_reconfigurations != incumbent.num_reconfigurations)
-		return candidate.num_reconfigurations < incumbent.num_reconfigurations;
+	if (candidate.num_reconfigurations < incumbent.num_reconfigurations)
+		return true;
 	return candidate.tour_length < incumbent.tour_length - 1e-9;
 }
 
