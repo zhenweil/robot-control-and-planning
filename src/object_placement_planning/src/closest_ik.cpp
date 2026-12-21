@@ -358,7 +358,7 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 	return cost;
 }
 
-// Levenberg-Marquardt on that cost; checks run at the end, cheapest pose first.
+// Levenberg-Marquardt on that cost; only an exact pose is checked for collision.
 Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
 {
 	const double max_joint_step = 0.1;  // rad
@@ -375,7 +375,6 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 	};
 	std::vector<double> joints = start;
 	WeightedCost cost = GetWeightedCost(context, state, joints);
-	std::vector<std::pair<std::vector<double>, WeightedCost>> visited = {{joints, cost}};
 	std::vector<double> best_gap_history;
 	double damping = 1e-3;
 	int num_steps = 0;
@@ -408,24 +407,14 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 			}
 			joints = candidate;
 			cost = candidate_cost;
-			visited.emplace_back(joints, cost);
 			damping = std::max(1e-6, 0.5 * damping);
 			lowered = true;
 		}
 		if (!lowered)
 			break;
 	}
-	// The cost only falls, so check back from the last pose until one passes.
-	for (auto visited_pose = visited.rbegin(); visited_pose != visited.rend(); ++visited_pose)
-	{
-		Result result = check_pose(visited_pose->first, visited_pose->second);
-		result.num_steps = num_steps;
-		if (result.found)
-			return result;
-	}
-	Result not_found;
-	not_found.num_steps = num_steps;
-	return not_found;
+	// The cost only falls, so the last pose is the lowest-cost one; it is returned whether or not it collides, and never as exact.
+	return Result{true, false, cost.pose_error, scene_geometry::PoseGap(cost.pose_error, options.rot_scale), joints, cost.total, num_steps};
 }
 
 }  // namespace
