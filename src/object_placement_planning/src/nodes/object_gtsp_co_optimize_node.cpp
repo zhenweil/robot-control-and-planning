@@ -78,10 +78,11 @@ public:
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
-		// Until all are reached, restart near the best position, as SGD does.
-		const double restart_radius = this->getParameter<double>("co_restart_radius", 0.15);  // m per axis
+		// Until all are reached, restart anywhere in the search box, as SGD does.
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
-		std::uniform_real_distribution<double> restart_offset(-restart_radius, restart_radius);
+		std::uniform_real_distribution<double> restart_x(limits.search_box_lower_bound.x(), limits.search_box_upper_bound.x());
+		std::uniform_real_distribution<double> restart_y(limits.search_box_lower_bound.y(), limits.search_box_upper_bound.y());
+		std::uniform_real_distribution<double> restart_z(limits.search_box_lower_bound.z(), limits.search_box_upper_bound.z());
 		int num_restarts = 0;
 		while (solution.placement_ik.num_reached < num_viewpoints && rclcpp::ok())
 		{
@@ -89,10 +90,10 @@ public:
 			if (time_left < 1.0)
 				break;
 			++num_restarts;
-			const double x = restart_offset(restart_rng);
-			const double y = restart_offset(restart_rng);
-			const double z = restart_offset(restart_rng);
-			const Eigen::Vector3d restart_spot = (solution.placement_ik.object_position + Eigen::Vector3d(x, y, z)).cwiseMax(limits.search_box_lower_bound).cwiseMin(limits.search_box_upper_bound);
+			const double x = restart_x(restart_rng);
+			const double y = restart_y(restart_rng);
+			const double z = restart_z(restart_rng);
+			const Eigen::Vector3d restart_spot(x, y, z);
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);

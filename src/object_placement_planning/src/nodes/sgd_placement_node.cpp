@@ -1,6 +1,6 @@
 // SGD baseline (Mayer and Althoff, "Smart placement, faster robots", 2026, Sec. 2.4), position only: Adam steps along
-// the averaged closest-IK gap gradients; restarts near the best position so far (not anywhere, as in the paper) until
-// the time budget runs out.
+// the averaged closest-IK gap gradients; restarts anywhere in the search box, as in the paper, until the time budget
+// runs out.
 
 #include <array>
 #include <cmath>
@@ -146,7 +146,6 @@ private:
 		this->learning_rate = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_learning_rate", 0.02);	// m
 		this->first_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta1", 0.9);
 		this->second_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta2", 0.999);
-		this->restart_radius = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_restart_radius", 0.1);	// m per axis around the best position
 		this->refine_time_budget = object_gtsp_co_optimize::GetParameter<double>(*this, "baseline_refine_time_budget_sec", 60.0);	// s per refinement
 		// false: as published, stop at the first all-reached spot; its refined tour plans or the run fails.
 		this->keep_searching = object_gtsp_co_optimize::GetParameter<bool>(*this, "sgd_keep_searching", true);
@@ -273,21 +272,25 @@ private:
 	{
 		this->random_seed = this->settings.ik_settings.random_ik_seed;
 		std::mt19937 rng(static_cast<unsigned int>(this->random_seed));
-		std::uniform_real_distribution<double> restart_offset(-this->restart_radius, this->restart_radius);
+		const Eigen::Vector3d& lower_bound = this->settings.descent_limits.search_box_lower_bound;
+		const Eigen::Vector3d& upper_bound = this->settings.descent_limits.search_box_upper_bound;
+		std::uniform_real_distribution<double> restart_x(lower_bound.x(), upper_bound.x());
+		std::uniform_real_distribution<double> restart_y(lower_bound.y(), upper_bound.y());
+		std::uniform_real_distribution<double> restart_z(lower_bound.z(), upper_bound.z());
 		this->start_time = this->steady_clock.now();
 		this->best_position = this->start_position.cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
 		this->best_step.num_exact = -1;
 		while (!this->stop_search && rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget)
 		{
-			// The first descent starts at the given start, later ones at a random offset from the best position.
+			// The first descent starts at the given start, later ones anywhere in the box.
 			Eigen::Vector3d position = this->best_position;
 			if (this->num_restarts > 0)
 			{
 				// Separate lines: argument order is unspecified in C++.
-				const double x = restart_offset(rng);
-				const double y = restart_offset(rng);
-				const double z = restart_offset(rng);
-				position = (this->best_position + Eigen::Vector3d(x, y, z)).cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
+				const double x = restart_x(rng);
+				const double y = restart_y(rng);
+				const double z = restart_z(rng);
+				position = Eigen::Vector3d(x, y, z);
 			}
 			this->descendFrom(position);
 			++this->num_restarts;
@@ -423,7 +426,6 @@ private:
 	double learning_rate = 0.0;  // m
 	double first_moment_decay = 0.0;
 	double second_moment_decay = 0.0;
-	double restart_radius = 0.0;  // m
 	double refine_time_budget = 0.0;  // s
 	bool keep_searching = true;
 	double deviation_threshold = 0.0;  // m
