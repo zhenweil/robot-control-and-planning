@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -307,8 +308,18 @@ private:
 	}
 
 	// Plays the straight joint move up to its first collision, holds there with the touching parts in red and the pair named, then restores the markers.
-	void ShowStraightMoveCollision(const Joints& from, const Joints& to)
+	void ShowStraightMoveCollision(const Joints& from, const Joints& saved_to)
 	{
+		// The planner moves the shorter way round every joint that can turn a full turn, so show that move.
+		std::vector<double> lower_limit;
+		std::vector<double> upper_limit;
+		for (const moveit::core::JointModel* joint_model : this->group->getActiveJointModels())
+		{
+			const moveit::core::VariableBounds& bounds = joint_model->getVariableBounds()[0];
+			lower_limit.push_back(bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::infinity());
+			upper_limit.push_back(bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::infinity());
+		}
+		const Joints to = joint_travel::ShiftToNearestTurn(saved_to, from, lower_limit, upper_limit);
 		double largest_change = 0.0;
 		for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
 			largest_change = std::max(largest_change, std::abs(to[joint_index] - from[joint_index]));

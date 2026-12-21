@@ -295,9 +295,6 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	// The scoring: pose clean-up, then the tour solve; it becomes the working state.
 	auto score_moved_state = [&]()
 	{
-		// The tour solve starts every viewpoint's IK from the home pose.
-		const std::vector<Joints> home_start_poses(this->viewpoints.size(), this->home_pose);
-		solution.placement_ik = this->solveIkForAllViewpoints(solution.placement_ik.object_position, home_start_poses, {});
 		solution = this->refinePosesAndScore(solution);
 		if (this->isAllReached(solution.placement_ik))
 			this->logReachTimes("all reached");
