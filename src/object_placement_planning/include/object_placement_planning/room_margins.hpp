@@ -1,7 +1,6 @@
 #pragma once
-// Kinematic margins of arm poses and the object moves that raise them (KME).
+// Kinematic margins of arm poses and the object move that raises them (KME).
 
-#include <string>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -9,38 +8,15 @@
 namespace room_margins
 {
 
-// One margin of a pose, with slopes over object position and joints.
+// One margin of an arm pose.
 struct Margin
 {
-	int viewpoint_index = -1;
-	std::string name;
 	double value = 0.0;
-	double floor = 0.0;  // the margin's unit (its safe distance)
-	Eigen::Vector3d slope = Eigen::Vector3d::Zero();
-	Eigen::VectorXd joint_slope;
+	double unit = 0.0;  // makes joint, stretch and collision margins comparable
+	Eigen::Vector3d slope = Eigen::Vector3d::Zero();  // change per object move
 };
 
-// Reached viewpoints' margins at one spot, plus per viewpoint its joints and dq/d(position).
-struct ArmModel
-{
-	std::vector<Margin> margins;
-	std::vector<std::vector<double>> q;
-	std::vector<Eigen::MatrixXd> dq_dp;
-};
-
-// Margins that ran out on a move, and why.
-struct Shortage
-{
-	std::vector<Margin> margins;
-	std::string why;
-};
-
-std::vector<Margin> MarginsOf(const ArmModel& model, int viewpoint_index);
-
-// How far the object can move along a direction before a margin runs low.
-double RoomAlong(const std::vector<Margin>& margins, const Eigen::Vector3d& direction);
-
-// Gradient over object position of: reach gaps over gap_length, plus squared margin shortfalls.
-Eigen::Vector3d ComputeMoveCostGradient(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length);
+// Gradient of -log(sum exp(-m)) over all margins: the worst weigh most.
+Eigen::Vector3d ComputeKmeGradient(const std::vector<Margin>& margins);
 
 }  // namespace room_margins

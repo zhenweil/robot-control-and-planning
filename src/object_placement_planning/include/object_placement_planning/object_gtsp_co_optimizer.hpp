@@ -100,13 +100,11 @@ struct DescentLimits
 // Method parts that can be switched off for ablations.
 struct MethodSwitches
 {
-	bool use_kme = true;  // margins in the KME move; off leaves the reach gaps only
+	bool use_kme = true;  // the KME move; off leaves the object where it starts
 	bool use_cpd = false;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_room_frees_jumps = true;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
-	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
 };
@@ -115,7 +113,7 @@ struct MethodSwitches
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
-	double gap_length = 0.01;  // m of reach gap that weighs like one used-up margin
+	double missed_viewpoint_weight = 0.5;  // share of the KME push for all missed viewpoints together, 0 to 1
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 
@@ -224,16 +222,8 @@ private:
 	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
 
 	// KME margins
-	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch = false);
-	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
-	// Viewpoint, arm pose before a jump, and the camera pose of the next step.
-	using JumpStep = std::tuple<size_t, Joints, Eigen::Isometry3d>;
-	std::vector<JumpStep> getJumpStepsOfReconfigurations(const TourSolution& solution);
-	Eigen::Isometry3d getNextCameraPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path) const;
-	double computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move);
-	std::vector<room_margins::Margin> getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move);
-	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
-	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
+	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
+	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
@@ -295,8 +285,6 @@ private:
 	void logMissedViewpoints(const PlacementIkSolutions& placement_ik);
 	void logTourSolution(const std::string& label, const TourSolution& solution) const;
 	void logReachTimes(const std::string& outcome);
-	void logReconfigurationBreaks(const TourSolution& solution, int iteration);
-	void logJump(size_t to_viewpoint, const std::string& break_reason, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path);
 
 	rclcpp::Node::SharedPtr node;
 	moveit::core::RobotModelConstPtr model;

@@ -66,20 +66,18 @@
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
-    # KME move: one Adam step down reach gaps plus used-up margins.
+    # KME move: one Adam step raising the margins of all poses.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
-    co_room: true                         # KME move counts margins as well as reach gaps; false: reach gaps only
-    co_gap_length: 0.01                   # m: reach gap that weighs like one used-up margin
+    co_room: true                         # the KME move; false: the object never moves
+    co_missed_viewpoint_weight: 0.5       # 0 to 1: share of the push for all missed viewpoints together; reached ones share the rest
 
     # Reconfigurations
 
     # Pose slides (tour length + joint room)
     co_slide: true                        # each step also slides poses along their self-motion
     co_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
-    co_room_frees_jumps: true             # true: joint-jump breaks also give the KME move margins
-    co_jump_turn_margin: false            # true: KME also lowers the joint turn at camera-line jumps
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
     co_slide_joint_margin_deg: 2.86479    # deg a slide stays from each (hard) joint limit

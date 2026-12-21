@@ -74,8 +74,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", true);
-	switches.use_room_frees_jumps = GetParameter<bool>(node, "co_room_frees_jumps", true);
-	switches.use_jump_turn_margin = GetParameter<bool>(node, "co_jump_turn_margin", false);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
 	return switches;
 }
@@ -84,7 +82,7 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
-	weights.gap_length = GetParameter<double>(node, "co_gap_length", 0.01);
+	weights.missed_viewpoint_weight = GetParameter<double>(node, "co_missed_viewpoint_weight", 0.5);
 	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
 	return weights;
 }

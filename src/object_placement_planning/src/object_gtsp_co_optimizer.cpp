@@ -29,7 +29,6 @@ namespace
 {
 
 // A margin blocks if its room above the clearance is under this many safe distances.
-constexpr double blocking_multiple = 1.0; //TODO: this magic numbers are stupid.
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double joint_path_check_step_deg = 1.0;  // largest joint change between collision checks
 constexpr double radians_per_degree = M_PI / 180.0;
@@ -39,10 +38,12 @@ constexpr double tool_body_radius = 0.01;  // m
 constexpr double tool_body_sample_spacing = 0.005;  // m
 constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls the object move (checked 2026-12-05).
 
-// Safe distances that one KME margin unit stands for.
+// Distances that one KME margin unit stands for.
 constexpr double joint_safe_distance = 3.0 * radians_per_degree;  // 3deg
 constexpr double stretch_safe_distance = 0.02;
 constexpr double collision_safe_distance = 0.01;  // m
+constexpr double reach_unit_distance = 0.01;  // m
+constexpr double collision_search_distance = 0.05;  // m, farther pairs weigh next to nothing
 
 Joints AddToJoints(const Joints& joints, const Eigen::VectorXd& change)
 {
@@ -326,48 +327,28 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	return best_solution;
 }
 
-// KME: one Adam step against reach gaps and used-up margins, no reversal.
+// KME: one Adam step raising the margins of all poses; no reversal.
 bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
-	if (missed_viewpoints.empty() && !switches.use_kme)
+	if (missed_viewpoints.empty())
 		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	std::vector<std::pair<size_t, Joints>> break_poses;
-	std::vector<JumpStep> jump_steps;
-	// Breaks need a tour.
-	const bool has_tour = !solution.order.empty();
-	if (switches.use_kme && has_tour)
-		break_poses = this->getBreakPosesOfReconfigurations(solution);
-	if (switches.use_kme && has_tour && switches.use_jump_turn_margin)
-		jump_steps = this->getJumpStepsOfReconfigurations(solution);
-	// Nothing missed and nothing broken: nothing to free.
-	if (missed_viewpoints.empty() && break_poses.empty() && jump_steps.empty())
-		return false;
-	// Every viewpoint's margins: reached ones are protected by their own cost.
-	std::vector<size_t> margin_viewpoints;
+	// Every pose's margins, computed alike; missed and reached are two groups.
+	std::vector<room_margins::Margin> missed_margins;
+	std::vector<room_margins::Margin> reached_margins;
 	if (switches.use_kme)
 	{
-		margin_viewpoints = missed_viewpoints;
-		const std::vector<size_t> reached_viewpoints = this->getReachedViewpointIndices(solution.placement_ik);
-		margin_viewpoints.insert(margin_viewpoints.end(), reached_viewpoints.begin(), reached_viewpoints.end());
+		missed_margins = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints);
+		reached_margins = this->getMarginsOfViewpoints(solution.placement_ik, this->getReachedViewpointIndices(solution.placement_ik));
 	}
-	std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, margin_viewpoints, blocking_multiple);
-	const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, blocking_multiple);
-	// TEMP debug: the collision pairs KME holds for the break poses.
-	for (const room_margins::Margin& margin : break_margins)
-		if (margin.name.rfind("collision ", 0) == 0)
-			RCLCPP_INFO(this->node->get_logger(), "KME break margin: viewpoint %d, %s, room %.2f mm", margin.viewpoint_index, margin.name.c_str(), margin.value * 1000.0);
-	RCLCPP_INFO(this->node->get_logger(), "KME break poses %zu, break margins %zu", break_poses.size(), break_margins.size());
-	margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
-	const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(jump_steps, Eigen::Vector3d::Zero());
-	margins_before.insert(margins_before.end(), jump_margins.begin(), jump_margins.end());
 	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
-	std::vector<Eigen::Vector3d> position_errors;
-	for (size_t viewpoint_index : missed_viewpoints)
-		position_errors.push_back(solution.placement_ik.ik_solutions[viewpoint_index].position_error);
-	const Eigen::Vector3d gradient = room_margins::ComputeMoveCostGradient(position_errors, margins_before, this->settings.cost_weights.gap_length);
+	// Each group's push is normalized, then the two weights add up to 1.
+	const double missed_weight = this->settings.cost_weights.missed_viewpoint_weight;
+	const Eigen::Vector3d kme_gradient = missed_weight * room_margins::ComputeKmeGradient(missed_margins) + (1.0 - missed_weight) * room_margins::ComputeKmeGradient(reached_margins);
+	// Negated: Adam below steps down the gradient.
+	const Eigen::Vector3d gradient = -kme_gradient;
 	// Adam (Kingma and Ba, 2015), the same constants as the SGD baseline.
 	const double first_moment_decay = 0.9;
 	const double second_moment_decay = 0.999;
@@ -723,11 +704,9 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 
 // ---------------------------------------------------------------- KME margins
 
-// Joint-limit, stretch and collision margins of one pose that are near blocking.
-// TODO: counting flaw: the blocking window changes which margins count before vs after a move.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch)
+// Every joint-limit, stretch and nearby collision margin of one pose.
+std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight)
 {
-	const int viewpoint = static_cast<int>(viewpoint_index);
 	const int num_joints = static_cast<int>(joints.size());
 	const Eigen::MatrixXd joint_rate_per_object_move = this->getJointRatePerObjectMove(state, joints, this->settings.ik_settings.jacobian_damping, angle_weight);
 	std::vector<room_margins::Margin> margins;
@@ -737,32 +716,23 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 		if (!bounds.position_bounded_)
 			continue;
 		const Eigen::VectorXd joint_direction = Eigen::VectorXd::Unit(num_joints, joint_index);
-		const std::string joint_name = this->group->getActiveJointModels()[static_cast<size_t>(joint_index)]->getName();
-		const double room_to_lower_limit = joints[static_cast<size_t>(joint_index)] - bounds.min_position_;
-		const double room_to_upper_limit = bounds.max_position_ - joints[static_cast<size_t>(joint_index)];
-		if (room_to_lower_limit < blocking_multiple * joint_safe_distance)
-			margins.push_back({viewpoint, joint_name + " low limit", room_to_lower_limit, joint_safe_distance, joint_rate_per_object_move.transpose() * joint_direction, joint_direction});
-		if (room_to_upper_limit < blocking_multiple * joint_safe_distance)
-			margins.push_back({viewpoint, joint_name + " high limit", room_to_upper_limit, joint_safe_distance, joint_rate_per_object_move.transpose() * -joint_direction, -joint_direction});
+		margins.push_back({joints[static_cast<size_t>(joint_index)] - bounds.min_position_, joint_safe_distance, joint_rate_per_object_move.transpose() * joint_direction});
+		margins.push_back({bounds.max_position_ - joints[static_cast<size_t>(joint_index)], joint_safe_distance, joint_rate_per_object_move.transpose() * -joint_direction});
 	}
 	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, joints)).singularValues().minCoeff();
-	// Stretch room is measured from the exact-IK stretch clearance.
-	const double stretch_room = stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin;
-	if (always_include_stretch || stretch_room < blocking_multiple * stretch_safe_distance)
+	const double delta = 1e-5;  // rad
+	Eigen::VectorXd stretch_slope(num_joints);
+	for (int joint_index = 0; joint_index < num_joints; ++joint_index)
 	{
-		const double delta = 1e-5;  // rad
-		Eigen::VectorXd stretch_slope(num_joints);
-		for (int joint_index = 0; joint_index < num_joints; ++joint_index)
-		{
-			Joints shifted = joints;
-			shifted[static_cast<size_t>(joint_index)] += delta;
-			stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
-		}
-		margins.push_back({viewpoint, "stretch", stretch_room, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope, stretch_slope});
+		Joints shifted = joints;
+		shifted[static_cast<size_t>(joint_index)] += delta;
+		stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
 	}
+	// Stretch room is measured from the exact-IK stretch clearance.
+	margins.push_back({stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope});
 	// Collision room is measured from the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
 	const double arm_clearance = this->settings.ik_settings.exact_solve_settings.exact_margin;  // m
-	const double window = arm_clearance + blocking_multiple * collision_safe_distance;  // m
+	const double window = arm_clearance + collision_search_distance;  // m
 	state.setJointGroupPositions(this->group, joints);
 	state.update();
 	const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, state, this->group, closest_ik::CloseRequest(state, this->group, window), window);
@@ -771,16 +741,13 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 		double clearance = arm_clearance;
 		if (closest_ik::PairHasAnyLink(close_pairs.names[pair_index], this->camera_links))
 			clearance = 0.0;
-		const double room = close_pairs.dists[pair_index] - clearance;
-		if (room >= blocking_multiple * collision_safe_distance)
-			continue;
 		const Eigen::VectorXd joint_slope = close_pairs.gradients[pair_index].transpose();
-		margins.push_back({viewpoint, "collision " + close_pairs.names[pair_index], room, collision_safe_distance, joint_rate_per_object_move.transpose() * joint_slope + close_pairs.object_slopes[pair_index], joint_slope});
+		margins.push_back({close_pairs.dists[pair_index] - clearance, collision_safe_distance, joint_rate_per_object_move.transpose() * joint_slope + close_pairs.object_slopes[pair_index]});
 	}
 	return margins;
 }
 
-std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple)
+std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
 {
 	this->placeObjectAt(placement_ik.object_position);
 	// One list per viewpoint, joined in order afterwards.
@@ -788,7 +755,11 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const Placem
 	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
 		const size_t viewpoint_index = viewpoint_indices[item_index];
-		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, viewpoint_index, placement_ik.ik_solutions[viewpoint_index].joints, blocking_multiple, this->getCarryAngleWeight(placement_ik, viewpoint_index));
+		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, placement_ik.ik_solutions[viewpoint_index].joints, this->getCarryAngleWeight(placement_ik, viewpoint_index));
+		// Reach is a missed pose's extra margin: minus its position gap.
+		const Eigen::Vector3d& position_error = placement_ik.ik_solutions[viewpoint_index].position_error;
+		if (!placement_ik.is_reached[viewpoint_index] && position_error.norm() > 1e-12)
+			margins_per_viewpoint[item_index].push_back({-position_error.norm(), reach_unit_distance, -position_error.normalized()});
 	});
 	std::vector<room_margins::Margin> margins;
 	for (const std::vector<room_margins::Margin>& pose_margins : margins_per_viewpoint)
@@ -836,153 +807,6 @@ std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_
 	for (const IkSolution& ik_solution : placement_ik.ik_solutions)
 		carried_poses.push_back(this->carryPose(*this->state, ik_solution.joints, object_move, this->getCarryAngleWeight(placement_ik, carried_poses.size())));
 	return carried_poses;
-}
-
-// The camera pose one step past the end of a traced camera line.
-Eigen::Isometry3d Optimizer::getNextCameraPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path) const
-{
-	const Eigen::Isometry3d from_camera = this->getCameraPose(state, from_pose);
-	const Eigen::Isometry3d to_camera = this->getCameraPose(state, to_pose);
-	const Eigen::Quaterniond from_rotation(from_camera.rotation());
-	const Eigen::Quaterniond to_rotation(to_camera.rotation());
-	const int num_steps = this->computeNumCameraSteps((to_camera.translation() - from_camera.translation()).norm(), from_rotation.angularDistance(to_rotation));
-	const double share = std::min(1.0, static_cast<double>(path.size()) / static_cast<double>(num_steps));
-	Eigen::Isometry3d next_camera = Eigen::Isometry3d::Identity();
-	next_camera.translation() = (1.0 - share) * from_camera.translation() + share * to_camera.translation();
-	next_camera.linear() = from_rotation.slerp(share, to_rotation).toRotationMatrix();
-	return next_camera;
-}
-
-// Largest joint turn (rad) of the next camera step, pose and camera moved with the object.
-double Optimizer::computeNextStepTurn(moveit::core::RobotState& state, const Joints& pose, const Eigen::Isometry3d& next_camera, const Eigen::Vector3d& object_move)
-{
-	const Joints moved_pose = this->carryPose(state, pose, object_move, 1.0);
-	Eigen::Isometry3d moved_camera = next_camera;
-	moved_camera.translation() += object_move;
-	state.setJointGroupPositions(this->group, moved_pose);
-	state.update();
-	const scene_geometry::Vector6d pose_error = scene_geometry::PoseError(moved_camera, state.getGlobalLinkTransform(this->tool));
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, moved_pose);
-	const Joints next_pose = AddToJoints(moved_pose, scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error);
-	return GetLargestJointChange(moved_pose, next_pose);
-}
-
-// Where the camera lines between reached viewpoints jump.
-std::vector<Optimizer::JumpStep> Optimizer::getJumpStepsOfReconfigurations(const TourSolution& solution)
-{
-	std::vector<JumpStep> jump_steps;
-	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
-	{
-		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
-		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
-			continue;
-		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
-		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
-		moveit::core::RobotState path_state(*this->state);
-		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, from_pose, to_pose);
-		if (break_reason.find(" jumps ") == std::string::npos)
-			continue;
-		jump_steps.push_back({to_viewpoint, path.back(), this->getNextCameraPose(path_state, from_pose, to_pose, path)});
-	}
-	return jump_steps;
-}
-
-// Room left under the jump limit, per jump, after an object move.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move)
-{
-	const double turn_floor = 2.0 * radians_per_degree;
-	const double slope_move = 0.002;  // m
-	const double turn_limit = this->settings.tour_settings.path_check_max_joint_jump_deg * radians_per_degree;
-	moveit::core::RobotState state(*this->state);
-	std::vector<room_margins::Margin> margins;
-	for (const auto& [viewpoint_index, pose, next_camera] : jump_steps)
-	{
-		const double turn = this->computeNextStepTurn(state, pose, next_camera, object_move);
-		Eigen::Vector3d room_slope = Eigen::Vector3d::Zero();
-		for (int axis = 0; axis < 3; ++axis)
-		{
-			const Eigen::Vector3d offset = slope_move * Eigen::Vector3d::Unit(axis);
-			room_slope(axis) = (this->computeNextStepTurn(state, pose, next_camera, object_move - offset) - this->computeNextStepTurn(state, pose, next_camera, object_move + offset)) / (2.0 * slope_move);
-		}
-		margins.push_back({static_cast<int>(viewpoint_index), "jump turn", turn_limit - turn, turn_floor, room_slope, Eigen::VectorXd::Zero(static_cast<Eigen::Index>(pose.size()))});
-	}
-	return margins;
-}
-
-// At a jump: the joint turn the next camera step needs, now and with the object moved 2 cm.
-void Optimizer::logJump(size_t to_viewpoint, const std::string& break_reason, const Joints& from_pose, const Joints& to_pose, const std::vector<Joints>& path)
-{
-	moveit::core::RobotState state(*this->state);
-	const Joints& pose = path.back();
-	const Eigen::Isometry3d next_camera = this->getNextCameraPose(state, from_pose, to_pose, path);
-	const double trial_move = 0.02;  // m
-	const double turn_now = this->computeNextStepTurn(state, pose, next_camera, Eigen::Vector3d::Zero()) / radians_per_degree;
-	double best_turn = turn_now;
-	std::string best_move = "none";
-	for (int axis = 0; axis < 3; ++axis)
-		for (const double sign : {-1.0, 1.0})
-		{
-			const double turn = this->computeNextStepTurn(state, pose, next_camera, sign * trial_move * Eigen::Vector3d::Unit(axis)) / radians_per_degree;
-			if (turn >= best_turn)
-				continue;
-			best_turn = turn;
-			best_move = std::string(sign < 0.0 ? "-" : "+") + "xyz"[axis];
-		}
-	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, pose)).singularValues().minCoeff();
-	RCLCPP_INFO(this->node->get_logger(), "jump into viewpoint %zu: %s, stretch before it %.4f, wrist 2 before it %.1f deg, next step turn %.1f deg, best after 2 cm object move %.1f deg (%s)", to_viewpoint, break_reason.c_str(), stretch, pose[4] / radians_per_degree, turn_now, best_turn, best_move.c_str());
-}
-
-// Where the broken camera lines of reached viewpoints stop or collide: viewpoint and pose.
-std::vector<std::pair<size_t, Joints>> Optimizer::getBreakPosesOfReconfigurations(const TourSolution& solution)
-{
-	std::vector<std::pair<size_t, Joints>> break_poses;
-	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
-	{
-		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
-		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		// An edge with a missed end is no reconfiguration yet.
-		if (!solution.placement_ik.is_reached[from_viewpoint] || !solution.placement_ik.is_reached[to_viewpoint])
-			continue;
-		const Joints& from_pose = solution.placement_ik.ik_solutions[from_viewpoint].joints;
-		const Joints& to_pose = solution.placement_ik.ik_solutions[to_viewpoint].joints;
-		moveit::core::RobotState path_state(*this->state);
-		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, from_pose, to_pose);
-		// Camera-object hits move with the object, so they can't be freed.
-		const bool is_joint_limit = break_reason.find("passes its limit") != std::string::npos;
-		const bool is_arm_collision = break_reason.find("collision ") != std::string::npos && !IsCameraObjectBreak(break_reason);
-		// A jump is likely a singularity: free the last pose before it.
-		const bool is_joint_jump = this->settings.method_switches.use_room_frees_jumps && break_reason.find(" jumps ") != std::string::npos;
-		if (is_joint_jump)
-			this->logJump(to_viewpoint, break_reason, from_pose, to_pose, path);
-		// TEMP debug: does KME take this broken edge into its set?
-		RCLCPP_INFO(this->node->get_logger(), "KME break edge %zu -> %zu: %s | added to KME set: %s", from_viewpoint, to_viewpoint, break_reason.c_str(), (is_joint_limit || is_arm_collision || is_joint_jump) ? "yes" : "no");
-		if (is_joint_limit || is_arm_collision || is_joint_jump)
-			break_poses.push_back({to_viewpoint, path.back()});
-		// A collision is freed at the pose right at the contact too.
-		if (is_arm_collision)
-		{
-			Joints contact_pose = path.back();
-			if (this->solveLineStep(path_state, this->getNextCameraPose(path_state, from_pose, to_pose, path), contact_pose).empty())
-				break_poses.push_back({to_viewpoint, contact_pose});
-		}
-		// The robot takes a detour here, so free the joint move too.
-		const Joints colliding_pose = this->findFirstCollidingPoseOnJointMove(path_state, from_pose, to_pose);
-		if (!colliding_pose.empty())
-			break_poses.push_back({to_viewpoint, colliding_pose});
-	}
-	return break_poses;
-}
-
-std::vector<room_margins::Margin> Optimizer::getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple)
-{
-	std::vector<room_margins::Margin> margins;
-	for (const auto& [viewpoint_index, pose] : break_poses)
-	{
-		const std::vector<room_margins::Margin> pose_margins = this->getMarginsOfPose(*this->state, viewpoint_index, pose, blocking_multiple, 1.0, this->settings.method_switches.use_room_frees_jumps);
-		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
-	}
-	return margins;
 }
 
 // ---------------------------------------------------------------- IK
@@ -1946,29 +1770,6 @@ std::string Optimizer::describeCollision(moveit::core::RobotState& state, const 
 	if (result.contacts.empty())
 		return "invalid state";
 	return "collision " + result.contacts.begin()->first.first + " - " + result.contacts.begin()->first.second;
-}
-
-// Per broken camera line: why, and what room KME can push against.
-void Optimizer::logReconfigurationBreaks(const TourSolution& solution, int iteration)
-{
-	for (size_t tour_position : this->getReconfigurationEdges(solution.placement_ik, solution.order))
-	{
-		const size_t from_viewpoint = static_cast<size_t>(solution.order[tour_position - 1]);
-		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
-		moveit::core::RobotState path_state(*this->state);
-		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, solution.placement_ik.ik_solutions[from_viewpoint].joints, solution.placement_ik.ik_solutions[to_viewpoint].joints);
-		const std::vector<room_margins::Margin> margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), blocking_multiple, 1.0);
-		std::string tightest = "none";
-		double smallest_share = std::numeric_limits<double>::infinity();
-		for (const room_margins::Margin& margin : margins)
-		{
-			if (margin.value / margin.floor >= smallest_share)
-				continue;
-			smallest_share = margin.value / margin.floor;
-			tightest = margin.name + " at " + std::to_string(smallest_share).substr(0, 5) + " floors";
-		}
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d break viewpoint %zu -> %zu: %s | KME margins %zu, tightest %s", iteration, from_viewpoint, to_viewpoint, break_reason.c_str(), margins.size(), tightest.c_str());
-	}
 }
 
 // Each joint goes directly to its goal; empty on a collision.
