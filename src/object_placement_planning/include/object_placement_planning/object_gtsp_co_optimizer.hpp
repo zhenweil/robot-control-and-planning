@@ -113,6 +113,7 @@ struct MethodSwitches
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
+	double reached_share = 0.0;  // share of the KME push for all reached viewpoints together; missed ones get the rest
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 

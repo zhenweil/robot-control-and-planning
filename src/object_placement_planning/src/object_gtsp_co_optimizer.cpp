@@ -327,7 +327,7 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	return best_solution;
 }
 
-// KME: one Adam step raising the margins of missed viewpoints; no reversal.
+// KME: one Adam step raising the margins of all viewpoints, missed ones weighing most; no reversal.
 bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
@@ -335,11 +335,23 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	if (missed_viewpoints.empty())
 		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	// Each missed viewpoint pushes by its own margins, with an equal vote.
+	// Each viewpoint pushes by its own margins, with an equal vote in its group; the groups share the push.
+	auto get_group_gradient = [&](const std::vector<size_t>& viewpoint_indices)
+	{
+		Eigen::Vector3d group_gradient = Eigen::Vector3d::Zero();
+		for (const std::vector<room_margins::Margin>& margins : this->getMarginsPerViewpoint(solution.placement_ik, viewpoint_indices))
+			group_gradient += room_margins::ComputeKmeGradient(margins) / static_cast<double>(viewpoint_indices.size());
+		return group_gradient;
+	};
+	const double reached_share = this->settings.cost_weights.reached_share;
+	const std::vector<size_t> reached_viewpoints = this->getReachedViewpointIndices(solution.placement_ik);
 	Eigen::Vector3d kme_gradient = Eigen::Vector3d::Zero();
 	if (switches.use_kme)
-		for (const std::vector<room_margins::Margin>& margins : this->getMarginsPerViewpoint(solution.placement_ik, missed_viewpoints))
-			kme_gradient += room_margins::ComputeKmeGradient(margins) / static_cast<double>(missed_viewpoints.size());
+	{
+		kme_gradient = (1.0 - reached_share) * get_group_gradient(missed_viewpoints);
+		if (reached_share > 0.0 && !reached_viewpoints.empty())
+			kme_gradient += reached_share * get_group_gradient(reached_viewpoints);
+	}
 	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	// Negated: Adam below steps down the gradient.
 	const Eigen::Vector3d gradient = -kme_gradient;
