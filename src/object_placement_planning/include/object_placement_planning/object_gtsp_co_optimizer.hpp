@@ -38,7 +38,7 @@ using Joints = std::vector<double>;
 struct IkSolution
 {
 	Joints joints;
-	double gap = 0.0;                                          // m, position + clearance shortfall
+	double gap = 0.0;                                          // m, position + scaled angle + clearance shortfall
 	Eigen::Vector3d position_error = Eigen::Vector3d::Zero();  // m, viewpoint minus camera
 	double angle_error = 0.0;                                  // rad
 	double clearance_shortfall = 0.0;                          // m

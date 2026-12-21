@@ -81,6 +81,11 @@ Vector6d PoseError(const Eigen::Isometry3d& target, const Eigen::Isometry3d& too
 	return e;
 }
 
+double PoseGap(const Vector6d& e, double rot_scale)
+{
+	return std::sqrt(e.head<3>().squaredNorm() + rot_scale * rot_scale * e.tail<3>().squaredNorm());
+}
+
 Eigen::MatrixXd DampedPinv(const Eigen::MatrixXd& J, double damping)
 {
 	Eigen::MatrixXd JJt = J * J.transpose();

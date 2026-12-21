@@ -181,6 +181,26 @@ bool IsWithinExactTolerance(const scene_geometry::Vector6d& pose_error, const So
 	return pose_error.head<3>().norm() < options.exact_position_tolerance && pose_error.tail<3>().norm() < options.exact_rotation_tolerance;
 }
 
+// Joint bounds; an unbounded or free-spin joint gets +-max.
+void GetJointBounds(const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, std::vector<double>& lower, std::vector<double>& upper)
+{
+	lower.resize(group->getVariableCount());
+	upper.resize(group->getVariableCount());
+	const int free_joint = GetFreeSpinJoint(state, group);
+	for (size_t joint_index = 0; joint_index < lower.size(); ++joint_index)
+	{
+		if (static_cast<int>(joint_index) == free_joint)
+		{
+			lower[joint_index] = -std::numeric_limits<double>::max();
+			upper[joint_index] = std::numeric_limits<double>::max();
+			continue;
+		}
+		const moveit::core::VariableBounds& bounds = state.getRobotModel()->getVariableBounds(group->getVariableNames()[joint_index]);
+		lower[joint_index] = bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::max();
+		upper[joint_index] = bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::max();
+	}
+}
+
 bool IsCameraObjectPair(const std::string& pair_name, const std::set<std::string>& camera_links)
 {
 	const size_t split = pair_name.find(" - ");
@@ -249,7 +269,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 				return {};
 			if (!HasStretchClearance(state, group, tool, options.exact_stretch_margin))
 				return {};
-			return {true, true, pose_error, pose_error.head<3>().norm(), joints};
+			return {true, true, pose_error, scene_geometry::PoseGap(pose_error, options.rot_scale), joints};
 		}
 		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(manipulability::ToolJacobian(state, group, tool, joints), damping) * pose_error;
 		LimitJointStep(joint_step, max_joint_step);
@@ -259,7 +279,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 	return {};
 }
 
-// Position error and collision cost at one pose: total = |residuals|^2.
+// Pose error, collision and joint room cost at one pose: total = |residuals|^2.
 struct WeightedCost
 {
 	double total = 0.0;
@@ -277,6 +297,8 @@ struct WeightedSolveContext
 	const Eigen::Isometry3d& target;
 	const SolveSettings& options;
 	std::set<std::string> camera_links;
+	std::vector<double> lower_bounds;
+	std::vector<double> upper_bounds;
 };
 
 WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::RobotState& state, const std::vector<double>& joints)
@@ -293,9 +315,9 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 		residuals.push_back(scale * shortfall);
 		gradients.push_back(scale * shortfall_gradient);
 	};
-	// Position error only; orientation is left free.
-	for (Eigen::Index row = 0; row < 3; ++row)
-		add_residual(1.0, cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
+	// Pose error: metres, and the angle scaled to metres.
+	for (Eigen::Index row = 0; row < 6; ++row)
+		add_residual(row < 3 ? 1.0 : options.rot_scale, cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
 	// Collision shortfall, on top of each pair's clearance.
 	const double window = options.exact_margin + options.margin;
 	collision_detection::DistanceRequest request = CloseRequest(state, context.group, window);
@@ -312,6 +334,22 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 				add_residual(1.0, wanted_room - room, -pairs.gradients[pair_index]);
 		}
 	}
+	// Joint room s^2 / (1 - s^2), s = offset from mid-range in half ranges.
+	const double room_scale = std::sqrt(options.joint_room_weight);
+	for (size_t joint_index = 0; joint_index < joints.size(); ++joint_index)
+	{
+		const double lower = context.lower_bounds[joint_index];
+		const double upper = context.upper_bounds[joint_index];
+		if (upper - lower > 1e6)
+			continue;  // unbounded
+		const double half_range = 0.5 * (upper - lower);
+		const double share = std::clamp((joints[joint_index] - 0.5 * (upper + lower)) / half_range, -0.999, 0.999);
+		const double room_left = 1.0 - share * share;
+		Eigen::RowVectorXd room_gradient = Eigen::RowVectorXd::Zero(num_joints);
+		room_gradient(static_cast<Eigen::Index>(joint_index)) = room_scale / (room_left * std::sqrt(room_left) * half_range);
+		residuals.push_back(room_scale * share / std::sqrt(room_left));
+		gradients.push_back(room_gradient);
+	}
 	cost.residuals = Eigen::Map<const Eigen::VectorXd>(residuals.data(), static_cast<Eigen::Index>(residuals.size()));
 	cost.residual_gradients.resize(static_cast<Eigen::Index>(gradients.size()), num_joints);
 	for (size_t row = 0; row < gradients.size(); ++row)
@@ -325,14 +363,15 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 {
 	const double max_joint_step = 0.1;  // rad
 	const int max_damping_tries = 3;
-	const WeightedSolveContext context{scene, group, tool, target, options, GetCameraLinks(tool)};
+	WeightedSolveContext context{scene, group, tool, target, options, GetCameraLinks(tool), {}, {}};
+	GetJointBounds(state, group, context.lower_bounds, context.upper_bounds);
 	const std::set<std::string> tool_side = ToolSideLinks(tool);
 	const Eigen::Index num_joints = static_cast<Eigen::Index>(start.size());
 	auto check_pose = [&](const std::vector<double>& joints, const WeightedCost& cost)
 	{
 		if (!scene_geometry::IsStateValid(scene, &state, group, joints.data()) || !ClearPathToTarget(scene, state, tool, target.translation(), tool_side))
 			return Result();
-		return Result{true, IsExact(scene, state, group, tool, cost.pose_error, options), cost.pose_error, cost.pose_error.head<3>().norm(), joints, cost.total};
+		return Result{true, IsExact(scene, state, group, tool, cost.pose_error, options), cost.pose_error, scene_geometry::PoseGap(cost.pose_error, options.rot_scale), joints, cost.total};
 	};
 	std::vector<double> joints = start;
 	WeightedCost cost = GetWeightedCost(context, state, joints);
@@ -349,7 +388,7 @@ Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scen
 			if (result.exact)
 				return result;
 		}
-		if (HasStalled(best_gap_history, cost.pose_error.head<3>().norm()))
+		if (HasStalled(best_gap_history, scene_geometry::PoseGap(cost.pose_error, options.rot_scale)))
 			break;
 		++num_steps;
 		const Eigen::VectorXd gradient = 2.0 * cost.residual_gradients.transpose() * cost.residuals;

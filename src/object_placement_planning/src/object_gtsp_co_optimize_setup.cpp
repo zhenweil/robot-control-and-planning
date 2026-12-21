@@ -105,6 +105,8 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	closest_ik::SolveSettings options;
 	options.margin = GetParameter<double>(node, "closest_ik_margin", 0.02);
 	options.weighted_iters = GetIntParameter(node, "closest_ik_weighted_iters", 20);
+	options.joint_room_weight = GetParameter<double>(node, "closest_ik_joint_room_weight", 1e-4);
+	options.rot_scale = GetParameter<double>(node, "rot_metric_scale", 0.1);
 	options.exact_margin = GetParameter<double>(node, "exact_ik_margin", 0.0);
 	options.exact_stretch_margin = GetParameter<double>(node, "exact_ik_stretch_margin", 0.0);
 	IkSettings ik_settings;

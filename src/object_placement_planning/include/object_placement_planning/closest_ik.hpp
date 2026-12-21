@@ -53,8 +53,10 @@ bool ClearPathToTarget(const planning_scene_monitor::PlanningSceneMonitorPtr& sc
 struct SolveSettings
 {
 	double margin = 0.02;  // m kept from collisions in the closest stage
-	// Closest stage: squared position error plus squared collision shortfall.
+	double rot_scale = 0.1;  // m per rad in the gap
+	// Closest stage: squared pose error, collision shortfall and joint room.
 	int weighted_iters = 20;
+	double joint_room_weight = 1e-4;  // per joint, x s^2 / (1 - s^2)
 	bool exact_only = false;  // skip the closest stage
 	int exact_iters = 100;
 	double exact_margin = 0.0;  // m an exact pose keeps from collisions; 0 = collision-free only

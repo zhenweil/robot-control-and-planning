@@ -31,6 +31,9 @@ void MoveObject(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, co
 // [position; axis * angle] error from `tool` to `target`.
 Vector6d PoseError(const Eigen::Isometry3d& target, const Eigen::Isometry3d& tool);
 
+// Pose gap in meters, rotation weighed by rot_scale (m per rad).
+double PoseGap(const Vector6d& e, double rot_scale);
+
 // J^T (J J^T + damping^2 I)^-1
 Eigen::MatrixXd DampedPinv(const Eigen::MatrixXd& J, double damping);
 

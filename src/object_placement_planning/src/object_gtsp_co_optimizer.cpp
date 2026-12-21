@@ -769,12 +769,13 @@ Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(moveit::core::RobotState& s
 	return joint_rate.leftCols<3>();
 }
 
-// Closest IK ignores the angle, so a missed pose follows position only.
+// A missed pose comes from closest IK, which weights the angle like this; a reached one is exact.
 double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const
 {
 	if (placement_ik.is_reached[viewpoint_index])
 		return 1.0;
-	return 0.0;
+	const closest_ik::SolveSettings& closest_settings = this->settings.ik_settings.closest_solve_settings;
+	return closest_settings.rot_scale * closest_settings.rot_scale;
 }
 
 // Pose moved to first order so the tool follows an object move.
@@ -935,7 +936,7 @@ IkSolution Optimizer::scoreIkResult(moveit::core::RobotState& state, const close
 	pose.position_error = result.pose_error.head<3>();
 	pose.angle_error = result.pose_error.tail<3>().norm();
 	pose.clearance_shortfall = this->computeClearanceShortfall(state, result.q);
-	pose.gap = result.pose_error.head<3>().norm() + pose.clearance_shortfall;
+	pose.gap = scene_geometry::PoseGap(result.pose_error, this->settings.ik_settings.closest_solve_settings.rot_scale) + pose.clearance_shortfall;
 	return pose;
 }
 
