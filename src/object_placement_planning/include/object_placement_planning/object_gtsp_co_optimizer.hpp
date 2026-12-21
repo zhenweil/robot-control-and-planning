@@ -111,12 +111,11 @@ struct MethodSwitches
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
 };
 
-// Cost terms and the KME keep rule.
+// Cost terms.
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
 	double gap_length = 0.01;  // m of reach gap that weighs like one used-up margin
-	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 
@@ -124,7 +123,7 @@ struct CostWeights
 struct StepSizes
 {
 	double min_step = 0.001;  // m
-	double initial_step = 0.02;  // m
+	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
 	double cpd_max_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
@@ -205,7 +204,6 @@ private:
 	bool runCpdStep(TourSolution& solution, int iteration);
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
-	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
@@ -225,7 +223,6 @@ private:
 	// KME margins
 	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch = false);
 	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfCarriedPoses(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices, const Eigen::Vector3d& object_move, double blocking_multiple);
 	// Viewpoint, arm pose before a jump, and the camera pose of the next step.
 	using JumpStep = std::tuple<size_t, Joints, Eigen::Isometry3d>;
 	std::vector<JumpStep> getJumpStepsOfReconfigurations(const TourSolution& solution);
@@ -234,7 +231,6 @@ private:
 	std::vector<room_margins::Margin> getMarginsOfJumpSteps(const std::vector<JumpStep>& jump_steps, const Eigen::Vector3d& object_move);
 	std::vector<std::pair<size_t, Joints>> getBreakPosesOfReconfigurations(const TourSolution& solution);
 	std::vector<room_margins::Margin> getMarginsOfBreakPoses(const std::vector<std::pair<size_t, Joints>>& break_poses, double blocking_multiple);
-	std::vector<room_margins::Margin> getMarginsOfCarriedBreakPoses(const PlacementIkSolutions& placement_ik, const std::vector<std::pair<size_t, Joints>>& break_poses, const Eigen::Vector3d& object_move, double blocking_multiple);
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
@@ -334,6 +330,10 @@ private:
 	ProgressDisplay progress_display;
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
+	// Adam state of the KME move, reset each descent.
+	Eigen::Vector3d first_moment = Eigen::Vector3d::Zero();
+	Eigen::Vector3d second_moment = Eigen::Vector3d::Zero();
+	int num_kme_steps = 0;
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	// Time spent per part of this descent, s.
 	double ik_seconds = 0.0;
@@ -361,7 +361,6 @@ private:
 	double retry_misses_seconds = 0.0;
 	double tour_move_seconds = 0.0;
 	double kme_ik_seconds = 0.0;  // parts of the KME move
-	double kme_keep_check_seconds = 0.0;
 	double kept_move_score_seconds = 0.0;
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;

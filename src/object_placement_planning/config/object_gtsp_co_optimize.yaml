@@ -60,18 +60,17 @@
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
-    co_initial_step: 0.06                 # m: KME moves start at this step; a rejected try halves it
+    co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
     co_cpd_max_step: 0.02                 # m: largest CPD step
     co_min_step: 0.001                    # m: no try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
-    # KME move: lowers reach gaps plus used-up margins; kept if it reaches more, or that cost drops with no new breaks.
+    # KME move: one Adam step down reach gaps plus used-up margins.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
     co_room: true                         # KME move counts margins as well as reach gaps; false: reach gaps only
-    co_allowed_reach_loss: 0.10           # share of the reached viewpoints a KME move may lose
     co_gap_length: 0.01                   # m: reach gap that weighs like one used-up margin
 
     # Reconfigurations

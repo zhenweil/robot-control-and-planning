@@ -40,10 +40,7 @@ std::vector<Margin> MarginsOf(const ArmModel& model, int viewpoint_index);
 // How far the object can move along a direction before a margin runs low.
 double RoomAlong(const std::vector<Margin>& margins, const Eigen::Vector3d& direction);
 
-// Predicted reach gaps over gap_length, plus squared shortfalls of margins under their floors.
-double ComputeMoveCost(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length, const Eigen::Vector3d& move);
-
-// Object move within radius with the lowest cost; zero if none lowers it.
-Eigen::Vector3d FindLowestCostMove(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length, double radius);
+// Gradient over object position of: reach gaps over gap_length, plus squared margin shortfalls.
+Eigen::Vector3d ComputeMoveCostGradient(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length);
 
 }  // namespace room_margins
