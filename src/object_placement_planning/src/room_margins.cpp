@@ -28,89 +28,55 @@ double RoomAlong(const std::vector<Margin>& margins, const Eigen::Vector3d& dire
 	return room;
 }
 
-double Tightest(const std::vector<Margin>& margins)
+double ComputeMoveCost(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length, const Eigen::Vector3d& move)
 {
-	double tightest = std::numeric_limits<double>::infinity();
+	double cost = 0.0;
+	for (const Eigen::Vector3d& position_error : position_errors)
+		cost += (position_error + move).norm() / gap_length;
 	for (const Margin& margin : margins)
-		tightest = std::min(tightest, margin.value / margin.floor);
-	return tightest;
-}
-
-double SmoothMinimum(const std::vector<Margin>& margins)
-{
-	const double tightest = Tightest(margins);
-	if (margins.empty())
-		return tightest;
-	double weight_sum = 0.0;
-	for (const Margin& margin : margins)
-		weight_sum += std::exp(-(margin.value / margin.floor - tightest) / smooth_minimum_width);
-	return tightest - smooth_minimum_width * std::log(weight_sum);
-}
-
-Eigen::Vector3d MostRoomMove(const std::vector<Margin>& margins, double radius, const std::vector<Margin>& kept_margins)
-{
-	// Smooth minimum gradient at object move `move`, margins in floors.
-	auto get_smooth_minimum_gradient = [&](const Eigen::Vector3d& move)
 	{
-		std::vector<double> floors_left(margins.size());
-		double tightest = std::numeric_limits<double>::infinity();
-		for (size_t margin_index = 0; margin_index < margins.size(); ++margin_index)
-		{
-			floors_left[margin_index] = (margins[margin_index].value + margins[margin_index].slope.dot(move)) / margins[margin_index].floor;
-			tightest = std::min(tightest, floors_left[margin_index]);
-		}
-		Eigen::Vector3d gradient = Eigen::Vector3d::Zero();
-		double weight_sum = 0.0;
-		for (size_t margin_index = 0; margin_index < margins.size(); ++margin_index)
-		{
-			const double weight = std::exp(-(floors_left[margin_index] - tightest) / smooth_minimum_width);
-			gradient += weight * margins[margin_index].slope / margins[margin_index].floor;
-			weight_sum += weight;
-		}
-		return weight_sum > 0.0 ? Eigen::Vector3d(gradient / weight_sum) : gradient;
-	};
-	// TODO: check if one gradient at zero move (no loop) gives the same KME results.
-	// Projected gradient ascent inside the ball of the given radius.
+		const double shortfall = std::max(0.0, 1.0 - (margin.value + margin.slope.dot(move)) / margin.floor);
+		cost += shortfall * shortfall;
+	}
+	return cost;
+}
+
+Eigen::Vector3d FindLowestCostMove(const std::vector<Eigen::Vector3d>& position_errors, const std::vector<Margin>& margins, double gap_length, double radius)
+{
+	// Projected gradient descent inside the ball of the given radius.
 	Eigen::Vector3d move = Eigen::Vector3d::Zero();
+	Eigen::Vector3d best_move = Eigen::Vector3d::Zero();
+	double best_cost = ComputeMoveCost(position_errors, margins, gap_length, best_move);
 	for (int iteration = 0; iteration < 100; ++iteration)
 	{
-		const Eigen::Vector3d gradient = get_smooth_minimum_gradient(move);
+		Eigen::Vector3d gradient = Eigen::Vector3d::Zero();
+		for (const Eigen::Vector3d& position_error : position_errors)
+		{
+			const Eigen::Vector3d predicted_error = position_error + move;
+			if (predicted_error.norm() > 1e-12)
+				gradient += predicted_error.normalized() / gap_length;
+		}
+		for (const Margin& margin : margins)
+		{
+			const double shortfall = std::max(0.0, 1.0 - (margin.value + margin.slope.dot(move)) / margin.floor);
+			gradient -= 2.0 * shortfall / margin.floor * margin.slope;
+		}
 		if (gradient.norm() < 1e-9)
 			break;
-		move += 0.5 * radius / (1.0 + 0.1 * iteration) * gradient.normalized();
-		// Kept margins stay at their floor, or where they are if below.
-		for (int round = 0; round < 20; ++round)
-		{
-			bool is_changed = false;
-			for (const Margin& kept : kept_margins)
-			{
-				const double shortfall = std::min(kept.value, kept.floor) - (kept.value + kept.slope.dot(move));
-				if (shortfall <= 1e-9 || kept.slope.squaredNorm() < 1e-24)
-					continue;
-				move += shortfall / kept.slope.squaredNorm() * kept.slope;
-				is_changed = true;
-			}
-			if (!is_changed)
-				break;
-		}
+		move -= 0.5 * radius / (1.0 + 0.1 * iteration) * gradient.normalized();
 		if (move.norm() > radius)
 			move *= radius / move.norm();
+		// The fixed step lengths can overshoot, so keep the best.
+		const double cost = ComputeMoveCost(position_errors, margins, gap_length, move);
+		if (cost < best_cost)
+		{
+			best_cost = cost;
+			best_move = move;
+		}
 	}
-	// Still short means no move keeps them all.
-	for (const Margin& kept : kept_margins)
-		if (kept.value + kept.slope.dot(move) < std::min(kept.value, kept.floor) - 0.05 * kept.floor)
-			return Eigen::Vector3d::Zero();
-	if (move.norm() < 1e-3 * radius)
+	if (best_move.norm() < 1e-3 * radius)
 		return Eigen::Vector3d::Zero();
-	return move;
-}
-
-Eigen::Vector3d MostRoomDirection(const std::vector<Margin>& margins, double radius)
-{
-	const Eigen::Vector3d move = MostRoomMove(margins, radius, {});
-	if (move.isZero())
-		return Eigen::Vector3d::Zero();
-	return move.normalized();
+	return best_move;
 }
 
 }  // namespace room_margins

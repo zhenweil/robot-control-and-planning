@@ -55,7 +55,7 @@
     unreachable_time_penalty_sec: 50.0    # s added to the planned time for an edge that fails to plan
 
     # Descent
-    co_max_steps: 200                     # iterations of the one descent (each: reach step, IK in place, tour step)
+    co_max_steps: 200                     # iterations of the one descent (each: KME move, pose slides, tour step)
     co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
@@ -66,19 +66,20 @@
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
-    # Reach step: kept if it reaches more viewpoints, or as many with smaller gaps; else room-then-reach frees what blocks the misses.
+    # KME move: lowers reach gaps plus used-up margins; kept if it reaches more, or that cost drops with no new breaks.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
-    co_room: true                         # room-then-reach: moves that free what blocks the misses (then, once all are reached, the reconfiguration edges as misses), steered off what blocks the reached ones
-    co_allowed_reach_loss: 0.10           # share of the reached viewpoints a room-then-reach move may lose
+    co_room: true                         # KME move counts margins as well as reach gaps; false: reach gaps only
+    co_allowed_reach_loss: 0.10           # share of the reached viewpoints a KME move may lose
+    co_gap_length: 0.01                   # m: reach gap that weighs like one used-up margin
 
     # Reconfigurations
 
     # Pose slides (tour length + joint room)
     co_slide: true                        # each step also slides poses along their self-motion
-    co_no_reversal: true                  # reach and room moves drop the part of their direction that points against the last kept move
-    co_room_frees_jumps: true             # true: joint-jump breaks also give the room step margins
+    co_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
+    co_room_frees_jumps: true             # true: joint-jump breaks also give the KME move margins
     co_jump_turn_margin: false            # true: KME also lowers the joint turn at camera-line jumps
     co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
     co_initial_slide_scale_deg: 17.18873  # deg: first-try scale on the normalized pose slides (largest slide moves this much)

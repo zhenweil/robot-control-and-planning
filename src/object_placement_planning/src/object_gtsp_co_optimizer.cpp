@@ -29,8 +29,7 @@ namespace
 {
 
 // A margin blocks if its room above the clearance is under this many safe distances.
-constexpr double miss_blocking_multiple = 1.0; //TODO: this magic numbers are stupid.
-constexpr double reached_blocking_multiple = 1.0;
+constexpr double blocking_multiple = 1.0; //TODO: this magic numbers are stupid.
 constexpr double degrees_per_radian = 180.0 / M_PI;  // settings and logs use degrees
 constexpr double joint_path_check_step_deg = 1.0;  // largest joint change between collision checks
 constexpr double radians_per_degree = M_PI / 180.0;
@@ -38,7 +37,7 @@ constexpr double radians_per_degree = M_PI / 180.0;
 constexpr double tool_body_length = 0.1;   // m
 constexpr double tool_body_radius = 0.01;  // m
 constexpr double tool_body_sample_spacing = 0.005;  // m
-constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls KME (checked 2026-12-05).
+constexpr double smallest_kept_share = 0.3;  // Needed: at 0, the tiny trimmed direction stalls the object move (checked 2026-12-05).
 
 // Safe distances that one KME margin unit stands for.
 constexpr double joint_safe_distance = 3.0 * radians_per_degree;  // 3deg
@@ -209,8 +208,8 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 		if (!object_frozen)
 		{
 			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
-			any_step_kept = this->runKmeReachStep(solution, iteration) || any_step_kept;
-			this->reach_step_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
+			any_step_kept = this->runKmeStep(solution, iteration) || any_step_kept;
+			this->kme_step_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
 		}
 		if (switches.freeze_object_when_reached && !object_frozen && this->isAllReached(solution.placement_ik))
 		{
@@ -274,156 +273,101 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	for (size_t distance_index = 0; distance_index < this->settings.tour_settings.back_off_distances.size() && distance_index < this->num_back_off_detours_by_distance.size(); ++distance_index)
 		back_off_counts += " " + std::to_string(static_cast<int>(std::round(100.0 * this->settings.tour_settings.back_off_distances[distance_index]))) + " cm " + std::to_string(this->num_back_off_detours_by_distance[distance_index].load());
 	RCLCPP_INFO(this->node->get_logger(), "detours found by: back off:%s, OMPL %d of %d tries", back_off_counts.c_str(), this->num_ompl_tries - this->num_ompl_failures, this->num_ompl_tries);
-	RCLCPP_INFO(this->node->get_logger(), "step time (s): start solve %.2f, reach move %.2f, pose slide %.2f, retry misses %.2f, tour move %.2f", this->start_solve_seconds, this->reach_step_seconds, this->slide_step_seconds, this->retry_misses_seconds, this->tour_move_seconds);
-	RCLCPP_INFO(this->node->get_logger(), "reach move parts (s): toward misses %.2f, score reached state %.2f, KME %.2f (IK %.2f, keep check %.2f), score kept move %.2f", this->reach_toward_misses_seconds, this->reached_state_score_seconds, this->expand_margins_seconds, this->expand_ik_seconds, this->expand_keep_check_seconds, this->kept_move_score_seconds);
+	RCLCPP_INFO(this->node->get_logger(), "step time (s): start solve %.2f, KME move %.2f, pose slide %.2f, retry misses %.2f, tour move %.2f", this->start_solve_seconds, this->kme_step_seconds, this->slide_step_seconds, this->retry_misses_seconds, this->tour_move_seconds);
+	RCLCPP_INFO(this->node->get_logger(), "KME move parts (s): IK %.2f, keep check %.2f, score kept move %.2f", this->kme_ik_seconds, this->kme_keep_check_seconds, this->kept_move_score_seconds);
 	this->logMissedViewpoints(best_solution.placement_ik);
 	return best_solution;
 }
 
-// Reach step and KME on misses; once all are reached, KME on reconfigurations.
-bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
+// KME: one object move against reach gaps and used-up margins, line searched.
+bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
-	bool moved = false;
-	Eigen::Vector3d kept_reach_direction = Eigen::Vector3d::Zero();
-	if (!this->isAllReached(solution.placement_ik))
-	{
-		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
-		moved = this->moveTowardMisses(solution, kept_reach_direction, iteration);
-		this->reach_toward_misses_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
-	}
-	// The scoring: pose clean-up, then the tour solve; it becomes the working state.
-	auto score_moved_state = [&]()
-	{
-		solution = this->refinePosesAndScore(solution);
-		if (this->isAllReached(solution.placement_ik))
-			this->logReachTimes("all reached");
-		solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
-		this->logTourSolution("iteration " + std::to_string(iteration) + " reach/KME kept, tour scored", solution);
-		// TEMP debug: the breaks left after the kept move.
-		if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
-			this->logReconfigurationBreaks(solution, iteration);
-	};
-	bool is_kme_moved = false;
+	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
+	if (missed_viewpoints.empty() && !switches.use_kme)
+		return false;
+	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
+	std::vector<std::pair<size_t, Joints>> break_poses;
+	std::vector<JumpStep> jump_steps;
+	if (switches.use_kme)
+		break_poses = this->getBreakPosesOfReconfigurations(solution);
+	if (switches.use_kme && switches.use_jump_turn_margin)
+		jump_steps = this->getJumpStepsOfReconfigurations(solution);
+	// Nothing missed and nothing broken: nothing to free.
+	if (missed_viewpoints.empty() && break_poses.empty() && jump_steps.empty())
+		return false;
+	// Every viewpoint's margins: reached ones are protected by their own cost.
+	std::vector<size_t> margin_viewpoints;
 	if (switches.use_kme)
 	{
-		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
-		is_kme_moved = this->expandMargins(solution, this->settings.step_sizes.initial_step, kept_reach_direction, iteration);
-		this->expand_margins_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
+		margin_viewpoints = missed_viewpoints;
+		const std::vector<size_t> reached_viewpoints = this->getReachedViewpointIndices(solution.placement_ik);
+		margin_viewpoints.insert(margin_viewpoints.end(), reached_viewpoints.begin(), reached_viewpoints.end());
 	}
-	moved = moved || is_kme_moved;
-	// The tour is solved once, after the reach move and KME.
-	if (moved)
-	{
-		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
-		score_moved_state();
-		this->kept_move_score_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
-	}
-	return moved;
-}
-
-// Object step along the mean miss error; kept if more are reached, or as many with the gap sum not larger.
-bool Optimizer::moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration)
-{
-	const std::chrono::steady_clock::time_point direction_start = std::chrono::steady_clock::now();
-	const Eigen::Vector3d reach_move = this->computeMoveTowardMisses(solution.placement_ik);
-	this->reach_direction_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - direction_start).count();
-	if (reach_move.norm() < 1e-12)
-		return false;
-	const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(reach_move.normalized());
-	if (direction.isZero())
-		return false;
-	double step = this->settings.step_sizes.initial_step;
-
-	// Start reach step with 2cm step size. If rejected, half the step size.
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && step >= this->settings.step_sizes.min_step; ++attempt, step *= 0.5)
-	{
-		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + step * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
-		const bool reaches_more = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached;
-		const bool same_reach_gaps_not_larger = all_viewpoint_ik_after_move.num_reached == solution.placement_ik.num_reached && all_viewpoint_ik_after_move.gap_sum <= solution.placement_ik.gap_sum;
-		const bool kept = reaches_more || same_reach_gaps_not_larger;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m vs %.4f%s", iteration, step, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum, kept ? "  <-- kept" : "");
-		if (!kept)
-			continue;
-		solution.placement_ik = all_viewpoint_ik_after_move;
-		this->recordObjectMove(solution, direction);
-		kept_direction = direction;
-		return true;
-	}
-	return false;
-}
-
-// KME: frees missed viewpoints and broken lines in one move, before and after all are reached.
-bool Optimizer::expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration)
-{
-	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
-	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints, miss_blocking_multiple);
-	// The broken edges between reached viewpoints are freed in the same move.
-	std::vector<std::pair<size_t, Joints>> break_poses;
-	break_poses = this->getBreakPosesOfReconfigurations(solution);
-	const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, miss_blocking_multiple);
+	std::vector<room_margins::Margin> margins_before = this->getMarginsOfViewpoints(solution.placement_ik, margin_viewpoints, blocking_multiple);
+	const std::vector<room_margins::Margin> break_margins = this->getMarginsOfBreakPoses(break_poses, blocking_multiple);
 	// TEMP debug: the collision pairs KME holds for the break poses.
 	for (const room_margins::Margin& margin : break_margins)
 		if (margin.name.rfind("collision ", 0) == 0)
 			RCLCPP_INFO(this->node->get_logger(), "KME break margin: viewpoint %d, %s, room %.2f mm", margin.viewpoint_index, margin.name.c_str(), margin.value * 1000.0);
 	RCLCPP_INFO(this->node->get_logger(), "KME break poses %zu, break margins %zu", break_poses.size(), break_margins.size());
 	margins_before.insert(margins_before.end(), break_margins.begin(), break_margins.end());
-	std::vector<JumpStep> jump_steps;
-	if (this->settings.method_switches.use_jump_turn_margin)
+	const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(jump_steps, Eigen::Vector3d::Zero());
+	margins_before.insert(margins_before.end(), jump_margins.begin(), jump_margins.end());
+	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
+	std::vector<Eigen::Vector3d> errors_before;
+	for (size_t viewpoint_index : missed_viewpoints)
+		errors_before.push_back(solution.placement_ik.ik_solutions[viewpoint_index].position_error);
+	const double gap_length = this->settings.cost_weights.gap_length;
+	const double cost_before = room_margins::ComputeMoveCost(errors_before, margins_before, gap_length, Eigen::Vector3d::Zero());
+	double radius = this->settings.step_sizes.initial_step;
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && radius >= this->settings.step_sizes.min_step; ++attempt, radius *= 0.5)
 	{
-		jump_steps = this->getJumpStepsOfReconfigurations(solution);
-		const std::vector<room_margins::Margin> jump_margins = this->getMarginsOfJumpSteps(jump_steps, Eigen::Vector3d::Zero());
-		margins_before.insert(margins_before.end(), jump_margins.begin(), jump_margins.end());
-	}
-	this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
-	// Nothing missed and nothing broken: nothing to free.
-	if (margins_before.empty())
-		return false;
-	const double smooth_minimum_before = room_margins::SmoothMinimum(margins_before);
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && object_step_size >= this->settings.step_sizes.min_step; ++attempt, object_step_size *= 0.5)
-	{
-		bool reached_viewpoint_margins_protected = false;
-		const std::chrono::steady_clock::time_point kme_start = std::chrono::steady_clock::now();
-		Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeKmeDirection(solution.placement_ik, margins_before, object_step_size, reached_viewpoint_margins_protected));
-		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - kme_start).count();
+		const Eigen::Vector3d lowest_cost_move = room_margins::FindLowestCostMove(errors_before, margins_before, gap_length, radius);
+		if (lowest_cost_move.isZero())
+			return false;
+		const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(lowest_cost_move.normalized());
 		if (direction.isZero())
 			return false;
-		// Don't undo this iteration's reach move.
-		const double against_reach = direction.dot(kept_reach_direction);
-		if (against_reach < 0.0)
-		{
-			const Eigen::Vector3d kept_part = direction - against_reach * kept_reach_direction;
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: direction (%.2f, %.2f, %.2f) undoes the reach move by %.2f; %.2f left%s", iteration, direction.x(), direction.y(), direction.z(), -against_reach, kept_part.norm(), kept_part.norm() < smallest_kept_share ? ", skipped" : "");
-			if (kept_part.norm() < smallest_kept_share)
-				return false;
-			direction = kept_part.normalized();
-		}
+		const Eigen::Vector3d object_move = lowest_cost_move.norm() * direction;
 		// New IK starts from the carried poses; the old poses are the fallback.
-		const std::chrono::steady_clock::time_point part_begin = std::chrono::steady_clock::now();
-		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_step_size * direction), this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik));
-		this->expand_ik_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - part_begin).count();
+		const std::chrono::steady_clock::time_point ik_start = std::chrono::steady_clock::now();
+		const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(this->clampToSearchBox(solution.placement_ik.object_position + object_move), this->carryPoses(solution.placement_ik, object_move), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik));
+		this->kme_ik_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - ik_start).count();
 		// Same poses carried with the object, so before and after compare like with like.
 		const std::chrono::steady_clock::time_point after_start = std::chrono::steady_clock::now();
-		std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, missed_viewpoints, object_step_size * direction, miss_blocking_multiple);
-		const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_step_size * direction, miss_blocking_multiple);
+		std::vector<room_margins::Margin> margins_after = this->getMarginsOfCarriedPoses(solution.placement_ik, margin_viewpoints, object_move, blocking_multiple);
+		const std::vector<room_margins::Margin> carried_break_margins = this->getMarginsOfCarriedBreakPoses(solution.placement_ik, break_poses, object_move, blocking_multiple);
 		margins_after.insert(margins_after.end(), carried_break_margins.begin(), carried_break_margins.end());
-		const std::vector<room_margins::Margin> carried_jump_margins = this->getMarginsOfJumpSteps(jump_steps, object_step_size * direction);
+		const std::vector<room_margins::Margin> carried_jump_margins = this->getMarginsOfJumpSteps(jump_steps, object_move);
 		margins_after.insert(margins_after.end(), carried_jump_margins.begin(), carried_jump_margins.end());
-		this->miss_margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
-		const double smooth_minimum_after = room_margins::SmoothMinimum(margins_after);
+		this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - after_start).count();
+		std::vector<Eigen::Vector3d> errors_after;
+		for (size_t viewpoint_index : this->getMissedViewpointIndices(all_viewpoint_ik_after_move))
+			errors_after.push_back(all_viewpoint_ik_after_move.ik_solutions[viewpoint_index].position_error);
+		const double cost_after = room_margins::ComputeMoveCost(errors_after, margins_after, gap_length, Eigen::Vector3d::Zero());
 		int num_lost = 0;
 		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 			num_lost += solution.placement_ik.is_reached[viewpoint_index] && !all_viewpoint_ik_after_move.is_reached[viewpoint_index] ? 1 : 0;
-		const bool has_gain = all_viewpoint_ik_after_move.num_reached > solution.placement_ik.num_reached || smooth_minimum_after > smooth_minimum_before + 1e-3;
-		const std::chrono::steady_clock::time_point keep_check_begin = std::chrono::steady_clock::now();
-		const bool kept = this->isKmeMoveKept(solution, all_viewpoint_ik_after_move, solution.order, false, has_gain);
-		this->expand_keep_check_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - keep_check_begin).count();
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d room-then-reach: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  smooth minimum margin %.2f -> %.2f floors  reached viewpoint margins protected: %s%s", iteration, object_step_size, all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), smooth_minimum_before, smooth_minimum_after, reached_viewpoint_margins_protected ? "yes" : "no", kept ? "  <-- kept" : "");
+		const std::chrono::steady_clock::time_point keep_check_start = std::chrono::steady_clock::now();
+		const bool kept = this->isKmeMoveKept(solution, all_viewpoint_ik_after_move, solution.order, false, cost_after < cost_before - 1e-3);
+		this->kme_keep_check_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - keep_check_start).count();
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d KME: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu (lost %d)  misses %zu  gap sum %.4f m vs %.4f  cost %.2f vs %.2f%s", iteration, object_move.norm(), all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), num_lost, missed_viewpoints.size(), all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum, cost_after, cost_before, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
 		solution.placement_ik = all_viewpoint_ik_after_move;
 		this->recordObjectMove(solution, direction);
+		// The scoring: pose clean-up, then the tour solve; it becomes the working state.
+		const std::chrono::steady_clock::time_point score_start = std::chrono::steady_clock::now();
+		solution = this->refinePosesAndScore(solution);
+		if (this->isAllReached(solution.placement_ik))
+			this->logReachTimes("all reached");
+		solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
+		this->logTourSolution("iteration " + std::to_string(iteration) + " KME kept, tour scored", solution);
+		// TEMP debug: the breaks left after the kept move.
+		if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
+			this->logReconfigurationBreaks(solution, iteration);
+		this->kept_move_score_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - score_start).count();
 		return true;
 	}
 	return false;
@@ -718,21 +662,6 @@ bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const 
 
 // ---------------------------------------------------------------- Step directions
 
-// Least-squares object move onto the misses' cameras: minus the mean position error.
-Eigen::Vector3d Optimizer::computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const
-{
-	Eigen::Vector3d move = Eigen::Vector3d::Zero();
-	int num_missed = 0;
-	for (size_t viewpoint_index : this->getMissedViewpointIndices(placement_ik))
-	{
-		move -= placement_ik.ik_solutions[viewpoint_index].position_error;
-		++num_missed;
-	}
-	if (num_missed == 0)
-		return Eigen::Vector3d::Zero();
-	return move / num_missed;
-}
-
 // Unit object direction down the tour length; poses follow by IK.
 Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 {
@@ -818,44 +747,6 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 		}
 	}
 	return slid_poses;
-}
-
-// Direction that most raises the margins, trimmed so reached viewpoints keep theirs if possible.
-Eigen::Vector3d Optimizer::computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected)
-{
-	reached_viewpoint_margins_protected = false;
-	if (margins.empty())
-		return Eigen::Vector3d::Zero();
-	const Eigen::Vector3d room_direction = room_margins::MostRoomDirection(margins, object_step_size);
-	if (room_direction.isZero())
-		return Eigen::Vector3d::Zero();
-	const std::vector<room_margins::Margin> reached_margins = this->getMarginsOfViewpoints(placement_ik, this->getReachedViewpointIndices(placement_ik), reached_blocking_multiple);
-	const Eigen::Vector3d trimmed_direction = this->removePartsTighteningMargins(room_direction, reached_margins);
-	reached_viewpoint_margins_protected = trimmed_direction.norm() >= smallest_kept_share;
-	if (!reached_viewpoint_margins_protected)
-		return room_direction;
-	return trimmed_direction.normalized();
-}
-
-// Removes the parts of move that tighten any margin, repeatedly.
-Eigen::Vector3d Optimizer::removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const
-{
-	Eigen::Vector3d direction = move;
-	for (int round = 0; round < 20; ++round)
-	{
-		bool changed = false;
-		for (const room_margins::Margin& margin : margins)
-		{
-			const double rate = margin.slope.dot(direction);
-			if (rate >= -1e-12 || margin.slope.squaredNorm() < 1e-24)
-				continue;
-			direction -= rate / margin.slope.squaredNorm() * margin.slope;
-			changed = true;
-		}
-		if (!changed)
-			break;
-	}
-	return direction;
 }
 
 // ---------------------------------------------------------------- KME margins
@@ -2127,7 +2018,7 @@ void Optimizer::logReconfigurationBreaks(const TourSolution& solution, int itera
 		const size_t to_viewpoint = static_cast<size_t>(solution.order[tour_position]);
 		moveit::core::RobotState path_state(*this->state);
 		const auto [break_reason, path] = this->traceStraightCameraPath(path_state, solution.placement_ik.ik_solutions[from_viewpoint].joints, solution.placement_ik.ik_solutions[to_viewpoint].joints);
-		const std::vector<room_margins::Margin> margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), miss_blocking_multiple, 1.0);
+		const std::vector<room_margins::Margin> margins = this->getMarginsOfPose(*this->state, to_viewpoint, path.back(), blocking_multiple, 1.0);
 		std::string tightest = "none";
 		double smallest_share = std::numeric_limits<double>::infinity();
 		for (const room_margins::Margin& margin : margins)
@@ -2318,7 +2209,7 @@ void Optimizer::logReachTimes(const std::string& outcome)
 	if (this->has_logged_reach_times)
 		return;
 	this->has_logged_reach_times = true;
-	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, reach direction %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->reach_direction_seconds, this->miss_margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load());
+	RCLCPP_INFO(this->node->get_logger(), "reach phase (s), %s: total %.2f, IK %.2f, KME margins %.2f | thread s: exact IK %.2f, random starts %.2f, closest IK %.2f | closest solves %d, mean steps %.1f, at step limit %d", outcome.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->margin_seconds, 1e-9 * static_cast<double>(this->exact_ik_nanoseconds), 1e-9 * static_cast<double>(this->random_ik_nanoseconds), 1e-9 * static_cast<double>(this->closest_ik_nanoseconds), this->num_closest_solves.load(), static_cast<double>(this->num_closest_steps) / std::max(1, this->num_closest_solves.load()), this->num_capped_closest_solves.load());
 	RCLCPP_INFO(this->node->get_logger(), "IK solves ended by: start pose %d, fallback pose %d, random start %d, closest IK %d, unsolved %d", this->num_solved_by_start_pose.load(), this->num_solved_by_fallback_pose.load(), this->num_solved_by_random_start.load(), this->num_solved_by_closest_ik.load(), this->num_left_unsolved.load());
 }
 

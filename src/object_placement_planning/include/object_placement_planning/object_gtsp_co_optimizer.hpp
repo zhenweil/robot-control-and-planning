@@ -1,6 +1,6 @@
 #pragma once
 // Object placement and coverage tour, optimized together in one descent.
-// Each iteration: reach step and KME, pose slides, then CPD.
+// Each iteration: KME move, pose slides, then CPD.
 
 #include <set>
 #include <map>
@@ -100,7 +100,7 @@ struct DescentLimits
 // Method parts that can be switched off for ablations.
 struct MethodSwitches
 {
-	bool use_kme = true;  // KME on misses, then on reconfigurations
+	bool use_kme = true;  // margins in the KME move; off leaves the reach gaps only
 	bool use_cpd = false;  // object moves that lower the tour cost
 	bool freeze_object_when_reached = false;
 	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
@@ -108,13 +108,14 @@ struct MethodSwitches
 	bool use_room_frees_jumps = true;  // joint-jump breaks also give margins, with stretch always included. TODO: check if this can be deleted
 	bool use_jump_turn_margin = false;  // the joint turn a jumping camera step needs is a margin
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
-	bool use_no_reversal = true;  // reach and room moves drop the part of their direction that points against the last kept move
+	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
 };
 
 // Cost terms and the KME keep rule.
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
+	double gap_length = 0.01;  // m of reach gap that weighs like one used-up margin
 	double allowed_reach_loss = 0.15;  // percentage of reached viewpoints a KME move may lose
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
@@ -200,12 +201,10 @@ public:
 
 private:
 	// Descent steps
-	bool runKmeReachStep(TourSolution& solution, int iteration);
+	bool runKmeStep(TourSolution& solution, int iteration);
 	bool runCpdStep(TourSolution& solution, int iteration);
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
-	bool moveTowardMisses(TourSolution& solution, Eigen::Vector3d& kept_direction, int iteration);
-	bool expandMargins(TourSolution& solution, double object_step_size, const Eigen::Vector3d& kept_reach_direction, int iteration);
 	bool isKmeMoveKept(const TourSolution& before, const PlacementIkSolutions& placement_ik_after, const std::vector<int>& order_after, bool is_followed, bool has_gain);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
@@ -217,14 +216,11 @@ private:
 	TourSolution runGtspAndScore(const TourSolution& solution);
 
 	// Step directions
-	Eigen::Vector3d computeMoveTowardMisses(const PlacementIkSolutions& placement_ik) const;
-	Eigen::Vector3d computeKmeDirection(const PlacementIkSolutions& placement_ik, const std::vector<room_margins::Margin>& margins, double object_step_size, bool& reached_viewpoint_margins_protected);
 	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
 	Eigen::Vector3d trimAgainstLastKeptMove(const Eigen::Vector3d& direction) const;
 	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
 	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
-	Eigen::Vector3d removePartsTighteningMargins(const Eigen::Vector3d& move, const std::vector<room_margins::Margin>& margins) const;
 
 	// KME margins
 	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, size_t viewpoint_index, const Joints& joints, double blocking_multiple, double angle_weight, bool always_include_stretch = false);
@@ -341,8 +337,7 @@ private:
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	// Time spent per part of this descent, s.
 	double ik_seconds = 0.0;
-	double reach_direction_seconds = 0.0;
-	double miss_margin_seconds = 0.0;
+	double margin_seconds = 0.0;
 	std::atomic<long long> exact_ik_nanoseconds{0};  // added to from several threads
 	std::atomic<long long> random_ik_nanoseconds{0};
 	std::atomic<long long> closest_ik_nanoseconds{0};
@@ -361,15 +356,12 @@ private:
 	double detour_seconds = 0.0;
 	double ompl_seconds = 0.0;
 	double start_solve_seconds = 0.0;  // time per descent step, for the step time log
-	double reach_step_seconds = 0.0;
+	double kme_step_seconds = 0.0;
 	double slide_step_seconds = 0.0;
 	double retry_misses_seconds = 0.0;
 	double tour_move_seconds = 0.0;
-	double reach_toward_misses_seconds = 0.0;  // parts of the reach move
-	double reached_state_score_seconds = 0.0;
-	double expand_margins_seconds = 0.0;
-	double expand_ik_seconds = 0.0;
-	double expand_keep_check_seconds = 0.0;
+	double kme_ik_seconds = 0.0;  // parts of the KME move
+	double kme_keep_check_seconds = 0.0;
 	double kept_move_score_seconds = 0.0;
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;
