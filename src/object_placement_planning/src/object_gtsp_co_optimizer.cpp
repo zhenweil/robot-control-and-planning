@@ -43,7 +43,7 @@ constexpr double joint_safe_distance = 3.0 * radians_per_degree;  // 3deg
 constexpr double stretch_safe_distance = 0.02;
 constexpr double collision_safe_distance = 0.01;  // m
 constexpr double reach_unit_distance = 0.01;  // m
-constexpr double collision_search_distance = 0.05;  // m, farther pairs weigh next to nothing
+constexpr double collision_search_distance = 0.02;  // m, farther pairs weigh next to nothing
 
 Joints AddToJoints(const Joints& joints, const Eigen::VectorXd& change)
 {
