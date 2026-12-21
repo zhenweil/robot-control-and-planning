@@ -200,6 +200,7 @@ public:
 
 private:
 	// Descent steps
+	TourSolution runReachDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses);
 	bool runKmeStep(TourSolution& solution, int iteration);
 	bool runCpdStep(TourSolution& solution, int iteration);
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);

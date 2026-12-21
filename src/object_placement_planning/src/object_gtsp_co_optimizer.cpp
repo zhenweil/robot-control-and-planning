@@ -185,6 +185,8 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 {
 	this->start_time = std::chrono::steady_clock::now();
 	const Eigen::Vector3d clamped_start = this->clampToSearchBox(start);
+	if (!this->settings.method_switches.freeze_object)
+		return this->runReachDescent(clamped_start, start_poses);
 	// Solve exact IK and closest IK, and run GTSP. 
 	const std::chrono::steady_clock::time_point start_solve_begin = std::chrono::steady_clock::now();
 	TourSolution solution = this->solveTourAtPosition(clamped_start, start_poses.empty() ? std::vector<Joints>(this->viewpoints.size(), this->home_pose) : start_poses, {}, {});
@@ -289,6 +291,33 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	return best_solution;
 }
 
+// Moving object: reach steps only, no tour, until all viewpoints are reached.
+TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
+{
+	TourSolution solution;
+	solution.placement_ik = this->solveIkForAllViewpoints(start, start_poses.empty() ? std::vector<Joints>(this->viewpoints.size(), this->home_pose) : start_poses, {});
+	this->object_trail.assign(1, start);
+	this->last_kept_move_direction = Eigen::Vector3d::Zero();
+	this->first_moment = Eigen::Vector3d::Zero();
+	this->second_moment = Eigen::Vector3d::Zero();
+	this->num_kme_steps = 0;
+	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
+	TourSolution best_solution = solution;
+	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && !this->isAllReached(solution.placement_ik); ++iteration)
+	{
+		if (!this->runKmeStep(solution, iteration))
+			break;
+		const bool reaches_more = solution.placement_ik.num_reached > best_solution.placement_ik.num_reached;
+		const bool has_smaller_gap = solution.placement_ik.num_reached == best_solution.placement_ik.num_reached && solution.placement_ik.gap_sum < best_solution.placement_ik.gap_sum;
+		if (reaches_more || has_smaller_gap)
+			best_solution = solution;
+	}
+	this->logReachTimes(this->isAllReached(best_solution.placement_ik) ? "all reached" : "never reached all");
+	if (!this->isAllReached(best_solution.placement_ik))
+		this->logMissedViewpoints(best_solution.placement_ik);
+	return best_solution;
+}
+
 // KME: one Adam step against reach gaps and used-up margins, always taken.
 bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
@@ -299,9 +328,11 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
 	std::vector<std::pair<size_t, Joints>> break_poses;
 	std::vector<JumpStep> jump_steps;
-	if (switches.use_kme)
+	// Breaks need a tour.
+	const bool has_tour = !solution.order.empty();
+	if (switches.use_kme && has_tour)
 		break_poses = this->getBreakPosesOfReconfigurations(solution);
-	if (switches.use_kme && switches.use_jump_turn_margin)
+	if (switches.use_kme && has_tour && switches.use_jump_turn_margin)
 		jump_steps = this->getJumpStepsOfReconfigurations(solution);
 	// Nothing missed and nothing broken: nothing to free.
 	if (missed_viewpoints.empty() && break_poses.empty() && jump_steps.empty())
@@ -348,17 +379,6 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	RCLCPP_INFO(this->node->get_logger(), "iteration %d KME: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu vs %d  gap sum %.4f m vs %.4f", iteration, object_move.norm(), all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), solution.placement_ik.num_reached, all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum);
 	solution.placement_ik = all_viewpoint_ik_after_move;
 	this->recordObjectMove(solution, object_move.normalized());
-	// The scoring: pose clean-up, then the tour solve; it becomes the working state.
-	const std::chrono::steady_clock::time_point score_start = std::chrono::steady_clock::now();
-	solution = this->refinePosesAndScore(solution);
-	if (this->isAllReached(solution.placement_ik))
-		this->logReachTimes("all reached");
-	solution = this->improveTourForPlacement(solution.placement_ik, solution.order);
-	this->logTourSolution("iteration " + std::to_string(iteration) + " KME, tour scored", solution);
-	// TEMP debug: the breaks left after the move.
-	if (this->isAllReached(solution.placement_ik) && solution.num_reconfigurations > 0)
-		this->logReconfigurationBreaks(solution, iteration);
-	this->kept_move_score_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - score_start).count();
 	return true;
 }
 

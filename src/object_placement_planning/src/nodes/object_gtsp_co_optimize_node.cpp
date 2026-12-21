@@ -111,6 +111,22 @@ public:
 		else
 			RCLCPP_WARN(this->get_logger(), "Not all viewpoints reached within %.1f s (%d restarts).", get_elapsed_seconds(), num_restarts);
 		const double search_seconds = get_elapsed_seconds();
+		// A moving object solves no tour: save the reach result only.
+		if (solution.order.empty())
+		{
+			Json::Value reach_json;
+			reach_json["ok"] = solution.placement_ik.num_reached == num_viewpoints;
+			reach_json["num_reachable"] = solution.placement_ik.num_reached;
+			reach_json["num_total"] = num_viewpoints;
+			reach_json["x"] = solution.placement_ik.object_position.x();
+			reach_json["y"] = solution.placement_ik.object_position.y();
+			reach_json["z"] = solution.placement_ik.object_position.z();
+			reach_json["restarts"] = num_restarts;
+			reach_json["search_seconds"] = search_seconds;
+			std::filesystem::create_directories(this->output_dir);
+			std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result.json") << reach_json;
+			return;
+		}
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
 

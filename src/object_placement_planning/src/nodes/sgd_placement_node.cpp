@@ -324,7 +324,13 @@ private:
 			// The first descent starts at the given start, later ones at a random offset from the best position.
 			Eigen::Vector3d position = this->best_position;
 			if (this->num_restarts > 0)
-				position = (this->best_position + Eigen::Vector3d(restart_offset(rng), restart_offset(rng), restart_offset(rng))).cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
+			{
+				// Separate lines: argument order is unspecified in C++.
+				const double x = restart_offset(rng);
+				const double y = restart_offset(rng);
+				const double z = restart_offset(rng);
+				position = (this->best_position + Eigen::Vector3d(x, y, z)).cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
+			}
 			this->descendFrom(position);
 			++this->num_restarts;
 		}
