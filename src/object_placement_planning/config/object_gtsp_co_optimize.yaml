@@ -59,7 +59,6 @@
     co_cpd_max_step: 0.02                 # m: largest CPD step
     co_min_step: 0.003                    # m: a smaller step ends a start (both methods); no CPD try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
-    co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
     # KME move: one Adam step raising the margins of the missed viewpoints, each with an equal vote.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.

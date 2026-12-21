@@ -133,7 +133,6 @@ struct IkSettings
 	int random_ik_seed = 42;
 	double jacobian_damping = 1e-3;
 	int exact_ik_random_attempts = 10;  // exact IK from random starts when the current pose fails
-	double max_closest_ik_gap_to_retry_exact_ik = 0.05;  // m; closer closest poses get an exact IK try
 	closest_ik::SolveSettings exact_solve_settings;
 	closest_ik::SolveSettings closest_solve_settings;
 };

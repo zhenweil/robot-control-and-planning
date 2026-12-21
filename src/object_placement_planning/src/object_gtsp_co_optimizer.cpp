@@ -904,13 +904,6 @@ std::vector<closest_ik::Result> Optimizer::solveClosestIkFromStarts(moveit::core
 			++this->num_capped_closest_solves;
 		if (!result.found)
 			continue;
-		const bool short_of_clearance = this->computeClearanceShortfall(state, result.q) > 0.0;
-		if (!short_of_clearance && !result.exact && result.gap < this->settings.ik_settings.max_closest_ik_gap_to_retry_exact_ik)
-		{
-			const closest_ik::Result exact = closest_ik::Solve(this->scene, state, this->group, this->tool, target, result.q, this->settings.ik_settings.exact_solve_settings);
-			if (exact.exact)
-				result = exact;
-		}
 		results.push_back(result);
 		if (result.exact)
 			break;
