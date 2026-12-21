@@ -89,5 +89,5 @@
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour
     co_restart_radius: 0.15               # m per axis: restarts within this of the best position, until all are reached
     sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_restart_radius
-    sgd_max_stalled_steps: 10             # SGD baseline: restart after this many steps without moving (0 = off)
+    sgd_max_stalled_steps: 1              # SGD baseline: restart after this many steps without moving (0 = off)
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

@@ -14,14 +14,12 @@
 #include <filesystem>
 #include <json/json.h>
 #include <Eigen/Geometry>
-#include <random_numbers/random_numbers.h>
 
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/robot_state/robot_state.h>
 #include <moveit/robot_model_loader/robot_model_loader.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 
-#include "object_placement_planning/closest_ik.hpp"
 #include "object_placement_planning/viewpoint_io.hpp"
 #include "object_placement_planning/joint_travel.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
@@ -35,10 +33,10 @@ namespace
 using Joints = std::vector<double>;
 using EdgeDetails = std::vector<std::array<double, 4>>;  // per edge: joint length (rad), camera position deviation (m), camera orientation deviation (rad), 1 if OMPL planned it
 
-// Closest IK of every viewpoint at one object position.
+// IK of every viewpoint at one object position.
 struct StepResult
 {
-	std::vector<closest_ik::Result> closest;  // per viewpoint
+	object_gtsp_co_optimize::PlacementIkSolutions placement_ik;
 	int num_exact = 0;
 	double mean_position_gap = 0.0;	// m, over all viewpoints (0 for exact ones)
 };
@@ -47,15 +45,11 @@ struct StepResult
 Eigen::Vector3d ComputeGapGradient(const StepResult& step)
 {
 	Eigen::Vector3d gradient = Eigen::Vector3d::Zero();
-	for (const closest_ik::Result& result : step.closest)
-	{
-		if (!result.found || result.exact)
-			continue;
-		const Eigen::Vector3d position_error = result.pose_error.head<3>();
-		if (position_error.norm() > 1e-9)
-			gradient += position_error.normalized();
-	}
-	return gradient / static_cast<double>(step.closest.size());
+	// Reached and unsolved viewpoints have zero position error.
+	for (const object_gtsp_co_optimize::IkSolution& ik_solution : step.placement_ik.ik_solutions)
+		if (ik_solution.position_error.norm() > 1e-9)
+			gradient += ik_solution.position_error.normalized();
+	return gradient / static_cast<double>(step.placement_ik.ik_solutions.size());
 }
 
 // Total joint length (rad) of the measured edges; a failed edge counts the failed cost. -1 with no edges.
@@ -150,7 +144,6 @@ private:
 		this->time_budget = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_time_budget_sec", 300.0);
 		this->max_steps_per_descent = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "sgd_max_steps", 50));
 		this->max_stalled_steps = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "sgd_max_stalled_steps", 10));	// standstill before restarting; 0 = off
-		this->num_random_ik_attempts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "sgd_ik_attempts", 10));	// random start poses after the seed fails
 		this->learning_rate = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_learning_rate", 0.02);	// m
 		this->first_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta1", 0.9);
 		this->second_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta2", 0.999);
@@ -178,50 +171,21 @@ private:
 		this->scene = BuildLocalCollisionScene(this->shared_from_this(), this->mesh_path, this->mesh_scale, this->nominal_position, this->object_rotation);
 		object_gtsp_co_optimize::AddMountingSurface(this->scene);
 		object_gtsp_co_optimize::AddTurntable(this->scene, this->mesh_path, this->mesh_scale);
+		this->ik_solver = std::make_unique<object_gtsp_co_optimize::Optimizer>(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
 	}
 
-	// Exact IK from the seed, then from random poses; if none is exact, the closest pose from the seed.
-	closest_ik::Result solveSingleViewpointIk(moveit::core::RobotState& state, random_numbers::RandomNumberGenerator& random_generator, const Eigen::Isometry3d& target, const Joints& seed) const
+	// The co-optimize node's IK: same random poses and retries.
+	StepResult solveViewpointIk(const Eigen::Vector3d& position, const std::vector<Joints>& seeds)
 	{
-		const moveit::core::JointModelGroup* group = this->model->getJointModelGroup(this->group_name);
-		const moveit::core::LinkModel* tool = this->model->getLinkModel("tool0");
-		const closest_ik::SolveSettings& exact_settings = this->settings.ik_settings.exact_solve_settings;
-		closest_ik::Result result = closest_ik::Solve(this->scene, state, group, tool, target, seed, exact_settings);
-		for (int attempt = 0; attempt < this->num_random_ik_attempts && !result.exact; ++attempt)
-		{
-			Joints random_start;
-			state.setToRandomPositions(group, random_generator);
-			state.copyJointGroupPositions(group, random_start);
-			result = closest_ik::Solve(this->scene, state, group, tool, target, random_start, exact_settings);
-		}
-		if (result.exact)
-			return result;
-		return closest_ik::Solve(this->scene, state, group, tool, target, seed, this->settings.ik_settings.closest_solve_settings);
-	}
-
-	// IK of every viewpoint with the object at `position`, in parallel.
-	StepResult solveViewpointIk(const Eigen::Vector3d& position, const std::vector<Joints>& seeds, int random_seed) const
-	{
-		scene_geometry::MoveObject(this->scene, scene_geometry::MakeIsometry(position, this->object_rotation));
 		StepResult step;
-		step.closest.resize(this->viewpoints.size());
-		const unsigned int num_threads = std::max(1u, std::min(std::thread::hardware_concurrency(), static_cast<unsigned int>(this->viewpoints.size())));
-		std::vector<std::thread> threads;
-		for (unsigned int thread_index = 0; thread_index < num_threads; ++thread_index)
-			threads.emplace_back([&, thread_index]()
-			{
-				moveit::core::RobotState thread_state(this->model);
-				thread_state.setToDefaultValues();
-				random_numbers::RandomNumberGenerator thread_rng(static_cast<uint32_t>(random_seed + static_cast<int>(thread_index)));
-				for (size_t viewpoint_index = thread_index; viewpoint_index < this->viewpoints.size(); viewpoint_index += num_threads)
-					step.closest[viewpoint_index] = this->solveSingleViewpointIk(thread_state, thread_rng, scene_geometry::Translation(position) * this->viewpoints[viewpoint_index], seeds[viewpoint_index]);
-			});
-		for (std::thread& thread : threads)
-			thread.join();
-		for (const closest_ik::Result& result : step.closest)
+		step.placement_ik = this->ik_solver->solveIkForAllViewpoints(position, seeds, {});
+		step.num_exact = step.placement_ik.num_reached;
+		for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 		{
-			step.num_exact += result.exact ? 1 : 0;
-			step.mean_position_gap += result.exact ? 0.0 : (result.found ? result.pose_error.head<3>().norm() : this->settings.ik_settings.closest_solve_settings.margin + 1.0);
+			if (step.placement_ik.is_reached[viewpoint_index])
+				continue;
+			const bool is_found = !step.placement_ik.closest_ik_candidates[viewpoint_index].empty();
+			step.mean_position_gap += is_found ? step.placement_ik.ik_solutions[viewpoint_index].position_error.norm() : this->settings.ik_settings.closest_solve_settings.margin + 1.0;
 		}
 		step.mean_position_gap /= static_cast<double>(this->viewpoints.size());
 		return step;
@@ -278,7 +242,7 @@ private:
 		for (int step_index = 1; step_index <= this->max_steps_per_descent && rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget; ++step_index)
 		{
 			++this->num_steps;
-			const StepResult step = this->solveViewpointIk(position, seeds, this->random_seed * 100003 + this->num_steps * 101);
+			const StepResult step = this->solveViewpointIk(position, seeds);
 			RCLCPP_INFO(this->get_logger(), "restart %d step %d: abs (%.4f, %.4f, %.4f) m  exact IK %d/%d  mean gap %.4f m", this->num_restarts + 1, step_index, position.x(), position.y(), position.z(), step.num_exact, this->num_viewpoints, step.mean_position_gap);
 			if (step.num_exact > this->best_step.num_exact || (step.num_exact == this->best_step.num_exact && step.mean_position_gap < this->best_step.mean_position_gap))
 			{
@@ -291,9 +255,9 @@ private:
 				this->stop_search = !this->keep_searching;
 				return;
 			}
+			// An unsolved viewpoint keeps its seed.
 			for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
-				if (step.closest[viewpoint_index].found)
-					seeds[viewpoint_index] = step.closest[viewpoint_index].q;
+				seeds[viewpoint_index] = step.placement_ik.ik_solutions[viewpoint_index].joints;
 			const Eigen::Vector3d gradient = ComputeGapGradient(step);
 			first_moment = this->first_moment_decay * first_moment + (1.0 - this->first_moment_decay) * gradient;
 			second_moment = this->second_moment_decay * second_moment + (1.0 - this->second_moment_decay) * gradient.cwiseProduct(gradient);
@@ -463,7 +427,6 @@ private:
 	double time_budget = 0.0;  // s
 	int max_steps_per_descent = 0;
 	int max_stalled_steps = 0;
-	int num_random_ik_attempts = 0;
 	double learning_rate = 0.0;  // m
 	double first_moment_decay = 0.0;
 	double second_moment_decay = 0.0;
@@ -479,6 +442,7 @@ private:
 	std::unique_ptr<robot_model_loader::RobotModelLoader> loader;  // kept: it owns the kinematics plugins
 	moveit::core::RobotModelConstPtr model;
 	planning_scene_monitor::PlanningSceneMonitorPtr scene;
+	std::unique_ptr<object_gtsp_co_optimize::Optimizer> ik_solver;
 
 	// Search progress.
 	rclcpp::Clock steady_clock{RCL_STEADY_TIME};

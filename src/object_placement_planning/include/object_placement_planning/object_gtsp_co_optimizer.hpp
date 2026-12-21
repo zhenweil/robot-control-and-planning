@@ -190,6 +190,8 @@ public:
 	const joint_travel::EdgeWeights& getEdgeWeights() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	// IK for every viewpoint; the SGD baseline uses it too.
+	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
 	// IK for every viewpoint, then the order and poses improved and scored.
 	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
 
@@ -238,7 +240,6 @@ private:
 	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);
 
 	// IK
-	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
 	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts);
 	std::vector<IkSolution> scoreCheapestClosestPose(moveit::core::RobotState& state, const std::vector<closest_ik::Result>& closest_results) const;
 	IkSolution scoreIkResult(moveit::core::RobotState& state, const closest_ik::Result& result) const;

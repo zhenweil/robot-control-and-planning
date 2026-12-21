@@ -301,7 +301,6 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	this->first_moment = Eigen::Vector3d::Zero();
 	this->second_moment = Eigen::Vector3d::Zero();
 	this->num_kme_steps = 0;
-	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
 	TourSolution best_solution = solution;
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && !this->isAllReached(solution.placement_ik); ++iteration)
 	{
@@ -502,7 +501,8 @@ void Optimizer::recordObjectMove(const TourSolution& solution, const Eigen::Vect
 	this->object_trail.push_back(solution.placement_ik.object_position);
 	if (direction.norm() > 1e-12)
 		this->last_kept_move_direction = direction.normalized();
-	this->publishProgressMarkers(solution.placement_ik, solution.order, direction);
+	// RViz progress markers off for now: they slow every move.
+	// this->publishProgressMarkers(solution.placement_ik, solution.order, direction);
 }
 
 // ---------------------------------------------------------------- Tour scoring
