@@ -775,7 +775,7 @@ double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, 
 	if (placement_ik.is_reached[viewpoint_index])
 		return 1.0;
 	const closest_ik::SolveSettings& closest_settings = this->settings.ik_settings.closest_solve_settings;
-	return closest_settings.angle_weight / closest_settings.position_weight;
+	return closest_settings.rot_scale * closest_settings.rot_scale;
 }
 
 // Pose moved to first order so the tool follows an object move.

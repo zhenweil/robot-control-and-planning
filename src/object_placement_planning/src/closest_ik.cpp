@@ -181,26 +181,6 @@ bool IsWithinExactTolerance(const scene_geometry::Vector6d& pose_error, const So
 	return pose_error.head<3>().norm() < options.exact_position_tolerance && pose_error.tail<3>().norm() < options.exact_rotation_tolerance;
 }
 
-// Joint bounds; an unbounded or free-spin joint gets +-max.
-void GetJointBounds(const moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, std::vector<double>& lower, std::vector<double>& upper)
-{
-	lower.resize(group->getVariableCount());
-	upper.resize(group->getVariableCount());
-	const int free_joint = GetFreeSpinJoint(state, group);
-	for (size_t joint_index = 0; joint_index < lower.size(); ++joint_index)
-	{
-		if (static_cast<int>(joint_index) == free_joint)
-		{
-			lower[joint_index] = -std::numeric_limits<double>::max();
-			upper[joint_index] = std::numeric_limits<double>::max();
-			continue;
-		}
-		const moveit::core::VariableBounds& bounds = state.getRobotModel()->getVariableBounds(group->getVariableNames()[joint_index]);
-		lower[joint_index] = bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::max();
-		upper[joint_index] = bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::max();
-	}
-}
-
 bool IsCameraObjectPair(const std::string& pair_name, const std::set<std::string>& camera_links)
 {
 	const size_t split = pair_name.find(" - ");
@@ -279,7 +259,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 	return {};
 }
 
-// Weighted cost at one pose: total = |residuals|^2.
+// Pose error and collision cost at one pose: total = |residuals|^2.
 struct WeightedCost
 {
 	double total = 0.0;
@@ -297,8 +277,6 @@ struct WeightedSolveContext
 	const Eigen::Isometry3d& target;
 	const SolveSettings& options;
 	std::set<std::string> camera_links;
-	std::vector<double> lower_bounds;
-	std::vector<double> upper_bounds;
 };
 
 WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::RobotState& state, const std::vector<double>& joints)
@@ -315,59 +293,24 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 		residuals.push_back(scale * shortfall);
 		gradients.push_back(scale * shortfall_gradient);
 	};
+	// Pose error: metres, and the angle scaled to metres.
 	for (Eigen::Index row = 0; row < 6; ++row)
-		add_residual(std::sqrt(row < 3 ? options.position_weight : options.angle_weight), cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
-	// Self pairs need the wider self-distance window; separate queries keep the world one small.
-	// Closest-IK margins sit on top of each pair's clearance; queries reach the widest one.
-	const double world_window = options.exact_margin + options.margin;
-	const double self_window = options.exact_margin + (options.self_distance_weight > 0.0 ? std::max(options.margin, options.self_distance_margin) : options.margin);
-	collision_detection::DistanceResult self_distances, world_distances;
+		add_residual(row < 3 ? 1.0 : options.rot_scale, cost.pose_error(row), -jacobian.row(row));  // error is target minus tool
+	// Collision shortfall, on top of each pair's clearance.
+	const double window = options.exact_margin + options.margin;
+	collision_detection::DistanceRequest request = CloseRequest(state, context.group, window);
+	const auto [self_distances, world_distances] = Distances(context.scene, state, request);
+	for (const collision_detection::DistanceResult* distances : {&self_distances, &world_distances})
 	{
-		planning_scene_monitor::LockedPlanningSceneRO locked_scene(context.scene);
-		collision_detection::DistanceRequest self_request = CloseRequest(state, context.group, self_window);
-		self_request.acm = &locked_scene->getAllowedCollisionMatrix();
-		self_request.enableGroup(locked_scene->getRobotModel());
-		locked_scene->getCollisionEnv()->distanceSelf(self_request, self_distances, state);
-		collision_detection::DistanceRequest world_request = CloseRequest(state, context.group, world_window);
-		world_request.acm = &locked_scene->getAllowedCollisionMatrix();
-		world_request.enableGroup(locked_scene->getRobotModel());
-		locked_scene->getCollisionEnv()->distanceRobot(world_request, world_distances, state);
-	}
-	const ClosePairs world_pairs = ClosePairGradients(world_distances, state, context.group, world_window);
-	for (size_t pair_index = 0; pair_index < world_pairs.names.size(); ++pair_index)
-	{
-		const double room = world_pairs.dists[pair_index] - GetPairClearance(world_pairs.names[pair_index], context.camera_links, options);
-		if (room >= options.margin)
-			continue;
-		// The camera may get near the object: only the final check rejects contact.
-		if (IsCameraObjectPair(world_pairs.names[pair_index], context.camera_links))
-			continue;
-		add_residual(std::sqrt(options.collision_weight), options.margin - room, -world_pairs.gradients[pair_index]);
-	}
-	const ClosePairs self_pairs = ClosePairGradients(self_distances, state, context.group, self_window);
-	for (size_t pair_index = 0; pair_index < self_pairs.names.size(); ++pair_index)
-	{
-		const double room = self_pairs.dists[pair_index] - GetPairClearance(self_pairs.names[pair_index], context.camera_links, options);
-		if (room < options.margin)
-			add_residual(std::sqrt(options.collision_weight), options.margin - room, -self_pairs.gradients[pair_index]);
-		if (options.self_distance_weight > 0.0 && room < options.self_distance_margin)
-			add_residual(std::sqrt(options.self_distance_weight), options.self_distance_margin - room, -self_pairs.gradients[pair_index]);
-	}
-	// Joint room s^2 / (1 - s^2), s = offset from mid-range in half ranges.
-	const double room_scale = std::sqrt(options.joint_room_weight);
-	for (size_t joint_index = 0; joint_index < joints.size(); ++joint_index)
-	{
-		const double lower = context.lower_bounds[joint_index];
-		const double upper = context.upper_bounds[joint_index];
-		if (upper - lower > 1e6)
-			continue;  // unbounded
-		const double half_range = 0.5 * (upper - lower);
-		const double share = std::clamp((joints[joint_index] - 0.5 * (upper + lower)) / half_range, -0.999, 0.999);
-		const double room_left = 1.0 - share * share;
-		Eigen::RowVectorXd room_gradient = Eigen::RowVectorXd::Zero(num_joints);
-		room_gradient(static_cast<Eigen::Index>(joint_index)) = room_scale / (room_left * std::sqrt(room_left) * half_range);
-		residuals.push_back(room_scale * share / std::sqrt(room_left));
-		gradients.push_back(room_gradient);
+		const ClosePairs pairs = ClosePairGradients(*distances, state, context.group, window);
+		for (size_t pair_index = 0; pair_index < pairs.names.size(); ++pair_index)
+		{
+			const double room = pairs.dists[pair_index] - GetPairClearance(pairs.names[pair_index], context.camera_links, options);
+			// The camera may get near the object, but not into it.
+			const double wanted_room = IsCameraObjectPair(pairs.names[pair_index], context.camera_links) ? 0.0 : options.margin;
+			if (room < wanted_room)
+				add_residual(1.0, wanted_room - room, -pairs.gradients[pair_index]);
+		}
 	}
 	cost.residuals = Eigen::Map<const Eigen::VectorXd>(residuals.data(), static_cast<Eigen::Index>(residuals.size()));
 	cost.residual_gradients.resize(static_cast<Eigen::Index>(gradients.size()), num_joints);
@@ -377,13 +320,12 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 	return cost;
 }
 
-// Levenberg-Marquardt on the weighted cost; checks run at the end, cheapest pose first.
+// Levenberg-Marquardt on that cost; checks run at the end, cheapest pose first.
 Result SolveWeighted(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const Eigen::Isometry3d& target, const std::vector<double>& start, const SolveSettings& options)
 {
 	const double max_joint_step = 0.1;  // rad
 	const int max_damping_tries = 3;
-	WeightedSolveContext context{scene, group, tool, target, options, GetCameraLinks(tool), {}, {}};
-	GetJointBounds(state, group, context.lower_bounds, context.upper_bounds);
+	const WeightedSolveContext context{scene, group, tool, target, options, GetCameraLinks(tool)};
 	const std::set<std::string> tool_side = ToolSideLinks(tool);
 	const Eigen::Index num_joints = static_cast<Eigen::Index>(start.size());
 	auto check_pose = [&](const std::vector<double>& joints, const WeightedCost& cost)

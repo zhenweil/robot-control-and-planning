@@ -54,14 +54,8 @@ struct SolveSettings
 {
 	double margin = 0.02;  // m kept from collisions in the closest stage
 	double rot_scale = 0.1;  // m per rad in the gap
-	// Closest stage: one cost, each term weight x squared shortfall.
+	// Closest stage: squared pose error plus squared collision shortfall.
 	int weighted_iters = 20;
-	double position_weight = 1.0;  // per m^2
-	double angle_weight = 0.01;  // per rad^2
-	double collision_weight = 1.0;  // per m^2 short of margin
-	double self_distance_weight = 0.0;  // per m^2 short of self_distance_margin
-	double self_distance_margin = 0.08;  // m
-	double joint_room_weight = 1e-3;  // per joint, x s^2 / (1 - s^2)
 	bool exact_only = false;  // skip the closest stage
 	int exact_iters = 100;
 	double exact_margin = 0.0;  // m an exact pose keeps from collisions; 0 = collision-free only
