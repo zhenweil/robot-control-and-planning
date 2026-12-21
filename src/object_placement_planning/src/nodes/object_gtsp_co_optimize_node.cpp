@@ -78,29 +78,38 @@ public:
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
-		// Restarts from random spots around the best one while time is left, as SGD's.
-		const double random_restart_radius = this->getParameter<double>("co_random_restart_radius", 0.0);  // m per axis; 0 = off
+		// Until all are reached, restart near the best position, as SGD does.
+		const double restart_radius = this->getParameter<double>("co_restart_radius", 0.15);  // m per axis
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
-		std::uniform_real_distribution<double> restart_offset(-random_restart_radius, random_restart_radius);
-		while (random_restart_radius > 0.0 && rclcpp::ok())
+		std::uniform_real_distribution<double> restart_offset(-restart_radius, restart_radius);
+		int num_restarts = 0;
+		while (solution.placement_ik.num_reached < num_viewpoints && rclcpp::ok())
 		{
-			const double time_left = settings.descent_limits.time_budget - get_elapsed_seconds();
+			const double time_left = limits.time_budget - get_elapsed_seconds();
 			if (time_left < 1.0)
 				break;
-			// Capped to the search box, so the logged spot is where the descent really starts.
-			const Eigen::Vector3d restart_spot = Eigen::Vector3d(solution.placement_ik.object_position + Eigen::Vector3d(restart_offset(restart_rng), restart_offset(restart_rng), restart_offset(restart_rng))).cwiseMax(settings.descent_limits.search_box_lower_bound).cwiseMin(settings.descent_limits.search_box_upper_bound);
+			++num_restarts;
+			const double x = restart_offset(restart_rng);
+			const double y = restart_offset(restart_rng);
+			const double z = restart_offset(restart_rng);
+			const Eigen::Vector3d restart_spot = (solution.placement_ik.object_position + Eigen::Vector3d(x, y, z)).cwiseMax(limits.search_box_lower_bound).cwiseMin(limits.search_box_upper_bound);
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
 			if (object_gtsp_co_optimize::HasFewerReconfigurations(restart_optimizer.getFewestReconfigurationsSolution(), fewest_solution))
 				fewest_solution = restart_optimizer.getFewestReconfigurationsSolution();
+			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
+			// SGD's best: most reached, then smallest gap.
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
-			const bool cheaper = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.total_cost < solution.total_cost - 1e-9;
-			RCLCPP_INFO(this->get_logger(), "random restart from abs (%.4f, %.4f, %.4f): reached %d vs %d, cost %.2f vs %.2f, %d vs %d reconfigurations (%.1f s)%s", restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, solution.placement_ik.num_reached, restarted.total_cost, solution.total_cost, restarted.num_reconfigurations, solution.num_reconfigurations, get_elapsed_seconds(), reaches_more || cheaper ? "  <-- kept" : "");
-			if (reaches_more || cheaper)
+			const bool has_smaller_gap = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.placement_ik.gap_sum < solution.placement_ik.gap_sum;
+			if (reaches_more || has_smaller_gap)
 				solution = restarted;
 		}
+		if (solution.placement_ik.num_reached == num_viewpoints)
+			RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", num_viewpoints, get_elapsed_seconds(), num_restarts);
+		else
+			RCLCPP_WARN(this->get_logger(), "Not all viewpoints reached within %.1f s (%d restarts).", get_elapsed_seconds(), num_restarts);
 		const double search_seconds = get_elapsed_seconds();
 		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;

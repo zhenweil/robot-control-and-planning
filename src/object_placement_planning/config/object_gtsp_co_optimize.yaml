@@ -55,10 +55,10 @@
     unreachable_time_penalty_sec: 50.0    # s added to the planned time for an edge that fails to plan
 
     # Descent
-    co_max_steps: 200                     # iterations of the one descent (each: KME move, pose slides, tour step)
+    co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
     co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
-    co_stop_reach_after_iterations: 3     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
+    co_stop_reach_after_iterations: 0     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
     co_cpd_max_step: 0.02                 # m: largest CPD step
@@ -87,7 +87,7 @@
 
     # Ablation switches
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour
-    co_random_restart_radius: 0.15        # m per axis: random restarts around the best spot until the budget ends (0 = off); capped to the search box
-    sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_random_restart_radius
+    co_restart_radius: 0.15               # m per axis: restarts within this of the best position, until all are reached
+    sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_restart_radius
     sgd_max_stalled_steps: 10             # SGD baseline: restart after this many steps without moving (0 = off)
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

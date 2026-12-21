@@ -204,7 +204,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 	std::vector<double> best_costs;  // per iteration since all were reached
 	int most_reached = solution.placement_ik.num_reached;
 	int iterations_without_more_reached = 0;
-	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
+	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && (switches.freeze_object || !this->isAllReached(solution.placement_ik)); ++iteration)
 	{
 		last_iteration = iteration;
 		bool any_step_kept = false; // If there is nothing left to improve, stop iteration.
@@ -213,6 +213,13 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
 			any_step_kept = this->runKmeStep(solution, iteration) || any_step_kept;
 			this->kme_step_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
+		}
+		// A moving object stops as soon as every viewpoint is reached.
+		if (!switches.freeze_object && this->isAllReached(solution.placement_ik))
+		{
+			best_solution = solution;
+			best_iteration = iteration;
+			break;
 		}
 		if (switches.freeze_object_when_reached && !object_frozen && this->isAllReached(solution.placement_ik))
 		{
