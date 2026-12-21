@@ -65,7 +65,7 @@
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
     co_room: true                         # the KME move; false: the object never moves
-    co_reached_share: 0                  # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
+    co_reached_share: 0.0                # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
 
     # Reconfigurations
 
