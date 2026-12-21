@@ -372,9 +372,9 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	const Eigen::Vector3d object_move = this->clampToSearchBox(solution.placement_ik.object_position + adam_step) - solution.placement_ik.object_position;
 	if (object_move.norm() < 1e-12)
 		return false;
-	// New IK starts from the carried poses; the old poses are the fallback.
+	// New IK starts from the previous poses, as the SGD baseline does.
 	const std::chrono::steady_clock::time_point ik_start = std::chrono::steady_clock::now();
-	const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(solution.placement_ik.object_position + object_move, this->carryPoses(solution.placement_ik, object_move), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik));
+	const PlacementIkSolutions all_viewpoint_ik_after_move = this->solveIkForAllViewpoints(solution.placement_ik.object_position + object_move, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {});
 	this->kme_ik_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - ik_start).count();
 	RCLCPP_INFO(this->node->get_logger(), "iteration %d KME: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu vs %d  gap sum %.4f m vs %.4f", iteration, object_move.norm(), all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), solution.placement_ik.num_reached, all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum);
 	solution.placement_ik = all_viewpoint_ik_after_move;
