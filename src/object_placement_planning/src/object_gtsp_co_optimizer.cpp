@@ -302,14 +302,23 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	this->second_moment = Eigen::Vector3d::Zero();
 	this->num_kme_steps = 0;
 	TourSolution best_solution = solution;
+	const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
+	int iterations_without_more_reached = 0;
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && !this->isAllReached(solution.placement_ik); ++iteration)
 	{
 		if (!this->runKmeStep(solution, iteration))
 			break;
 		const bool reaches_more = solution.placement_ik.num_reached > best_solution.placement_ik.num_reached;
+		iterations_without_more_reached = reaches_more ? 0 : iterations_without_more_reached + 1;
 		const bool has_smaller_gap = solution.placement_ik.num_reached == best_solution.placement_ik.num_reached && solution.placement_ik.gap_sum < best_solution.placement_ik.gap_sum;
 		if (reaches_more || has_smaller_gap)
 			best_solution = solution;
+		// Early stop: this start is not reaching anything new.
+		if (reach_window > 0 && iterations_without_more_reached >= reach_window)
+		{
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; start stops", iteration, reach_window);
+			break;
+		}
 	}
 	this->logReachTimes(this->isAllReached(best_solution.placement_ik) ? "all reached" : "never reached all");
 	if (!this->isAllReached(best_solution.placement_ik))
@@ -373,7 +382,7 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	// A move mostly against the last one ends this start.
 	const Eigen::Vector3d trimmed_step = boxed_step.norm() * this->trimAgainstLastKeptMove(boxed_step.normalized());
 	const Eigen::Vector3d object_move = this->clampToSearchBox(solution.placement_ik.object_position + trimmed_step) - solution.placement_ik.object_position;
-	if (object_move.norm() < 1e-12)
+	if (object_move.norm() < this->settings.step_sizes.min_step)
 		return false;
 	// New IK starts from the previous poses, as the SGD baseline does.
 	const std::chrono::steady_clock::time_point ik_start = std::chrono::steady_clock::now();

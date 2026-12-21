@@ -58,11 +58,11 @@
     co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
     co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
-    co_stop_reach_after_iterations: 0     # with misses: a descent stops if none newly reached over this many iterations (0 = off)
+    co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
     co_cpd_max_step: 0.02                 # m: largest CPD step
-    co_min_step: 0.001                    # m: no try below this
+    co_min_step: 0.005                    # m: a smaller step ends a start (both methods); no CPD try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
@@ -89,5 +89,4 @@
     co_tour_object_move: false             # false: the object moves only for reach, never for the tour
     co_restart_radius: 0.15               # m per axis: restarts within this of the best position, until all are reached
     sgd_restart_radius: 0.15              # SGD baseline, the same radius as co_restart_radius
-    sgd_max_stalled_steps: 1              # SGD baseline: restart after this many steps without moving (0 = off)
     co_freeze_object_when_reached: false  # true: once every viewpoint is reached the object stays put (arm poses still improve)

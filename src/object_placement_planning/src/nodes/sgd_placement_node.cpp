@@ -143,7 +143,6 @@ private:
 		// Adam (Kingma and Ba, 2015) on the object position; the paper tunes these with Optuna, values not published.
 		this->time_budget = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_time_budget_sec", 300.0);
 		this->max_steps_per_descent = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "sgd_max_steps", 50));
-		this->max_stalled_steps = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "sgd_max_stalled_steps", 10));	// standstill before restarting; 0 = off
 		this->learning_rate = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_learning_rate", 0.02);	// m
 		this->first_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta1", 0.9);
 		this->second_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta2", 0.999);
@@ -231,14 +230,12 @@ private:
 		RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.3f m, %d reconfigurations (best cost %.2f)%s; restarting", this->num_restarts + 1, step_index, solution.total_cost, planned_length, solution.num_reconfigurations, this->kept_solution.total_cost, is_cheapest ? "  <-- kept" : "");
 	}
 
-	// One Adam descent; ends when all are reached, the object stands still, or the steps or time run out.
+	// One Adam descent; ends when all are reached, a step is too small, or steps or time run out.
 	void descendFrom(Eigen::Vector3d position)
 	{
 		const double adam_epsilon = 1e-8;
 		std::vector<Joints> seeds(this->viewpoints.size(), this->home_pose);
 		Eigen::Vector3d first_moment = Eigen::Vector3d::Zero(), second_moment = Eigen::Vector3d::Zero();
-		int num_stalled_steps = 0;
-		int most_exact_while_stalled = 0;
 		for (int step_index = 1; step_index <= this->max_steps_per_descent && rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget; ++step_index)
 		{
 			++this->num_steps;
@@ -266,11 +263,8 @@ private:
 			const Eigen::Vector3d previous_position = position;
 			position -= this->learning_rate * first_unbiased.cwiseQuotient((second_unbiased.array().sqrt() + adam_epsilon).matrix());
 			position = position.cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
-			// Retries at one spot can still reach more, so wait before restarting.
-			const bool is_stalled = (position - previous_position).norm() < 1e-6 && step.num_exact <= most_exact_while_stalled;
-			num_stalled_steps = is_stalled ? num_stalled_steps + 1 : 0;
-			most_exact_while_stalled = is_stalled ? most_exact_while_stalled : step.num_exact;
-			if (this->max_stalled_steps > 0 && num_stalled_steps >= this->max_stalled_steps)
+			// A step under the minimum ends this start, as in the co-optimize node.
+			if ((position - previous_position).norm() < this->settings.step_sizes.min_step)
 				return;
 		}
 	}
@@ -426,7 +420,6 @@ private:
 	object_gtsp_co_optimize::Settings settings;
 	double time_budget = 0.0;  // s
 	int max_steps_per_descent = 0;
-	int max_stalled_steps = 0;
 	double learning_rate = 0.0;  // m
 	double first_moment_decay = 0.0;
 	double second_moment_decay = 0.0;
