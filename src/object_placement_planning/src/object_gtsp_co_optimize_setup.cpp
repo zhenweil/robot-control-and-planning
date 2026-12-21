@@ -82,7 +82,6 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
 	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
-	weights.missed_viewpoint_weight = GetParameter<double>(node, "co_missed_viewpoint_weight", 0.5);
 	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
 	return weights;
 }

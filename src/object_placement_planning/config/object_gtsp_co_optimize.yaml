@@ -66,12 +66,11 @@
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     co_max_closest_ik_gap_to_retry_exact_ik: 0.05  # m: a closest pose this near its target gets exact IK started from it
 
-    # KME move: one Adam step raising the margins of all poses.
+    # KME move: one Adam step raising the margins of the missed viewpoints, each with an equal vote.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_gap_penalty: 100.0                 # cost per m of missed gap
     co_room: true                         # the KME move; false: the object never moves
-    co_missed_viewpoint_weight: 0.5       # 0 to 1: share of the push for all missed viewpoints together; reached ones share the rest
 
     # Reconfigurations
 

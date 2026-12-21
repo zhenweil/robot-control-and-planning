@@ -327,7 +327,7 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	return best_solution;
 }
 
-// KME: one Adam step raising the margins of all poses; no reversal.
+// KME: one Adam step raising the margins of missed viewpoints; no reversal.
 bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
@@ -335,18 +335,12 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	if (missed_viewpoints.empty())
 		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	// Every pose's margins, computed alike; missed and reached are two groups.
-	std::vector<room_margins::Margin> missed_margins;
-	std::vector<room_margins::Margin> reached_margins;
+	// Each missed viewpoint pushes by its own margins, with an equal vote.
+	Eigen::Vector3d kme_gradient = Eigen::Vector3d::Zero();
 	if (switches.use_kme)
-	{
-		missed_margins = this->getMarginsOfViewpoints(solution.placement_ik, missed_viewpoints);
-		reached_margins = this->getMarginsOfViewpoints(solution.placement_ik, this->getReachedViewpointIndices(solution.placement_ik));
-	}
+		for (const std::vector<room_margins::Margin>& margins : this->getMarginsPerViewpoint(solution.placement_ik, missed_viewpoints))
+			kme_gradient += room_margins::ComputeKmeGradient(margins) / static_cast<double>(missed_viewpoints.size());
 	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
-	// Each group's push is normalized, then the two weights add up to 1.
-	const double missed_weight = this->settings.cost_weights.missed_viewpoint_weight;
-	const Eigen::Vector3d kme_gradient = missed_weight * room_margins::ComputeKmeGradient(missed_margins) + (1.0 - missed_weight) * room_margins::ComputeKmeGradient(reached_margins);
 	// Negated: Adam below steps down the gradient.
 	const Eigen::Vector3d gradient = -kme_gradient;
 	// Adam (Kingma and Ba, 2015), the same constants as the SGD baseline.
@@ -747,10 +741,9 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 	return margins;
 }
 
-std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
+std::vector<std::vector<room_margins::Margin>> Optimizer::getMarginsPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
 {
 	this->placeObjectAt(placement_ik.object_position);
-	// One list per viewpoint, joined in order afterwards.
 	std::vector<std::vector<room_margins::Margin>> margins_per_viewpoint(viewpoint_indices.size());
 	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
@@ -761,10 +754,7 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfViewpoints(const Placem
 		if (!placement_ik.is_reached[viewpoint_index] && position_error.norm() > 1e-12)
 			margins_per_viewpoint[item_index].push_back({-position_error.norm(), reach_unit_distance, -position_error.normalized()});
 	});
-	std::vector<room_margins::Margin> margins;
-	for (const std::vector<room_margins::Margin>& pose_margins : margins_per_viewpoint)
-		margins.insert(margins.end(), pose_margins.begin(), pose_margins.end());
-	return margins;
+	return margins_per_viewpoint;
 }
 
 // Joint change per object move: the tool follows, its angle weighted by angle_weight (1 = exactly).

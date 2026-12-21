@@ -113,7 +113,6 @@ struct MethodSwitches
 struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
-	double missed_viewpoint_weight = 0.5;  // share of the KME push for all missed viewpoints together, 0 to 1
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 
@@ -223,7 +222,7 @@ private:
 
 	// KME margins
 	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
-	std::vector<room_margins::Margin> getMarginsOfViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
+	std::vector<std::vector<room_margins::Margin>> getMarginsPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
