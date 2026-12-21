@@ -15,7 +15,6 @@
 
 #include <Eigen/Geometry>
 #include <json/json.h>
-#include <moveit/collision_detection/collision_common.h>
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <moveit/robot_model_loader/robot_model_loader.h>
@@ -75,8 +74,6 @@ public:
 		const double max_joint_jump = this->GetParameter<double>("path_check_max_joint_jump_deg", 10.0) * M_PI / 180.0;
 		const std::string replay_edges_text = this->GetParameter<std::string>("replay_edges", "");
 		const double pause_seconds = this->GetParameter<double>("pause_sec", 1.0);
-		const bool is_showing_collisions = this->GetParameter<bool>("show_collisions", true);
-		this->collision_hold_seconds = this->GetParameter<double>("collision_hold_sec", 3.0);
 		const bool is_looping = this->GetParameter<bool>("loop", false);
 		const Eigen::Vector3d nominal = ToVector3(this->GetParameter<std::vector<double>>("object_translation_world", {0.5, 0.0, 0.15}), Eigen::Vector3d(0.5, 0.0, 0.15));
 		const Eigen::Matrix3d rotation = RotationFromRpyDeg(this->GetParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
@@ -163,6 +160,7 @@ public:
 			double saved_total_length = 0.0;
 			double moveit_total_length = 0.0;
 			int num_moveit_stops = 0;
+			std::vector<size_t> reconfiguration_edges;
 			for (size_t edge_index = 0; edge_index + 1 < tour_poses.size() && rclcpp::ok(); ++edge_index)
 			{
 				if (!selected_edges.empty() && selected_edges.count(edge_index) == 0)
@@ -195,7 +193,17 @@ public:
 					this->HoldPose(tour_poses[edge_index + 1], pause_seconds);
 					continue;
 				}
-				RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "detour path" : "straight camera path", GetPathLength(trajectory), trajectory->getDuration());
+				const bool is_home_edge = edge_index == 0 || edge_index + 1 == edge_paths.size();
+				const bool is_reconfiguration = used_ompl && !is_home_edge;
+				if (is_reconfiguration)
+				{
+					reconfiguration_edges.push_back(edge_index);
+					RCLCPP_INFO(this->get_logger(), "\033[1;31medge %zu (pose %zu -> %zu): RECONFIGURATION, the camera cannot follow the straight line, detour joint path %.2f rad, %.1f s\033[0m", edge_index, edge_index, edge_index + 1, GetPathLength(trajectory), trajectory->getDuration());
+				}
+				else
+				{
+					RCLCPP_INFO(this->get_logger(), "edge %zu (pose %zu -> %zu): %s, joint path %.2f rad, %.1f s", edge_index, edge_index, edge_index + 1, used_ompl ? "home edge, detour path" : "straight camera path", GetPathLength(trajectory), trajectory->getDuration());
+				}
 				if (is_execute_mode)
 				{
 					moveit_msgs::msg::RobotTrajectory trajectory_message;
@@ -206,11 +214,20 @@ public:
 				}
 				else
 				{
-					if (used_ompl && is_showing_collisions)
-						this->ShowStraightMoveCollision(tour_poses[edge_index], tour_poses[edge_index + 1]);
+					if (is_reconfiguration)
+						this->ShowReconfigurationPath(edge_paths[edge_index]);
 					this->AnimateTrajectory(trajectory);
 					this->HoldPose(tour_poses[edge_index + 1], pause_seconds);
+					if (is_reconfiguration)
+						this->ClearReconfigurationPath();
 				}
+			}
+			if (!is_replaying_moveit)
+			{
+				std::string edge_list;
+				for (size_t edge_index : reconfiguration_edges)
+					edge_list += " " + std::to_string(edge_index);
+				RCLCPP_INFO(this->get_logger(), "\033[1;31m%zu reconfigurations, at edges:%s\033[0m", reconfiguration_edges.size(), edge_list.c_str());
 			}
 			if (is_replaying_moveit)
 				RCLCPP_INFO(this->get_logger(), "total joint path: saved %.2f rad, MoveIt %.2f rad (%d edges MoveIt cannot follow use the saved path)", saved_total_length, moveit_total_length, num_moveit_stops);
@@ -307,153 +324,6 @@ private:
 		} while (rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() < seconds);
 	}
 
-	// Plays the straight joint move up to its first collision, holds there with the touching parts in red and the pair named, then restores the markers.
-	void ShowStraightMoveCollision(const Joints& from, const Joints& saved_to)
-	{
-		// The planner moves the shorter way round every joint that can turn a full turn, so show that move.
-		std::vector<double> lower_limit;
-		std::vector<double> upper_limit;
-		for (const moveit::core::JointModel* joint_model : this->group->getActiveJointModels())
-		{
-			const moveit::core::VariableBounds& bounds = joint_model->getVariableBounds()[0];
-			lower_limit.push_back(bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::infinity());
-			upper_limit.push_back(bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::infinity());
-		}
-		const Joints to = joint_travel::ShiftToNearestTurn(saved_to, from, lower_limit, upper_limit);
-		double largest_change = 0.0;
-		for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-			largest_change = std::max(largest_change, std::abs(to[joint_index] - from[joint_index]));
-		const int num_checks = std::max(1, static_cast<int>(std::ceil(largest_change / 0.02)));
-		moveit::core::RobotState state(this->model);
-		state.setToDefaultValues();
-		Joints pose(from.size());
-		for (int check_index = 0; check_index <= num_checks && rclcpp::ok(); ++check_index)
-		{
-			const double fraction = static_cast<double>(check_index) / num_checks;
-			for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-				pose[joint_index] = from[joint_index] + fraction * (to[joint_index] - from[joint_index]);
-			state.setJointGroupPositions(this->group, pose);
-			state.update();
-			collision_detection::CollisionResult response;
-			bool is_valid = true;
-			{
-				planning_scene_monitor::LockedPlanningSceneRO locked(this->scene);
-				is_valid = locked->isStateValid(state, this->group_name);
-				if (!is_valid)
-				{
-					collision_detection::CollisionRequest request;
-					request.group_name = this->group_name;
-					request.contacts = true;
-					request.max_contacts = 50;
-					request.max_contacts_per_pair = 1;
-					locked->checkCollision(request, response, state);
-				}
-			}
-			if (is_valid)
-				continue;
-			this->HighlightCollision(state, response, fraction);
-			this->AnimateStraightMove(from, pose);
-			this->HoldPose(pose, this->collision_hold_seconds);
-			this->ClearCollisionHighlight();
-			return;
-		}
-		RCLCPP_INFO(this->get_logger(), "  the straight joint move is collision-free");
-	}
-
-	void AnimateStraightMove(const Joints& from, const Joints& to)
-	{
-		double largest_change = 0.0;
-		for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-			largest_change = std::max(largest_change, std::abs(to[joint_index] - from[joint_index]));
-		const double duration = std::clamp(largest_change, 0.5, 4.0);
-		moveit::core::RobotState state(this->model);
-		state.setToDefaultValues();
-		const auto start_time = std::chrono::steady_clock::now();
-		Joints pose(from.size());
-		while (rclcpp::ok())
-		{
-			const double fraction = std::min(1.0, std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() / duration);
-			for (size_t joint_index = 0; joint_index < from.size(); ++joint_index)
-				pose[joint_index] = from[joint_index] + fraction * (to[joint_index] - from[joint_index]);
-			state.setJointGroupPositions(this->group, pose);
-			state.update();
-			this->PublishJointState(state);
-			if (fraction >= 1.0)
-				return;
-			std::this_thread::sleep_for(std::chrono::milliseconds(20));
-		}
-	}
-
-	// Red copies of the touching links (and the object if it is touched) and a text with the pairs, on /tour_replay_collision_markers.
-	void HighlightCollision(const moveit::core::RobotState& state, const collision_detection::CollisionResult& response, double fraction)
-	{
-		if (!this->collision_marker_publisher)
-			this->collision_marker_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tour_replay_collision_markers", rclcpp::QoS(1).transient_local());
-		visualization_msgs::msg::MarkerArray markers;
-		std::set<std::string> touching_names;
-		std::string text;
-		for (const auto& contact : response.contacts)
-		{
-			touching_names.insert(contact.first.first);
-			touching_names.insert(contact.first.second);
-			text += contact.first.first + " - " + contact.first.second + "\n";
-		}
-		if (response.contacts.empty())
-			text = "joint limit or constraint";
-		int id = 1;
-		Eigen::Vector3d text_position = Eigen::Vector3d::Zero();
-		for (const std::string& name : touching_names)
-		{
-			if (name == "object")
-			{
-				visualization_msgs::msg::Marker mesh = marker_utils::MakeMarker("tour_replay_object", visualization_msgs::msg::Marker::MESH_RESOURCE, this->now(), 0);
-				mesh.mesh_resource = "file://" + this->mesh_path;
-				mesh.mesh_use_embedded_materials = false;
-				mesh.pose = scene_geometry::ToPoseMsg(this->object_pose);
-				mesh.scale.x = mesh.scale.y = mesh.scale.z = this->mesh_scale;
-				mesh.color = marker_utils::Rgba(1.0f, 0.1f, 0.1f, 0.9f);
-				markers.markers.push_back(mesh);
-				text_position = this->object_pose.translation();
-				continue;
-			}
-			const moveit::core::LinkModel* link = this->model->getLinkModel(name, nullptr);
-			if (link == nullptr || link->getVisualMeshFilename().empty())
-				continue;
-			visualization_msgs::msg::Marker mesh = marker_utils::MakeMarker("tour_replay_collision", visualization_msgs::msg::Marker::MESH_RESOURCE, this->now(), id++);
-			mesh.mesh_resource = link->getVisualMeshFilename();
-			mesh.mesh_use_embedded_materials = false;
-			mesh.pose = scene_geometry::ToPoseMsg(state.getGlobalLinkTransform(link) * link->getVisualMeshOrigin());
-			mesh.scale.x = link->getVisualMeshScale().x();
-			mesh.scale.y = link->getVisualMeshScale().y();
-			mesh.scale.z = link->getVisualMeshScale().z();
-			mesh.color = marker_utils::Rgba(1.0f, 0.1f, 0.1f, 0.9f);
-			markers.markers.push_back(mesh);
-			text_position = state.getGlobalLinkTransform(link).translation();
-		}
-		visualization_msgs::msg::Marker label = marker_utils::MakeMarker("tour_replay_collision_text", visualization_msgs::msg::Marker::TEXT_VIEW_FACING, this->now(), 0);
-		label.pose.position = scene_geometry::ToPoint(text_position + Eigen::Vector3d(0.0, 0.0, 0.25));
-		label.scale.z = 0.05;
-		label.color = marker_utils::Rgba(1.0f, 1.0f, 1.0f, 1.0f);
-		label.text = "straight joint move collides at " + std::to_string(static_cast<int>(100.0 * fraction)) + "% of the move\n" + text;
-		markers.markers.push_back(label);
-		this->collision_marker_publisher->publish(markers);
-		this->has_collision_markers = true;
-		RCLCPP_INFO(this->get_logger(), "  straight joint move collides at %.0f%% of the move: %s", 100.0 * fraction, text.c_str());
-	}
-
-	void ClearCollisionHighlight()
-	{
-		if (!this->has_collision_markers)
-			return;
-		visualization_msgs::msg::MarkerArray markers;
-		visualization_msgs::msg::Marker clear;
-		clear.action = visualization_msgs::msg::Marker::DELETEALL;
-		markers.markers.push_back(clear);
-		this->collision_marker_publisher->publish(markers);
-		this->has_collision_markers = false;
-		this->PublishObjectMarkers(this->mesh_path, this->mesh_scale, this->object_pose.translation(), this->object_pose.rotation());
-	}
-
 	// The object mesh at its final position and the mounting surface, on the topic the existing RViz config shows.
 	void PublishObjectMarkers(const std::string& mesh_path, double mesh_scale, const Eigen::Vector3d& object_position, const Eigen::Matrix3d& rotation)
 	{
@@ -469,6 +339,42 @@ private:
 		markers.markers.push_back(mesh);
 		markers.markers.push_back(object_gtsp_co_optimize::GetMountingSurfaceMarker(this->model->getRootLinkName(), this->now()));
 		this->marker_publisher->publish(markers);
+	}
+
+	// A red line along the camera positions of a detour edge's saved path, on the topic the existing RViz config shows.
+	void ShowReconfigurationPath(const std::vector<Joints>& path)
+	{
+		if (!this->reconfiguration_marker_publisher)
+			this->reconfiguration_marker_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/object_placement_markers", rclcpp::QoS(1).transient_local());
+		moveit::core::RobotState state(this->model);
+		state.setToDefaultValues();
+		const moveit::core::LinkModel* link = this->model->getLinkModel("tool0");
+		visualization_msgs::msg::Marker line = marker_utils::MakeMarker("tour_replay_reconfiguration", visualization_msgs::msg::Marker::LINE_STRIP, this->now(), 0);
+		line.scale.x = 0.006;
+		line.color = marker_utils::Rgba(1.0f, 0.0f, 0.0f, 1.0f);
+		for (const Joints& waypoint : path)
+		{
+			state.setJointGroupPositions(this->group, waypoint);
+			state.update();
+			const Eigen::Vector3d position = state.getGlobalLinkTransform(link).translation();
+			geometry_msgs::msg::Point point;
+			point.x = position.x();
+			point.y = position.y();
+			point.z = position.z();
+			line.points.push_back(point);
+		}
+		visualization_msgs::msg::MarkerArray markers;
+		markers.markers.push_back(line);
+		this->reconfiguration_marker_publisher->publish(markers);
+	}
+
+	void ClearReconfigurationPath()
+	{
+		visualization_msgs::msg::Marker clear = marker_utils::MakeMarker("tour_replay_reconfiguration", visualization_msgs::msg::Marker::LINE_STRIP, this->now(), 0);
+		clear.action = visualization_msgs::msg::Marker::DELETE;
+		visualization_msgs::msg::MarkerArray markers;
+		markers.markers.push_back(clear);
+		this->reconfiguration_marker_publisher->publish(markers);
 	}
 
 	// The object, turntable and mounting surface of the local scene, applied to move_group's scene so RViz shows them.
@@ -516,9 +422,7 @@ private:
 	planning_scene_monitor::PlanningSceneMonitorPtr scene;
 	rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_publisher;
 	rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_publisher;
-	rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr collision_marker_publisher;
-	bool has_collision_markers = false;
-	double collision_hold_seconds = 3.0;
+	rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr reconfiguration_marker_publisher;
 	std::string mesh_path;
 	double mesh_scale = 0.01;
 	Eigen::Isometry3d object_pose = Eigen::Isometry3d::Identity();

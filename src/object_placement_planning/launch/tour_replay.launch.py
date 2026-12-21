@@ -26,8 +26,6 @@ def generate_launch_description():
         DeclareLaunchArgument("replay_edges", default_value="", description="Comma-separated edge indices to replay, for example 5,24; empty: all."),
         DeclareLaunchArgument("pause_sec", default_value="1.0", description="Pause after each displayed edge."),
         DeclareLaunchArgument("loop", default_value="false", description="true: repeat until stopped."),
-        DeclareLaunchArgument("show_collisions", default_value="true", description="For a detour edge, first play the straight joint move to its first collision and highlight what touches."),
-        DeclareLaunchArgument("collision_hold_sec", default_value="3.0", description="How long to hold the colliding pose."),
         DeclareLaunchArgument("use_rviz", default_value="true", description="Start robot_state_publisher and RViz."),
     ]
 
@@ -48,8 +46,6 @@ def generate_launch_description():
             "replay_edges": LaunchConfiguration("replay_edges").perform(context),
             "pause_sec": float(LaunchConfiguration("pause_sec").perform(context)),
             "loop": LaunchConfiguration("loop").perform(context).lower() == "true",
-            "show_collisions": LaunchConfiguration("show_collisions").perform(context).lower() == "true",
-            "collision_hold_sec": float(LaunchConfiguration("collision_hold_sec").perform(context)),
         }
         nodes = [Node(
             package="robot_state_publisher",

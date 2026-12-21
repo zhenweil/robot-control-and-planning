@@ -653,9 +653,6 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 		const std::pair<Joints, Joints> cache_key = this->getEdgeEndPoses(refined_solution.placement_ik, refined_solution.order, edge_index);
 		const bool is_followed = this->straight_path_cache.at(cache_key).first;
 		refined_solution.edge_used_ompl.push_back(is_followed ? 0 : 1);
-		// The edges at home count as reconfigurations too; the viewpoint edges are counted above.
-		if (!is_followed && (edge_index == 0 || edge_index + 1 == refined_solution.edge_paths.size()))
-			++refined_solution.num_reconfigurations;
 		refined_solution.tour_length += this->computePathCost(refined_solution.edge_paths[edge_index]);
 		refined_solution.num_failed_edges += refined_solution.edge_paths[edge_index].empty() ? 1 : 0;
 	}
