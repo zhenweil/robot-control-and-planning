@@ -317,7 +317,7 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	return best_solution;
 }
 
-// KME: one Adam step against reach gaps and used-up margins, always taken.
+// KME: one Adam step against reach gaps and used-up margins, no reversal.
 bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
@@ -368,7 +368,11 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	const Eigen::Vector3d first_unbiased = this->first_moment / (1.0 - std::pow(first_moment_decay, this->num_kme_steps));
 	const Eigen::Vector3d second_unbiased = this->second_moment / (1.0 - std::pow(second_moment_decay, this->num_kme_steps));
 	const Eigen::Vector3d adam_step = -this->settings.step_sizes.kme_learning_rate * first_unbiased.cwiseQuotient((second_unbiased.array().sqrt() + 1e-8).matrix());
-	const Eigen::Vector3d object_move = this->clampToSearchBox(solution.placement_ik.object_position + adam_step) - solution.placement_ik.object_position;
+	// Trim after the box clamp: the walls can turn a move around.
+	const Eigen::Vector3d boxed_step = this->clampToSearchBox(solution.placement_ik.object_position + adam_step) - solution.placement_ik.object_position;
+	// A move mostly against the last one ends this start.
+	const Eigen::Vector3d trimmed_step = boxed_step.norm() * this->trimAgainstLastKeptMove(boxed_step.normalized());
+	const Eigen::Vector3d object_move = this->clampToSearchBox(solution.placement_ik.object_position + trimmed_step) - solution.placement_ik.object_position;
 	if (object_move.norm() < 1e-12)
 		return false;
 	// New IK starts from the previous poses, as the SGD baseline does.
