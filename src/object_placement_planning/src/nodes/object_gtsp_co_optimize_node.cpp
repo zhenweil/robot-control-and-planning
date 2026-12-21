@@ -112,6 +112,12 @@ public:
 		else
 			RCLCPP_WARN(this->get_logger(), "Not all viewpoints reached within %.1f s (%d restarts).", get_elapsed_seconds(), num_restarts);
 		const double search_seconds = get_elapsed_seconds();
+		// The tour is solved and refined only once all viewpoints are reached, after the search time is taken; the object stays put.
+		if (solution.placement_ik.num_reached == num_viewpoints)
+		{
+			solution = optimizer.refineTour(solution.placement_ik);
+			RCLCPP_INFO(this->get_logger(), "Tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m.", get_elapsed_seconds() - search_seconds, solution.num_reconfigurations, solution.num_failed_edges, solution.tour_length);
+		}
 		// A moving object solves no tour: save the reach result only.
 		if (solution.order.empty())
 		{

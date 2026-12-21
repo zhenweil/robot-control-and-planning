@@ -507,6 +507,17 @@ void Optimizer::recordObjectMove(const TourSolution& solution, const Eigen::Vect
 
 // ---------------------------------------------------------------- Tour scoring
 
+TourSolution Optimizer::refineTour(const PlacementIkSolutions& placement_ik)
+{
+	const std::chrono::steady_clock::time_point refine_start = std::chrono::steady_clock::now();
+	TourSolution solution = this->improveTourForPlacement(placement_ik, {});
+	this->logTourSolution("tour solved", solution);
+	for (int iteration = 1; this->settings.method_switches.use_slide && iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - refine_start).count() < this->settings.descent_limits.refine_time_budget; ++iteration)
+		if (!this->runPoseSlideStep(solution, iteration))
+			break;
+	return solution;
+}
+
 TourSolution Optimizer::solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order)
 {
 	const Eigen::Vector3d object_position_in_search_box = this->clampToSearchBox(object_position);

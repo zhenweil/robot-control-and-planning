@@ -57,6 +57,7 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	DescentLimits limits;
 	limits.search_box_lower_bound = Eigen::Vector3d(GetParameter<double>(node, "x_min", -0.6), GetParameter<double>(node, "y_min", -0.6), GetParameter<double>(node, "z_min", -0.2));
 	limits.search_box_upper_bound = Eigen::Vector3d(GetParameter<double>(node, "x_max", 0.6), GetParameter<double>(node, "y_max", 0.6), GetParameter<double>(node, "z_max", 0.2));
+	limits.refine_time_budget = GetParameter<double>(node, "co_refine_time_budget_sec", 60.0);
 	limits.time_budget = GetParameter<double>(node, "co_time_budget_sec", 300.0);
 	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
 	limits.stop_after_iterations = GetIntParameter(node, "co_stop_after_iterations", 0);

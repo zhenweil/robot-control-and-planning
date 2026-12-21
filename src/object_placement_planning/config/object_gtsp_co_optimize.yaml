@@ -51,6 +51,7 @@
 
     # Descent
     co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
+    co_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
     co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
     co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)

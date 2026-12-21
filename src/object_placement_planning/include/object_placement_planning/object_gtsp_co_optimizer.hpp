@@ -92,6 +92,7 @@ struct DescentLimits
 	Eigen::Vector3d search_box_upper_bound = Eigen::Vector3d::Zero();  // abs, m
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
+	double refine_time_budget = 60.0;  // s, for the tour refinement after all are reached
 	int stop_after_iterations = 0;  // all reached: stop if little gain over this many iterations (0 = off)
 	double stop_min_gain = 0.01;  // share of the cost that counts as gain
 	int stop_reach_after_iterations = 0;  // with misses: stop if none newly reached over this many iterations (0 = off)
@@ -189,6 +190,8 @@ public:
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	// IK for every viewpoint; the SGD baseline uses it too.
 	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
+	// The tour for poses that reach every viewpoint, then refined by pose slides with the object held still.
+	TourSolution refineTour(const PlacementIkSolutions& placement_ik);
 	// IK for every viewpoint, then the order and poses improved and scored.
 	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
 

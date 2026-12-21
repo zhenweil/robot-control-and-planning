@@ -146,9 +146,6 @@ private:
 		this->learning_rate = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_learning_rate", 0.02);	// m
 		this->first_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta1", 0.9);
 		this->second_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta2", 0.999);
-		this->refine_time_budget = object_gtsp_co_optimize::GetParameter<double>(*this, "baseline_refine_time_budget_sec", 60.0);	// s per refinement
-		// false: as published, stop at the first all-reached spot; its refined tour plans or the run fails.
-		this->keep_searching = object_gtsp_co_optimize::GetParameter<bool>(*this, "sgd_keep_searching", true);
 		this->deviation_threshold = object_gtsp_co_optimize::GetParameter<double>(*this, "reconfiguration_deviation_threshold_m", 0.02);	// m off the straight line that counts as a reconfiguration
 		// The same search box, seed and closest IK as object_gtsp_co_optimize, so the comparison is between the methods only.
 		this->settings = object_gtsp_co_optimize::ReadSettings(*this);
@@ -189,44 +186,15 @@ private:
 		return step;
 	}
 
-	// Refines the tour with the object fixed at `position`, IK starting from SGD's poses; also remembers the tour with the fewest reconfigurations.
-	object_gtsp_co_optimize::TourSolution refineTour(const Eigen::Vector3d& position, const StepResult& step)
+	// All reached: the object stays where it is, and the tour is solved and refined, as in the co-optimize node.
+	void solveTourAtReachedSpot(const Eigen::Vector3d& position, const StepResult& step, int step_index)
 	{
-		object_gtsp_co_optimize::Settings refine_settings = this->settings;
-		refine_settings.descent_limits.time_budget = std::min(this->refine_time_budget, std::max(1.0, this->time_budget - (this->steady_clock.now() - this->start_time).seconds()));
-		object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
-		const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
-		if (object_gtsp_co_optimize::HasFewerReconfigurations(refiner.getFewestReconfigurationsSolution(), this->fewest_solution))
-			this->fewest_solution = refiner.getFewestReconfigurationsSolution();
-		return solution;
-	}
-
-	// Refines an all-reached spot and keeps its tour if it plans and is the cheapest so far.
-	void refineAndKeepTour(const Eigen::Vector3d& position, const StepResult& step, int step_index)
-	{
-		const object_gtsp_co_optimize::TourSolution solution = this->refineTour(position, step);
-		const int num_failed_edges = solution.placement_ik.num_reached < this->num_viewpoints ? this->num_viewpoints : solution.num_failed_edges;
-		if (num_failed_edges > 0)
-		{
-			RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached but %d tour edges fail to plan after refinement; restarting", this->num_restarts + 1, step_index, num_failed_edges);
-			if (!this->has_unplannable_spot)
-			{
-				this->has_unplannable_spot = true;
-				this->unplannable_step = step;
-				this->unplannable_position = position;
-			}
-			return;
-		}
-		const bool is_cheapest = !this->has_plannable_tour || solution.total_cost < this->kept_solution.total_cost;
-		if (is_cheapest)
-		{
-			this->has_plannable_tour = true;
-			this->kept_solution = solution;
-			this->best_step = step;
-			this->best_position = position;
-		}
-		const double planned_length = SumPlannedLength(MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl), this->settings.tour_settings.failed_edge_cost);
-		RCLCPP_INFO(this->get_logger(), "restart %d step %d: refined tour plans, cost %.2f, planned length %.3f m, %d reconfigurations (best cost %.2f)%s; restarting", this->num_restarts + 1, step_index, solution.total_cost, planned_length, solution.num_reconfigurations, this->kept_solution.total_cost, is_cheapest ? "  <-- kept" : "");
+		this->kept_solution = this->ik_solver->refineTour(step.placement_ik);
+		this->has_plannable_tour = true;
+		this->best_step = step;
+		this->best_position = position;
+		this->stop_search = true;
+		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined: %d reconfigurations, %d failed edges, tour length %.3f m", this->num_restarts + 1, step_index, this->kept_solution.num_reconfigurations, this->kept_solution.num_failed_edges, this->kept_solution.tour_length);
 	}
 
 	// One Adam descent; ends when all are reached, a step is too small, or steps or time run out.
@@ -247,8 +215,7 @@ private:
 			}
 			if (step.num_exact == this->num_viewpoints)
 			{
-				this->refineAndKeepTour(position, step, step_index);
-				this->stop_search = !this->keep_searching;
+				this->solveTourAtReachedSpot(position, step, step_index);
 				return;
 			}
 			// An unsolved viewpoint keeps its seed.
@@ -297,22 +264,14 @@ private:
 		}
 	}
 
-	// Logs the causes on a plannable tour; with none, refines the first all-reached spot so there is a tour to report.
+	// Logs the causes on the solved tour.
 	void finishKeptTour()
 	{
-		if (this->has_plannable_tour)
-		{
-			object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
-			cause_checker.logReconfigurationCauses(this->kept_solution);
-			cause_checker.logDetourCauses(this->kept_solution);
-		}
-		else if (this->has_unplannable_spot)
-		{
-			RCLCPP_WARN(this->get_logger(), "No all-reached spot with a plannable tour within the budget; using the first all-reached one at abs (%.4f, %.4f, %.4f)", this->unplannable_position.x(), this->unplannable_position.y(), this->unplannable_position.z());
-			this->best_step = this->unplannable_step;
-			this->best_position = this->unplannable_position;
-			this->kept_solution = this->refineTour(this->best_position, this->best_step);
-		}
+		if (!this->has_plannable_tour)
+			return;
+		object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
+		cause_checker.logReconfigurationCauses(this->kept_solution);
+		cause_checker.logDetourCauses(this->kept_solution);
 	}
 
 	Json::Value describeFewestReconfigurationsTour()
@@ -343,7 +302,7 @@ private:
 
 	void writeResult(double search_seconds)
 	{
-		const bool all_reached = this->has_plannable_tour || this->has_unplannable_spot;
+		const bool all_reached = this->has_plannable_tour;
 		EdgeDetails edge_details;
 		std::vector<Joints> tour_poses;
 		if (this->kept_solution.placement_ik.num_reached == this->num_viewpoints)
@@ -426,8 +385,6 @@ private:
 	double learning_rate = 0.0;  // m
 	double first_moment_decay = 0.0;
 	double second_moment_decay = 0.0;
-	double refine_time_budget = 0.0;  // s
-	bool keep_searching = true;
 	double deviation_threshold = 0.0;  // m
 	int random_seed = 0;
 
@@ -450,10 +407,6 @@ private:
 	bool has_plannable_tour = false;
 	object_gtsp_co_optimize::TourSolution kept_solution;
 	object_gtsp_co_optimize::TourSolution fewest_solution;  // fewest reconfigurations among all refinements
-	// The first all-reached spot whose tour fails to plan: used if no plannable one is found.
-	bool has_unplannable_spot = false;
-	StepResult unplannable_step;
-	Eigen::Vector3d unplannable_position = Eigen::Vector3d::Zero();
 };
 
 int main(int argc, char* argv[])
