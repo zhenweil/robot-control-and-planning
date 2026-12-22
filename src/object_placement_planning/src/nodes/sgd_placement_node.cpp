@@ -198,7 +198,7 @@ private:
 		}
 		const double tour_start = (this->steady_clock.now() - this->start_time).seconds();
 		const object_gtsp_co_optimize::TourSolution tour = this->ik_solver->refineTour(step.placement_ik);
-		const bool is_cheapest = !this->has_plannable_tour || tour.total_cost < this->kept_solution.total_cost - 1e-9;
+		const bool is_cheapest = !this->has_plannable_tour || object_gtsp_co_optimize::HasFewerReconfigurations(tour, this->kept_solution);
 		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", this->num_restarts + 1, step_index, (this->steady_clock.now() - this->start_time).seconds() - tour_start, tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
 		if (is_cheapest)
 		{

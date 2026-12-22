@@ -81,11 +81,6 @@ bool IsCameraTouchingSurface(const Eigen::Isometry3d& camera, const std::map<std
 	return false;
 }
 
-bool IsCameraObjectBreak(const std::string& break_reason)
-{
-	return break_reason.find("camera - object") != std::string::npos || break_reason.find("object - camera") != std::string::npos;
-}
-
 double GetLargestJointChange(const Joints& from, const Joints& to)
 {
 	double largest_change = 0.0;
@@ -293,6 +288,11 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vect
 }
 
 // Moving object: reach steps only, no tour, until all viewpoints are reached.
+double Optimizer::getSecondsToFirstReach() const
+{
+	return this->seconds_to_first_reach;
+}
+
 TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
 {
 	TourSolution solution;
@@ -302,28 +302,79 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	this->first_moment = Eigen::Vector3d::Zero();
 	this->second_moment = Eigen::Vector3d::Zero();
 	this->num_kme_steps = 0;
+	this->seconds_to_first_reach = -1.0;
+	this->is_reconfiguration_phase = false;
 	TourSolution best_solution = solution;
-	const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
-	int iterations_without_more_reached = 0;
-	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && !this->isAllReached(solution.placement_ik); ++iteration)
+	TourSolution best_tour;
+	const int patience = this->settings.descent_limits.stop_reach_after_iterations;
+	int iterations_without_progress = 0;
+	bool is_tour_current = false;  // the tour matches the current poses
+	std::vector<int> fixed_order;
+	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
 	{
+		// All reached: solve the tour from home and free its broken edges, until none is left.
+		bool is_progress = false;
+		if (this->isAllReached(solution.placement_ik))
+		{
+			is_tour_current = true;
+			if (this->seconds_to_first_reach < 0.0)
+			{
+				this->seconds_to_first_reach = std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count();
+				this->logReachTimes("all reached");
+			}
+			// The order is solved once; later moves keep it, so each broken edge can be judged on its own.
+			if (fixed_order.empty())
+			{
+				solution = this->improveTourForPlacement(solution.placement_ik, {});
+				fixed_order = solution.order;
+			}
+			else
+			{
+				TourSolution in_fixed_order;
+				in_fixed_order.placement_ik = solution.placement_ik;
+				in_fixed_order.order = fixed_order;
+				solution = this->refinePosesAndScore(in_fixed_order);
+			}
+			if (HasFewerReconfigurations(solution, best_tour))
+			{
+				best_tour = solution;
+				is_progress = true;
+			}
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: %d reconfigurations, %d failed edges, tour length %.3f m%s", iteration, solution.num_reconfigurations, solution.num_failed_edges, solution.tour_length, is_progress ? "  <-- best" : "");
+			if (solution.num_reconfigurations == 0)
+				break;
+		}
 		if (!this->runKmeStep(solution, iteration))
 			break;
+		is_tour_current = false;
 		const bool reaches_more = solution.placement_ik.num_reached > best_solution.placement_ik.num_reached;
-		iterations_without_more_reached = reaches_more ? 0 : iterations_without_more_reached + 1;
 		const bool has_smaller_gap = solution.placement_ik.num_reached == best_solution.placement_ik.num_reached && solution.placement_ik.gap_sum < best_solution.placement_ik.gap_sum;
 		if (reaches_more || has_smaller_gap)
 			best_solution = solution;
-		// Early stop: this start is not reaching anything new.
-		if (reach_window > 0 && iterations_without_more_reached >= reach_window)
+		iterations_without_progress = is_progress || reaches_more ? 0 : iterations_without_progress + 1;
+		// Early stop: no new viewpoint reached and no tour with fewer reconfigurations.
+		if (patience > 0 && iterations_without_progress >= patience)
 		{
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; start stops", iteration, reach_window);
+			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no progress over %d iterations; start stops", iteration, patience);
 			break;
 		}
 	}
-	this->logReachTimes(this->isAllReached(best_solution.placement_ik) ? "all reached" : "never reached all");
-	if (!this->isAllReached(best_solution.placement_ik))
-		this->logMissedViewpoints(best_solution.placement_ik);
+	// At the end the order is solved again, at the best spot and at the last one, and the better tour is kept.
+	std::vector<PlacementIkSolutions> final_placements;
+	if (!best_tour.order.empty())
+		final_placements.push_back(best_tour.placement_ik);
+	if (this->isAllReached(solution.placement_ik) && !is_tour_current)
+		final_placements.push_back(solution.placement_ik);
+	for (const PlacementIkSolutions& placement_ik : final_placements)
+	{
+		const TourSolution resolved = this->improveTourForPlacement(placement_ik, {});
+		if (HasFewerReconfigurations(resolved, best_tour))
+			best_tour = resolved;
+	}
+	if (!best_tour.order.empty())
+		return best_tour;
+	this->logReachTimes("never reached all");
+	this->logMissedViewpoints(best_solution.placement_ik);
 	return best_solution;
 }
 
@@ -332,10 +383,8 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
-	if (missed_viewpoints.empty())
-		return false;
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
-	// Each viewpoint pushes by its own margins, with an equal vote in its group; the groups share the push.
+	// Each viewpoint pushes by its own margins, with an equal vote.
 	auto get_group_gradient = [&](const std::vector<size_t>& viewpoint_indices)
 	{
 		Eigen::Vector3d group_gradient = Eigen::Vector3d::Zero();
@@ -348,13 +397,28 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	Eigen::Vector3d kme_gradient = Eigen::Vector3d::Zero();
 	if (switches.use_kme)
 	{
-		kme_gradient = (1.0 - reached_share) * get_group_gradient(missed_viewpoints);
-		if (reached_share > 0.0 && !reached_viewpoints.empty())
+		// Once all are reached, every viewpoint pushes for more room.
+		if (missed_viewpoints.empty())
+			kme_gradient = get_group_gradient(reached_viewpoints);
+		else
+			kme_gradient = (1.0 - reached_share) * get_group_gradient(missed_viewpoints);
+		if (!missed_viewpoints.empty() && reached_share > 0.0)
 			kme_gradient += reached_share * get_group_gradient(reached_viewpoints);
 	}
 	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	// Negated: Adam below steps down the gradient.
 	const Eigen::Vector3d gradient = -kme_gradient;
+	// Pushing for room after the reach is a new goal: Adam starts over.
+	const bool is_reconfiguration_step = missed_viewpoints.empty();
+	if (is_reconfiguration_step != this->is_reconfiguration_phase)
+	{
+		this->is_reconfiguration_phase = is_reconfiguration_step;
+		this->first_moment = Eigen::Vector3d::Zero();
+		this->second_moment = Eigen::Vector3d::Zero();
+		this->num_kme_steps = 0;
+	}
+	const double learning_rate = this->settings.step_sizes.kme_learning_rate;
+	const double min_step = this->settings.step_sizes.min_step;
 	// Adam (Kingma and Ba, 2015), the same constants as the SGD baseline.
 	const double first_moment_decay = 0.9;
 	const double second_moment_decay = 0.999;
@@ -363,13 +427,13 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 	this->second_moment = second_moment_decay * this->second_moment + (1.0 - second_moment_decay) * gradient.cwiseProduct(gradient);
 	const Eigen::Vector3d first_unbiased = this->first_moment / (1.0 - std::pow(first_moment_decay, this->num_kme_steps));
 	const Eigen::Vector3d second_unbiased = this->second_moment / (1.0 - std::pow(second_moment_decay, this->num_kme_steps));
-	const Eigen::Vector3d adam_step = -this->settings.step_sizes.kme_learning_rate * first_unbiased.cwiseQuotient((second_unbiased.array().sqrt() + 1e-8).matrix());
+	const Eigen::Vector3d adam_step = -learning_rate * first_unbiased.cwiseQuotient((second_unbiased.array().sqrt() + 1e-8).matrix());
 	// Trim after the box clamp: the walls can turn a move around.
 	const Eigen::Vector3d boxed_step = this->clampToSearchBox(solution.placement_ik.object_position + adam_step) - solution.placement_ik.object_position;
 	// A move mostly against the last one ends this start.
 	const Eigen::Vector3d trimmed_step = boxed_step.norm() * this->trimAgainstLastKeptMove(boxed_step.normalized());
 	const Eigen::Vector3d object_move = this->clampToSearchBox(solution.placement_ik.object_position + trimmed_step) - solution.placement_ik.object_position;
-	if (object_move.norm() < this->settings.step_sizes.min_step)
+	if (object_move.norm() < min_step)
 		return false;
 	// New IK starts from the previous poses, as the SGD baseline does.
 	const std::chrono::steady_clock::time_point ik_start = std::chrono::steady_clock::now();

@@ -184,6 +184,8 @@ public:
 	TourSolution runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses = {});
 	// The fewest-reconfiguration tour scored so far; empty order before any.
 	const TourSolution& getFewestReconfigurationsSolution() const;
+	// Seconds from the start of the last descent to its first all-reached spot; negative if none.
+	double getSecondsToFirstReach() const;
 	const std::vector<int>& getCountedJoints() const;
 	const joint_travel::EdgeWeights& getEdgeWeights() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
@@ -326,6 +328,8 @@ private:
 	Eigen::Vector3d first_moment = Eigen::Vector3d::Zero();
 	Eigen::Vector3d second_moment = Eigen::Vector3d::Zero();
 	int num_kme_steps = 0;
+	double seconds_to_first_reach = -1.0;
+	bool is_reconfiguration_phase = false;  // the KME step pushes for room, not for misses
 	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	// Time spent per part of this descent, s.
 	double ik_seconds = 0.0;

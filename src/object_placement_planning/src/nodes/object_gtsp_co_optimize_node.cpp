@@ -76,36 +76,36 @@ public:
 		auto get_elapsed_seconds = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count(); };
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
-		// Keep searching until the budget is used: every start that reaches all viewpoints gets its tour solved and refined, and the
-		// cheapest tour is kept. The search time is the time to the first all-reached spot.
+		// Keep searching until the budget is used: every start that reaches all viewpoints solves its tour and frees its broken edges, and the
+		// tour with the fewest reconfigurations is kept. The search time is the time to the first all-reached spot.
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
+		const double first_descent_begin = 0.0;
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
 		object_gtsp_co_optimize::TourSolution best_tour;
 		bool has_tour = false;
 		double search_seconds = -1.0;
 		int num_tours = 0;
 		int num_restarts = 0;
-		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner)
+		// A descent that reached all viewpoints returns the tour with the fewest reconfigurations it found.
+		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner, double descent_begin)
 		{
 			if (found.placement_ik.num_reached < num_viewpoints)
 				return;
 			if (search_seconds < 0.0)
 			{
-				search_seconds = get_elapsed_seconds();
+				search_seconds = descent_begin + owner.getSecondsToFirstReach();
 				RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", num_viewpoints, search_seconds, num_restarts);
 			}
-			const double tour_start = get_elapsed_seconds();
-			const object_gtsp_co_optimize::TourSolution tour = owner.refineTour(found.placement_ik);
 			++num_tours;
-			const bool is_cheapest = !has_tour || tour.total_cost < best_tour.total_cost - 1e-9;
-			RCLCPP_INFO(this->get_logger(), "Tour %d refined in %.1f s at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, get_elapsed_seconds() - tour_start, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
-			if (is_cheapest)
+			const bool is_best = !has_tour || object_gtsp_co_optimize::HasFewerReconfigurations(found, best_tour);
+			RCLCPP_INFO(this->get_logger(), "Tour %d at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_reconfigurations, found.num_failed_edges, found.tour_length, found.total_cost, is_best ? "  <-- kept" : "");
+			if (is_best)
 			{
-				best_tour = tour;
+				best_tour = found;
 				has_tour = true;
 			}
 		};
-		consider(solution, optimizer);
+		consider(solution, optimizer, first_descent_begin);
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
 		std::uniform_real_distribution<double> restart_x(limits.search_box_lower_bound.x(), limits.search_box_upper_bound.x());
 		std::uniform_real_distribution<double> restart_y(limits.search_box_lower_bound.y(), limits.search_box_upper_bound.y());
@@ -123,9 +123,10 @@ public:
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
+			const double descent_begin = get_elapsed_seconds();
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
 			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
-			consider(restarted, restart_optimizer);
+			consider(restarted, restart_optimizer, descent_begin);
 			// The best reach so far: most reached, then smallest gap.
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool has_smaller_gap = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.placement_ik.gap_sum < solution.placement_ik.gap_sum;
