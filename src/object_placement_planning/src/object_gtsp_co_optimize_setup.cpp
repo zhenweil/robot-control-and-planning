@@ -62,6 +62,7 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
 	limits.stop_after_iterations = GetIntParameter(node, "co_stop_after_iterations", 0);
 	limits.stop_min_gain = GetParameter<double>(node, "co_stop_min_gain", 0.01);
+	limits.stop_at_first_reach = GetParameter<bool>(node, "stop_at_first_reach", false);
 	limits.stop_room_after_iterations = GetIntParameter(node, "co_stop_room_after_iterations", 3);
 	limits.stop_reach_after_iterations = GetIntParameter(node, "co_stop_reach_after_iterations", 0);
 	return limits;

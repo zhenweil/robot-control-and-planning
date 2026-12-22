@@ -95,6 +95,7 @@ struct DescentLimits
 	double refine_time_budget = 60.0;  // s, for the tour refinement after all are reached
 	int stop_after_iterations = 0;  // all reached: stop if little gain over this many iterations (0 = off)
 	double stop_min_gain = 0.01;  // share of the cost that counts as gain
+	bool stop_at_first_reach = false;  // stop at the first spot that reaches all viewpoints, with no tour
 	int stop_room_after_iterations = 3;  // all reached: stop if no better tour over this many iterations
 	int stop_reach_after_iterations = 0;  // with misses: stop if none newly reached over this many iterations (0 = off)
 };
@@ -211,6 +212,7 @@ private:
 	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
+	void slidePoses(TourSolution& solution, const std::chrono::steady_clock::time_point& refine_start);
 	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
 	
@@ -242,7 +244,6 @@ private:
 	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
 
 	// Viewpoint order and edges
-	PlacementIkSolutions solveMissedViewpointIkFromTourNeighbors(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> collectIkPoseCandidatesPerViewpointForGtsp(PlacementIkSolutions& placement_ik);

@@ -96,6 +96,13 @@ public:
 				search_seconds = descent_begin + owner.getSecondsToFirstReach();
 				RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", num_viewpoints, search_seconds, num_restarts);
 			}
+			// Reach only: the first all-reached spot ends the search, with no tour.
+			if (limits.stop_at_first_reach)
+			{
+				best_tour = found;
+				has_tour = true;
+				return;
+			}
 			++num_tours;
 			const bool is_best = !has_tour || object_gtsp_co_optimize::HasFewerReconfigurations(found, best_tour);
 			RCLCPP_INFO(this->get_logger(), "Tour %d at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_reconfigurations, found.num_failed_edges, found.tour_length, found.total_cost, is_best ? "  <-- kept" : "");
@@ -110,7 +117,7 @@ public:
 		std::uniform_real_distribution<double> restart_x(limits.search_box_lower_bound.x(), limits.search_box_upper_bound.x());
 		std::uniform_real_distribution<double> restart_y(limits.search_box_lower_bound.y(), limits.search_box_upper_bound.y());
 		std::uniform_real_distribution<double> restart_z(limits.search_box_lower_bound.z(), limits.search_box_upper_bound.z());
-		while (rclcpp::ok())
+		while (rclcpp::ok() && !(limits.stop_at_first_reach && has_tour))
 		{
 			const double time_left = limits.time_budget - get_elapsed_seconds();
 			if (time_left < 1.0)

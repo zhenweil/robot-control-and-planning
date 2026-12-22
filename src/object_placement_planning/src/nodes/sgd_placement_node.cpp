@@ -196,6 +196,15 @@ private:
 			this->first_reach_seconds = (this->steady_clock.now() - this->start_time).seconds();
 			RCLCPP_INFO(this->get_logger(), "All %d viewpoints reached after %.1f s (%d restarts).", this->num_viewpoints, this->first_reach_seconds, this->num_restarts);
 		}
+		// Reach only: the first all-reached spot ends the search, with no tour.
+		if (this->settings.descent_limits.stop_at_first_reach)
+		{
+			this->best_step = step;
+			this->best_position = position;
+			this->has_plannable_tour = true;
+			this->is_search_finished = true;
+			return;
+		}
 		const double tour_start = (this->steady_clock.now() - this->start_time).seconds();
 		const object_gtsp_co_optimize::TourSolution tour = this->ik_solver->refineTour(step.placement_ik);
 		const bool is_cheapest = !this->has_plannable_tour || object_gtsp_co_optimize::HasFewerReconfigurations(tour, this->kept_solution);
@@ -259,7 +268,7 @@ private:
 		this->start_time = this->steady_clock.now();
 		this->best_position = this->start_position.cwiseMax(this->settings.descent_limits.search_box_lower_bound).cwiseMin(this->settings.descent_limits.search_box_upper_bound);
 		this->best_step.num_exact = -1;
-		while (rclcpp::ok() && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget)
+		while (rclcpp::ok() && !this->is_search_finished && (this->steady_clock.now() - this->start_time).seconds() < this->time_budget)
 		{
 			// The first descent starts at the given start, later ones anywhere in the box.
 			Eigen::Vector3d position = this->best_position;
@@ -279,7 +288,7 @@ private:
 	// Logs the causes on the solved tour.
 	void finishKeptTour()
 	{
-		if (!this->has_plannable_tour)
+		if (!this->has_plannable_tour || this->settings.descent_limits.stop_at_first_reach)
 			return;
 		object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
 		cause_checker.logReconfigurationCauses(this->kept_solution);
@@ -417,6 +426,7 @@ private:
 	int num_steps = 0;
 	bool has_plannable_tour = false;
 	double first_reach_seconds = -1.0;
+	bool is_search_finished = false;  // reach only: the first all-reached spot ended the search
 	object_gtsp_co_optimize::TourSolution kept_solution;
 	object_gtsp_co_optimize::TourSolution fewest_solution;  // fewest reconfigurations among all refinements
 };
