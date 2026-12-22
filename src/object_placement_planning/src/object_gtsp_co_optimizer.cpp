@@ -306,27 +306,28 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 	this->is_reconfiguration_phase = false;
 	TourSolution best_solution = solution;
 	TourSolution best_tour;
-	const int patience = this->settings.descent_limits.stop_reach_after_iterations;
+	const int reach_patience = this->settings.descent_limits.stop_reach_after_iterations;
+	const int room_patience = this->settings.descent_limits.stop_room_after_iterations;
 	int iterations_without_progress = 0;
-	bool is_tour_current = false;  // the tour matches the current poses
 	std::vector<int> fixed_order;
+	Eigen::Vector3d order_position = Eigen::Vector3d::Zero();
 	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++iteration)
 	{
-		// All reached: solve the tour from home and free its broken edges, until none is left.
+		// All reached: score the tour, then push for room.
 		bool is_progress = false;
 		if (this->isAllReached(solution.placement_ik))
 		{
-			is_tour_current = true;
 			if (this->seconds_to_first_reach < 0.0)
 			{
 				this->seconds_to_first_reach = std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count();
 				this->logReachTimes("all reached");
 			}
-			// The order is solved once; later moves keep it, so each broken edge can be judged on its own.
+			// The order is solved once; later moves keep it.
 			if (fixed_order.empty())
 			{
 				solution = this->improveTourForPlacement(solution.placement_ik, {});
 				fixed_order = solution.order;
+				order_position = solution.placement_ik.object_position;
 			}
 			else
 			{
@@ -346,28 +347,23 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 		}
 		if (!this->runKmeStep(solution, iteration))
 			break;
-		is_tour_current = false;
 		const bool reaches_more = solution.placement_ik.num_reached > best_solution.placement_ik.num_reached;
 		const bool has_smaller_gap = solution.placement_ik.num_reached == best_solution.placement_ik.num_reached && solution.placement_ik.gap_sum < best_solution.placement_ik.gap_sum;
 		if (reaches_more || has_smaller_gap)
 			best_solution = solution;
 		iterations_without_progress = is_progress || reaches_more ? 0 : iterations_without_progress + 1;
 		// Early stop: no new viewpoint reached and no tour with fewer reconfigurations.
+		const int patience = this->isAllReached(solution.placement_ik) ? room_patience : reach_patience;
 		if (patience > 0 && iterations_without_progress >= patience)
 		{
 			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no progress over %d iterations; start stops", iteration, patience);
 			break;
 		}
 	}
-	// At the end the order is solved again, at the best spot and at the last one, and the better tour is kept.
-	std::vector<PlacementIkSolutions> final_placements;
-	if (!best_tour.order.empty())
-		final_placements.push_back(best_tour.placement_ik);
-	if (this->isAllReached(solution.placement_ik) && !is_tour_current)
-		final_placements.push_back(solution.placement_ik);
-	for (const PlacementIkSolutions& placement_ik : final_placements)
+	// At the end the order is solved again at the best spot, unless it was solved there.
+	if (!best_tour.order.empty() && best_tour.placement_ik.object_position != order_position)
 	{
-		const TourSolution resolved = this->improveTourForPlacement(placement_ik, {});
+		const TourSolution resolved = this->improveTourForPlacement(best_tour.placement_ik, {});
 		if (HasFewerReconfigurations(resolved, best_tour))
 			best_tour = resolved;
 	}

@@ -54,6 +54,7 @@
     co_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
     co_stop_after_iterations: 3           # all reached: a descent stops if little gain over this many iterations (0 = off)
     co_stop_min_gain: 0.01                # share of the cost that counts as gain
+    co_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
     co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
