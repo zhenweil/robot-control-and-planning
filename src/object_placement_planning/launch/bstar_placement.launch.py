@@ -109,7 +109,7 @@ def generate_launch_description():
         "mesh_path": "/home/zhenweil/mesh-processing/data/bunny_holding_eggs_repaired_cm_binary.stl",
         "mesh_scale": 0.01,
         "group_name": "panda_arm",
-        # Where a prior viewpoint_planner_* run (e.g. viewpoint_planner_hgtsp) exported the
+        # Where a prior viewpoint_planner_* run (e.g. viewpoint_planner_nn2opt) exported the
         # ordered tour's selected_robot_poses.json -- this node's input.
         "tour_input_dir": "/tmp/viewpoint_planner_output",
         "output_dir": "/tmp/bstar_placement_output",
@@ -132,8 +132,7 @@ def generate_launch_description():
         "execution_planning_attempts": 5,
     }
 
-    # Shared with viewpoint_planner_hgtsp.launch.py so both agree on where the object actually
-    # is -- see object_pose.yaml.
+    # Where the object actually is -- see object_pose.yaml.
     object_pose_config = PathJoinSubstitution(
         [FindPackageShare("object_placement_planning"), "config", "object_pose.yaml"]
     )

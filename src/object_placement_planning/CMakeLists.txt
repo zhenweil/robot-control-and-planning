@@ -42,7 +42,6 @@ add_library(object_placement_core STATIC
 	src/cmaes.cpp
 	src/closest_ik.cpp
 	src/gtsp.cpp
-	src/hierarchical_tour.cpp
 	src/ik_sampling.cpp
 	src/joint_travel.cpp
 	src/manipulability.cpp
@@ -71,7 +70,6 @@ target_precompile_headers(object_placement_core PRIVATE
 	)
 
 add_executable(viewpoint_planner_nn2opt src/nodes/viewpoint_planner_nn2opt_node.cpp)
-add_executable(viewpoint_planner_hgtsp src/nodes/viewpoint_planner_hgtsp_node.cpp)
 add_executable(bstar_placement src/nodes/bstar_placement_node.cpp)
 
 # Builds the reachability map that random_placement's weighted sampling loads.
@@ -103,7 +101,7 @@ add_executable(detour_planner_comparison src/nodes/detour_planner_comparison.cpp
 # Replays a saved tour in MoveIt (RViz planned path or execution through move_group) for visual debugging.
 add_executable(tour_replay src/nodes/tour_replay.cpp)
 
-foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay viewpoint_generator)
+foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay viewpoint_generator)
 	target_include_directories(${viewpoint_planner_target} PRIVATE
 		${CMAKE_CURRENT_SOURCE_DIR}/include
 		)
@@ -133,7 +131,7 @@ foreach(viewpoint_planner_target object_placement_core viewpoint_planner_nn2opt 
 endforeach()
 
 target_link_libraries(object_placement_core ompl::ompl osqp::osqp)
-foreach(node_target viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay viewpoint_generator)
+foreach(node_target viewpoint_planner_nn2opt bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay viewpoint_generator)
 	target_link_libraries(${node_target} object_placement_core)
 endforeach()
 
@@ -144,7 +142,7 @@ install (DIRECTORY meshes config
 		DESTINATION share/${PROJECT_NAME}
 	)
 
-install(TARGETS viewpoint_planner_nn2opt viewpoint_planner_hgtsp bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay build_reachability_map viewpoint_generator
+install(TARGETS viewpoint_planner_nn2opt bstar_placement random_placement sgd_placement object_gtsp_co_optimize cmaes_placement detour_planner_comparison tour_replay build_reachability_map viewpoint_generator
 	DESTINATION lib/${PROJECT_NAME}
 	)
 
