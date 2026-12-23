@@ -75,4 +75,4 @@
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
-    co_tour_object_move: true              # false: the object moves only for reach, never for the tour
+    co_tour_object_move: false             # false: the object moves only for reach, never for the tour

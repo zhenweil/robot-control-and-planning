@@ -70,7 +70,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 {
 	MethodSwitches switches;
 	switches.use_kme = GetParameter<bool>(node, "co_room", true);
-	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", true);
+	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", true);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
