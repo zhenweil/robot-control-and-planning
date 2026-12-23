@@ -47,7 +47,6 @@ add_library(object_placement_core STATIC
 	src/object_placement.cpp
 	src/object_gtsp_co_optimizer.cpp
 	src/object_gtsp_co_optimize_setup.cpp
-	src/potential_field_sampler.cpp
 	src/reachability_map.cpp
 	src/real_cost_planning.cpp
 	src/scene_geometry.cpp

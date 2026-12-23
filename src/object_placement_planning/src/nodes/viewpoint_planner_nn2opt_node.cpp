@@ -16,7 +16,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "object_placement_planning/mesh_utils.hpp"
-#include "object_placement_planning/potential_field_sampler.hpp"
+#include "object_placement_planning/viewpoint_generation.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/viewpoint_io.hpp"
 
