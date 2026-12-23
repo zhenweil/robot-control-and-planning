@@ -17,7 +17,6 @@
 #include "object_placement_planning/bstar_placement.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/viewpoint_io.hpp"
-#include "object_placement_planning/viewpoint_types.hpp"
 
 namespace
 {

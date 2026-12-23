@@ -278,8 +278,8 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	auto get_group_gradient = [&](const std::vector<size_t>& viewpoint_indices)
 	{
 		Eigen::Vector3d group_gradient = Eigen::Vector3d::Zero();
-		for (const std::vector<room_margins::Margin>& margins : this->getMarginsOfAllViewpoints(solution.placement_ik, viewpoint_indices))
-			group_gradient += room_margins::ComputeKmeGradient(margins) / static_cast<double>(viewpoint_indices.size());
+		for (const std::vector<Margin>& margins : this->getMarginsOfAllViewpoints(solution.placement_ik, viewpoint_indices))
+			group_gradient += ComputeKmeGradient(margins) / static_cast<double>(viewpoint_indices.size());
 		return group_gradient;
 	};
 	const double reached_share = this->settings.cost_weights.reached_share;
@@ -535,6 +535,25 @@ const TourSolution& Optimizer::getFewestReconfigurationsSolution() const
 	return this->fewest_reconfigurations_solution;
 }
 
+Eigen::Vector3d ComputeKmeGradient(const std::vector<Margin>& margins)
+{
+	// Weights relative to the smallest margin, so exp cannot overflow.
+	double smallest = std::numeric_limits<double>::infinity();
+	for (const Margin& margin : margins)
+		smallest = std::min(smallest, margin.value / margin.unit);
+	Eigen::Vector3d gradient = Eigen::Vector3d::Zero();
+	double weight_sum = 0.0;
+	for (const Margin& margin : margins)
+	{
+		const double weight = std::exp(smallest - margin.value / margin.unit);
+		gradient += weight * margin.slope / margin.unit;
+		weight_sum += weight;
+	}
+	if (weight_sum <= 0.0)
+		return gradient;
+	return gradient / weight_sum;
+}
+
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent)
 {
 	if (candidate.order.empty() || incumbent.order.empty())
@@ -645,11 +664,11 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 // ---------------------------------------------------------------- KME margins
 
 // Every joint-limit, stretch and nearby collision margin of one pose.
-std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight)
+std::vector<Margin> Optimizer::getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight)
 {
 	const int num_joints = static_cast<int>(joints.size());
 	const Eigen::MatrixXd joint_rate_per_object_move = this->getJointRatePerObjectMove(state, joints, this->settings.ik_settings.jacobian_damping, angle_weight);
-	std::vector<room_margins::Margin> margins;
+	std::vector<Margin> margins;
 	for (int joint_index = 0; joint_index < num_joints; ++joint_index)
 	{
 		const moveit::core::VariableBounds& bounds = this->getJointBounds(static_cast<size_t>(joint_index));
@@ -690,10 +709,10 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 	return margins;
 }
 
-std::vector<std::vector<room_margins::Margin>> Optimizer::getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
+std::vector<std::vector<Margin>> Optimizer::getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
 {
 	this->placeObjectAt(placement_ik.object_position);
-	std::vector<std::vector<room_margins::Margin>> margins_per_viewpoint(viewpoint_indices.size());
+	std::vector<std::vector<Margin>> margins_per_viewpoint(viewpoint_indices.size());
 	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
 		const size_t viewpoint_index = viewpoint_indices[item_index];

@@ -29,7 +29,6 @@
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
 #include "object_placement_planning/viewpoint_io.hpp"
-#include "object_placement_planning/viewpoint_types.hpp"
 
 namespace
 {

@@ -52,7 +52,6 @@ add_library(object_placement_core STATIC
 	src/potential_field_sampler.cpp
 	src/reachability_map.cpp
 	src/real_cost_planning.cpp
-	src/room_margins.cpp
 	src/scene_geometry.cpp
 	src/viewpoint_generation.cpp
 	src/viewpoint_io.cpp

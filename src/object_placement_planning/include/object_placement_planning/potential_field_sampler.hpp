@@ -3,7 +3,7 @@
 #include <random>
 #include <vector>
 
-#include "object_placement_planning/viewpoint_types.hpp"
+#include "object_placement_planning/viewpoint_io.hpp"
 
 // Alternative to GenerateViewCandidates (mesh_utils.hpp): instead of a fixed standoff/tilt-angle
 // grid, the camera is placed at each standoff distance from a randomly sampled surface point

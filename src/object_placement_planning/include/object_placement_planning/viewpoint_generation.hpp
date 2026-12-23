@@ -7,7 +7,7 @@
 
 #include <Eigen/Geometry>
 
-#include "object_placement_planning/viewpoint_types.hpp"
+#include "object_placement_planning/viewpoint_io.hpp"
 
 namespace viewpoint_generation
 {

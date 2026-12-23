@@ -15,7 +15,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "object_placement_planning/joint_travel.hpp"
-#include "object_placement_planning/viewpoint_types.hpp"
+#include "object_placement_planning/viewpoint_io.hpp"
 
 // Self-contained PlanningSceneMonitor, not synced with any external move_group, with the object
 // mesh registered as a collision object -- lets reachability be checked without panda_arm.launch.py.

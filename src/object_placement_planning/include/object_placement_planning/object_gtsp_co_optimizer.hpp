@@ -27,12 +27,22 @@
 
 #include "object_placement_planning/closest_ik.hpp"
 #include "object_placement_planning/joint_travel.hpp"
-#include "object_placement_planning/room_margins.hpp"
 
 namespace object_gtsp_co_optimize
 {
 
 using Joints = std::vector<double>;
+
+// One margin of an arm pose (KME).
+struct Margin
+{
+	double value = 0.0;
+	double unit = 0.0;  // makes joint, stretch and collision margins comparable
+	Eigen::Vector3d slope = Eigen::Vector3d::Zero();  // change per object move
+};
+
+// Gradient of -log(sum exp(-m)) over all margins: the worst weigh most.
+Eigen::Vector3d ComputeKmeGradient(const std::vector<Margin>& margins);
 
 // One IK solution for a viewpoint; the error fields are zero when exact.
 struct IkSolution
@@ -200,8 +210,8 @@ private:
 	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
 
 	// KME margins and carrying poses
-	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
-	std::vector<std::vector<room_margins::Margin>> getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
+	std::vector<Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
+	std::vector<std::vector<Margin>> getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);

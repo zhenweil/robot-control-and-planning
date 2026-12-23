@@ -7,7 +7,7 @@
 #include <vtkPolyData.h>
 #include <vtkSmartPointer.h>
 
-#include "object_placement_planning/viewpoint_types.hpp"
+#include "object_placement_planning/viewpoint_io.hpp"
 
 // Load an STL mesh and uniformly scale it (e.g. 0.01 to convert cm -> m).
 // Mirrors trimesh.load(mesh_path).apply_scale(scale).
