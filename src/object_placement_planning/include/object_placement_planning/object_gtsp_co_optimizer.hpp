@@ -207,9 +207,8 @@ private:
 	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);
 
 	// Tour scoring at a fixed object position
-	TourSolution improveTourForPlacement(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	TourSolution refinePosesAndScore(const TourSolution& solution);
-	TourSolution runGtspAndScore(const TourSolution& solution);
+	TourSolution runGtspAndScore(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 
 	// IK
 	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts);

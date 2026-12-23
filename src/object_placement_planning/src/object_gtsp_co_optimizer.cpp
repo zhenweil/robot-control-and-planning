@@ -217,7 +217,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 			// The order is solved once; later moves keep it.
 			if (fixed_order.empty())
 			{
-				solution = this->improveTourForPlacement(solution.placement_ik, {});
+				solution = this->runGtspAndScore(solution.placement_ik, {});
 				fixed_order = solution.order;
 				order_position = solution.placement_ik.object_position;
 			}
@@ -255,7 +255,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 	// At the end the order is solved again at the best spot, unless it was solved there.
 	if (!best_tour.order.empty() && best_tour.placement_ik.object_position != order_position)
 	{
-		const TourSolution resolved = this->improveTourForPlacement(best_tour.placement_ik, {});
+		const TourSolution resolved = this->runGtspAndScore(best_tour.placement_ik, {});
 		if (HasFewerReconfigurations(resolved, best_tour))
 			best_tour = resolved;
 	}
@@ -347,7 +347,7 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && has_slide; ++attempt, slide_scale *= 0.5)
 	{
 		// Misses did not slide and the object stayed: keep their IK.
-		const TourSolution tour_after_slide = this->improveTourForPlacement(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
+		const TourSolution tour_after_slide = this->runGtspAndScore(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
 		const bool kept = tour_after_slide.total_cost < solution.total_cost - this->settings.step_sizes.min_slide_gain;
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  blocked edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.tour_length, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 		if (!kept)
@@ -386,7 +386,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 	if (kept && has_guesses)
 	{
 		const double guessed_cost = tour_after_move.total_cost;
-		tour_after_move = this->improveTourForPlacement(tour_after_move.placement_ik, tour_after_move.order);
+		tour_after_move = this->runGtspAndScore(tour_after_move.placement_ik, tour_after_move.order);
 		kept = is_move_kept();
 		RCLCPP_INFO(this->node->get_logger(), "guessed move checked: cost %.2f guessed, %.2f real%s", guessed_cost, tour_after_move.total_cost, kept ? "" : ", rejected");
 	}
@@ -454,7 +454,7 @@ void Optimizer::recordObjectMove(const TourSolution& solution, const Eigen::Vect
 TourSolution Optimizer::refineTour(const PlacementIkSolutions& placement_ik)
 {
 	const std::chrono::steady_clock::time_point refine_start = std::chrono::steady_clock::now();
-	TourSolution solution = this->improveTourForPlacement(placement_ik, {});
+	TourSolution solution = this->runGtspAndScore(placement_ik, {});
 	this->logTourSolution("tour solved", solution);
 	this->slidePoses(solution, refine_start);
 	return solution;
@@ -472,21 +472,15 @@ TourSolution Optimizer::solveTourAtPosition(const Eigen::Vector3d& object_positi
 {
 	const Eigen::Vector3d object_position_in_search_box = this->clampToSearchBox(object_position);
 	const PlacementIkSolutions all_viewpoint_ik = this->solveIkForAllViewpoints(object_position_in_search_box, start_poses, fallback_start_poses);
-	return this->improveTourForPlacement(all_viewpoint_ik, order);
-}
-
-TourSolution Optimizer::improveTourForPlacement(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
-{
-	TourSolution solution;
-	solution.placement_ik = placement_ik;
-	solution.order = order;
-	return this->runGtspAndScore(solution);
+	return this->runGtspAndScore(all_viewpoint_ik, order);
 }
 
 // Scores the given order and a GTSP reorder; keeps the better.
-TourSolution Optimizer::runGtspAndScore(const TourSolution& solution)
+TourSolution Optimizer::runGtspAndScore(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
 {
-	TourSolution given = solution;
+	TourSolution given;
+	given.placement_ik = placement_ik;
+	given.order = order;
 	// No order yet: an empty tour would score as free.
 	if (given.order.empty())
 		given.order = this->reorderTourWithGtsp(given.placement_ik, {});
