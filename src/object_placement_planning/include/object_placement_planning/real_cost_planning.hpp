@@ -38,25 +38,6 @@ std::vector<ViewpointCandidate> ComputeReachabilityWithCollisionCheck(
 	const Eigen::Isometry3d& t_tcp_camera,
 	double ik_timeout);
 
-// Keeps only reachable candidates -- reachable already implies collision-free, since the validity
-// callback rejected colliding solutions.
-std::vector<ViewpointCandidate> FilterByReachability(std::vector<ViewpointCandidate> candidates);
-
-// Adds up to max_solutions_per_candidate-1 more distinct valid IK solutions per candidate (beyond
-// the existing joint_solution), via randomized-restart retries. Mutates in place through `candidates`
-// -- call only on an already-narrowed subset (e.g. after selection), not the full reachable pool,
-// since most reachable candidates never get used and retries aren't free.
-void CollectAlternateJointSolutions(
-	const std::vector<const ViewpointCandidate*>& candidates,
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const std::string& group_name,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const Eigen::Vector3d& object_translation_world,
-	const Eigen::Matrix3d& object_rotation_world,
-	const Eigen::Isometry3d& t_tcp_camera,
-	double ik_timeout,
-	int max_solutions_per_candidate);
-
 // Fraction of total mesh area covered by the union of the given candidates' visible_mask.
 double ComputeAreaVisibility(const MeshData& mesh, const std::vector<const ViewpointCandidate*>& selected);
 
@@ -137,19 +118,6 @@ std::vector<double> PlanTourJointPathLengths(
 
 // Each group joint's speed and acceleration limits from the model (joint_limits.yaml) into weights.
 void SetJointSpeedLimits(const moveit::core::RobotModelConstPtr& robot_model, const std::string& group_name, joint_travel::EdgeWeights& weights);
-
-// Execution time of each tour edge, the arm stopping at every pose: a straight joint-space move if collision-free, else
-// the fastest of num_planning_attempts OMPL paths timed with TOTG, both under the joint speed and acceleration limits.
-// -1 for an edge that failed.
-std::vector<double> PlanTourEdgeTimes(
-	const rclcpp::Node::SharedPtr& node,
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const std::vector<std::vector<double>>& waypoint_joints,
-	const std::vector<double>& start_reference_joints,
-	const std::string& group_name,
-	double planning_time,
-	int num_planning_attempts);
 
 // How far the link travels in space (m) along a joint path, checked every 0.01 rad of the largest joint change.
 double MeasureToolPathLength(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const std::string& link_name, const std::vector<std::vector<double>>& path);

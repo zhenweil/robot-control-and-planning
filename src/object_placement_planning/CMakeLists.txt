@@ -42,9 +42,7 @@ add_library(object_placement_core STATIC
 	src/cmaes.cpp
 	src/closest_ik.cpp
 	src/gtsp.cpp
-	src/ik_sampling.cpp
 	src/joint_travel.cpp
-	src/marker_utils.cpp
 	src/mesh_utils.cpp
 	src/object_placement.cpp
 	src/object_gtsp_co_optimizer.cpp

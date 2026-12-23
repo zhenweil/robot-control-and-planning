@@ -11,7 +11,7 @@
 #include <moveit_msgs/msg/collision_object.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 
-#include "object_placement_planning/marker_utils.hpp"
+#include "object_placement_planning/mesh_utils.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
 
 namespace object_gtsp_co_optimize

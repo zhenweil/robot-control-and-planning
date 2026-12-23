@@ -5,7 +5,7 @@
 #include <json/json.h>
 
 #include "object_placement_planning/object_placement.hpp"
-#include "object_placement_planning/marker_utils.hpp"
+#include "object_placement_planning/mesh_utils.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
 
 void ExportObjectPlacementResult(const std::string& output_dir, const ObjectPlacementResult& result)

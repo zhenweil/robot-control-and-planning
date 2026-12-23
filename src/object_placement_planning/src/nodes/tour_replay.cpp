@@ -26,7 +26,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 
-#include "object_placement_planning/marker_utils.hpp"
+#include "object_placement_planning/mesh_utils.hpp"
 #include "object_placement_planning/object_gtsp_co_optimize_setup.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/scene_geometry.hpp"

@@ -91,17 +91,6 @@ bool IsStateCollisionFree(
 	return locked_scene->isStateValid(*state, group->getName());
 }
 
-bool AreJointSolutionsSimilar(const std::vector<double>& a, const std::vector<double>& b, double threshold_rad)
-{
-	double dist_sq = 0.0;
-	for (size_t i = 0; i < a.size(); ++i)
-	{
-		double d = a[i] - b[i];
-		dist_sq += d * d;
-	}
-	return std::sqrt(dist_sq) < threshold_rad;
-}
-
 } // namespace
 
 std::vector<ViewpointCandidate> ComputeReachabilityWithCollisionCheck(
@@ -171,102 +160,6 @@ std::vector<ViewpointCandidate> ComputeReachabilityWithCollisionCheck(
 		w.join();
 
 	return candidates;
-}
-
-void CollectAlternateJointSolutions(
-	const std::vector<const ViewpointCandidate*>& candidates,
-	const moveit::core::RobotModelConstPtr& robot_model,
-	const std::string& group_name,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const Eigen::Vector3d& object_translation_world,
-	const Eigen::Matrix3d& object_rotation_world,
-	const Eigen::Isometry3d& t_tcp_camera,
-	double ik_timeout,
-	int max_solutions_per_candidate)
-{
-	if (max_solutions_per_candidate <= 1)
-		return;
-
-	const double kDedupThresholdRad = 0.1;	 // ~5.7 degrees of combined joint distance
-	const size_t n = candidates.size();
-
-	std::atomic<size_t> next_index{0};
-	unsigned int num_threads = std::max(1u, std::thread::hardware_concurrency());
-	num_threads = std::min(num_threads, static_cast<unsigned int>(std::max<size_t>(n, 1)));
-
-	auto worker = [&]() {
-		moveit::core::RobotState local_state(robot_model);
-		local_state.setToDefaultValues();
-		const moveit::core::JointModelGroup* local_jmg = local_state.getJointModelGroup(group_name);
-
-		auto validity_callback = [&planning_scene_monitor](
-									  moveit::core::RobotState* state, const moveit::core::JointModelGroup* group,
-									  const double* joint_positions) {
-			return IsStateCollisionFree(planning_scene_monitor, state, group, joint_positions);
-		};
-
-		while (true)
-		{
-			if (!rclcpp::ok())
-				return;
-
-			size_t i = next_index.fetch_add(1);
-			if (i >= n)
-				return;
-
-			// Mutating through a const pointer is safe here: `candidates` is a read-only *view*
-			// over storage the caller owns non-const (see header comment) -- same convention this
-			// codebase already relies on for `selected` throughout the tour-ordering functions.
-			ViewpointCandidate* c = const_cast<ViewpointCandidate*>(candidates[i]);
-			geometry_msgs::msg::Pose tcp_pose = ConvertViewpointToTcpPose(
-				c->camera_pos, c->view_dir, object_translation_world, object_rotation_world, t_tcp_camera);
-
-			for (int attempt = 0;
-				 attempt < max_solutions_per_candidate * 3 &&
-				 static_cast<int>(c->joint_solutions.size()) < max_solutions_per_candidate;
-				 ++attempt)
-			{
-				local_state.setToRandomPositions(local_jmg);
-				if (!local_state.setFromIK(local_jmg, tcp_pose, "tool0", ik_timeout, validity_callback))
-					continue;
-
-				std::vector<double> alt_solution;
-				local_state.copyJointGroupPositions(local_jmg, alt_solution);
-
-				bool is_duplicate = false;
-				for (const auto& existing : c->joint_solutions)
-				{
-					if (AreJointSolutionsSimilar(existing, alt_solution, kDedupThresholdRad))
-					{
-						is_duplicate = true;
-						break;
-					}
-				}
-
-				if (!is_duplicate)
-					c->joint_solutions.push_back(std::move(alt_solution));
-			}
-		}
-	};
-
-	std::vector<std::thread> workers;
-	workers.reserve(num_threads);
-	for (unsigned int t = 0; t < num_threads; ++t)
-		workers.emplace_back(worker);
-	for (auto& w : workers)
-		w.join();
-}
-
-std::vector<ViewpointCandidate> FilterByReachability(std::vector<ViewpointCandidate> candidates)
-{
-	std::vector<ViewpointCandidate> reachable;
-	reachable.reserve(candidates.size());
-
-	for (auto& c : candidates)
-		if (c.reachable)
-			reachable.push_back(std::move(c));
-
-	return reachable;
 }
 
 double ComputeAreaVisibility(const MeshData& mesh, const std::vector<const ViewpointCandidate*>& selected)
@@ -699,28 +592,6 @@ std::vector<double> PlanTourJointPathLengths(
 namespace
 {
 
-// True if every state on the straight joint-space line from -> to (checked every max_step rad) is valid.
-bool IsStraightMoveValid(const planning_scene::PlanningSceneConstPtr& scene, const moveit::core::RobotState& from, const moveit::core::RobotState& to, const std::string& group_name, double max_step)
-{
-	const moveit::core::JointModelGroup* jmg = from.getJointModelGroup(group_name);
-	std::vector<double> a, b;
-	from.copyJointGroupPositions(jmg, a);
-	to.copyJointGroupPositions(jmg, b);
-	double largest = 0.0;
-	for (size_t j = 0; j < a.size(); ++j)
-		largest = std::max(largest, std::abs(b[j] - a[j]));
-	const int steps = std::max(1, static_cast<int>(std::ceil(largest / max_step)));
-	moveit::core::RobotState state(from);
-	for (int i = 1; i < steps; ++i)
-	{
-		from.interpolate(to, static_cast<double>(i) / steps, state);
-		state.update();
-		if (!scene->isStateValid(state, group_name))
-			return false;
-	}
-	return true;
-}
-
 }  // namespace
 
 void SetJointSpeedLimits(const moveit::core::RobotModelConstPtr& robot_model, const std::string& group_name, joint_travel::EdgeWeights& weights)
@@ -733,73 +604,6 @@ void SetJointSpeedLimits(const moveit::core::RobotModelConstPtr& robot_model, co
 		weights.max_velocity.push_back(bounds.velocity_bounded_ ? bounds.max_velocity_ : 1.0);
 		weights.max_acceleration.push_back(bounds.acceleration_bounded_ ? bounds.max_acceleration_ : 1.0);
 	}
-}
-
-std::vector<double> PlanTourEdgeTimes(
-	const rclcpp::Node::SharedPtr& node, const moveit::core::RobotModelConstPtr& robot_model,
-	const planning_scene_monitor::PlanningSceneMonitorPtr& planning_scene_monitor,
-	const std::vector<std::vector<double>>& waypoint_joints, const std::vector<double>& start_reference_joints,
-	const std::string& group_name, double planning_time, int num_planning_attempts)
-{
-	const double kStraightCheckStep = 0.02;	 // rad between collision checks on a straight move
-	QuietPlanningLoggers(node);
-	planning_pipeline::PlanningPipeline pipeline(robot_model, node, "ompl");
-	pipeline.displayComputedMotionPlans(false);
-	pipeline.checkSolutionPaths(false);
-	planning_scene::PlanningSceneConstPtr scene = planning_scene_monitor->getPlanningScene();
-	joint_travel::EdgeWeights limits;
-	SetJointSpeedLimits(robot_model, group_name, limits);
-	const trajectory_processing::TimeOptimalTrajectoryGeneration time_parameterization;
-
-	std::vector<double> times;
-	times.reserve(waypoint_joints.size());
-	const std::vector<double>* start_joints = &start_reference_joints;
-	for (const std::vector<double>& goal_joints : waypoint_joints)
-	{
-		if (!rclcpp::ok())
-			break;
-		moveit::core::RobotState start_state(robot_model);
-		start_state.setToDefaultValues();
-		const moveit::core::JointModelGroup* jmg = start_state.getJointModelGroup(group_name);
-		start_state.setJointGroupPositions(jmg, *start_joints);
-		start_state.update();
-		moveit::core::RobotState goal_state(robot_model);
-		goal_state.setToDefaultValues();
-		goal_state.setJointGroupPositions(jmg, goal_joints);
-		goal_state.update();
-		if (!scene->isStateValid(start_state, group_name) || !scene->isStateValid(goal_state, group_name))
-		{
-			times.push_back(-1.0);
-			start_joints = &goal_joints;
-			continue;
-		}
-		if (IsStraightMoveValid(scene, start_state, goal_state, group_name, kStraightCheckStep))
-		{
-			times.push_back(joint_travel::StraightMoveTime(*start_joints, goal_joints, limits.max_velocity, limits.max_acceleration));
-			start_joints = &goal_joints;
-			continue;
-		}
-
-		planning_interface::MotionPlanRequest req;
-		req.group_name = group_name;
-		req.allowed_planning_time = planning_time;
-		req.num_planning_attempts = 1;
-		moveit::core::robotStateToRobotStateMsg(start_state, req.start_state);
-		req.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, jmg));
-		double best = -1.0;
-		for (int attempt = 0; attempt < num_planning_attempts; ++attempt)
-		{
-			planning_interface::MotionPlanResponse res;
-			if (!pipeline.generatePlan(scene, req, res) || !res.trajectory_ || !time_parameterization.computeTimeStamps(*res.trajectory_))
-				continue;
-			const double time = res.trajectory_->getDuration();
-			if (best < 0.0 || time < best)
-				best = time;
-		}
-		times.push_back(best);
-		start_joints = &goal_joints;
-	}
-	return times;
 }
 
 namespace

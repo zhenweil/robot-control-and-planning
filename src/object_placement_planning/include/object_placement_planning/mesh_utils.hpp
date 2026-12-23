@@ -4,6 +4,9 @@
 #include <string>
 #include <vector>
 
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/color_rgba.hpp>
+#include <visualization_msgs/msg/marker.hpp>
 #include <vtkPolyData.h>
 #include <vtkSmartPointer.h>
 
@@ -107,3 +110,13 @@ std::vector<const ViewpointCandidate*> GreedySelectViewpoints(
 	const std::vector<ViewpointCandidate>& candidates,
 	double target_area_visibility,
 	double min_new_area = 0.0);
+
+namespace marker_utils
+{
+
+// An ADD marker in the "world" frame with identity orientation.
+visualization_msgs::msg::Marker MakeMarker(const std::string& ns, int type, const rclcpp::Time& stamp, int id = 0);
+
+std_msgs::msg::ColorRGBA Rgba(float r, float g, float b, float a);
+
+}  // namespace marker_utils

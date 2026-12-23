@@ -26,7 +26,7 @@
 #include <shape_msgs/msg/solid_primitive.hpp>
 
 #include "object_placement_planning/gtsp.hpp"
-#include "object_placement_planning/ik_sampling.hpp"
+#include "object_placement_planning/closest_ik.hpp"
 #include "object_placement_planning/joint_travel.hpp"
 #include "object_placement_planning/reachability_map.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
@@ -237,7 +237,7 @@ public:
 				const geometry_msgs::msg::Pose target = ToPoseMsg(shift * tour[v]);
 				Joints pose;
 				state.setJointGroupPositions(jmg, seeds[v]);
-				if (ik_sampling::ExactIk(state, jmg, target, ik_attempts, 0.0, valid))
+				if (closest_ik::ExactIk(state, jmg, target, ik_attempts, 0.0, valid))
 				{
 					state.copyJointGroupPositions(jmg, pose);
 					ik_poses[v].push_back(pose);
@@ -248,8 +248,8 @@ public:
 				{
 					if (ik_poses[v].empty() && attempt >= 4)
 						break;	// out of reach: every miss costs a full IK call
-					state.setToRandomPositions(jmg, ik_sampling::SeededRng());
-					if (!ik_sampling::ExactIk(state, jmg, target, ik_attempts, 0.0, valid))
+					state.setToRandomPositions(jmg, closest_ik::SeededRng());
+					if (!closest_ik::ExactIk(state, jmg, target, ik_attempts, 0.0, valid))
 						continue;
 					state.copyJointGroupPositions(jmg, pose);
 					const bool duplicate = std::any_of(ik_poses[v].begin(), ik_poses[v].end(), [&](const Joints& other) {
@@ -351,7 +351,7 @@ public:
 		while (rclcpp::ok() && elapsed() < time_budget && (max_samples <= 0 || samples < max_samples))
 		{
 			const Eigen::Vector3d at = draw_position();
-			ik_sampling::ReseedRng(seed + samples);
+			closest_ik::ReseedRng(seed + samples);
 			const PlacementTour sample_tour = solve_tour(at, home_seeds, max_ik_solutions, num_tour_solves, {});
 			++samples;
 			samples_reaching_all += sample_tour.num_reachable == n ? 1 : 0;
