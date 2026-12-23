@@ -179,114 +179,9 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
 {
 	this->start_time = std::chrono::steady_clock::now();
-	const Eigen::Vector3d clamped_start = this->clampToSearchBox(start);
-	if (!this->settings.method_switches.freeze_object)
-		return this->runReachDescent(clamped_start, start_poses);
-	// Solve exact IK and closest IK, and run GTSP. 
-	const std::chrono::steady_clock::time_point start_solve_begin = std::chrono::steady_clock::now();
-	TourSolution solution = this->solveTourAtPosition(clamped_start, start_poses.empty() ? std::vector<Joints>(this->viewpoints.size(), this->home_pose) : start_poses, {}, {});
-	this->start_solve_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start_solve_begin).count();
-	this->object_trail.assign(1, clamped_start);
-	this->last_kept_move_direction = Eigen::Vector3d::Zero();
-	this->first_moment = Eigen::Vector3d::Zero();
-	this->second_moment = Eigen::Vector3d::Zero();
-	this->num_kme_steps = 0;
-	this->publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
-	this->logTourSolution("start", solution);
-	TourSolution best_solution = solution;
-	int best_iteration = 0;
-	int last_iteration = 0;
-	const MethodSwitches& switches = this->settings.method_switches;
-	bool object_frozen = switches.freeze_object;
-	std::vector<double> best_costs;  // per iteration since all were reached
-	int most_reached = solution.placement_ik.num_reached;
-	int iterations_without_more_reached = 0;
-	for (int iteration = 1; iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget && (switches.freeze_object || !this->isAllReached(solution.placement_ik)); ++iteration)
-	{
-		last_iteration = iteration;
-		bool any_step_kept = false; // If there is nothing left to improve, stop iteration.
-		if (!object_frozen)
-		{
-			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
-			any_step_kept = this->runKmeStep(solution, iteration) || any_step_kept;
-			this->kme_step_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
-		}
-		// A moving object stops as soon as every viewpoint is reached.
-		if (!switches.freeze_object && this->isAllReached(solution.placement_ik))
-		{
-			best_solution = solution;
-			best_iteration = iteration;
-			break;
-		}
-		if (switches.freeze_object_when_reached && !object_frozen && this->isAllReached(solution.placement_ik))
-		{
-			object_frozen = true;
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d: all reached; object frozen at abs (%.4f, %.4f, %.4f)", iteration, solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z());
-		}
-		if (switches.use_slide)
-		{
-			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
-			any_step_kept = this->runPoseSlideStep(solution, iteration) || any_step_kept;
-			this->slide_step_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
-		}
-		const bool is_retrying_misses = object_frozen && !this->isAllReached(solution.placement_ik);
-		if (is_retrying_misses)
-		{
-			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
-			any_step_kept = this->retryIkOfMisses(solution, iteration) || any_step_kept;
-			this->retry_misses_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
-		}
-		if (switches.use_cpd && !object_frozen && (switches.use_cpd_before_reached || this->isAllReached(solution.placement_ik)))
-		{
-			const std::chrono::steady_clock::time_point step_begin = std::chrono::steady_clock::now();
-			any_step_kept = this->runCpdStep(solution, iteration) || any_step_kept;
-			this->tour_move_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - step_begin).count();
-		}
-		if (HasMoreReachedOrLowerCost(solution, best_solution))
-		{
-			best_solution = solution;
-			best_iteration = iteration;
-		}
-		// A frozen object with misses keeps retrying their IK until the budget ends.
-		if (!any_step_kept && !is_retrying_misses)
-			break;
-		const int reach_window = this->settings.descent_limits.stop_reach_after_iterations;
-		iterations_without_more_reached = solution.placement_ik.num_reached > most_reached ? 0 : iterations_without_more_reached + 1;
-		most_reached = std::max(most_reached, solution.placement_ik.num_reached);
-		if (reach_window > 0 && !switches.freeze_object && !this->isAllReached(solution.placement_ik) && iterations_without_more_reached >= reach_window)
-		{
-			RCLCPP_INFO(this->node->get_logger(), "iteration %d: no viewpoint newly reached over %d iterations; descent stops", iteration, reach_window);
-			break;
-		}
-		const int window = this->settings.descent_limits.stop_after_iterations;
-		if (window <= 0 || switches.freeze_object || !this->isAllReached(solution.placement_ik))
-			continue;
-		best_costs.push_back(best_costs.empty() ? solution.total_cost : std::min(best_costs.back(), solution.total_cost));
-		if (static_cast<int>(best_costs.size()) <= window)
-			continue;
-		const double earlier_cost = best_costs[best_costs.size() - 1 - static_cast<size_t>(window)];
-		if (earlier_cost - best_costs.back() >= this->settings.descent_limits.stop_min_gain * earlier_cost)
-			continue;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d: little gain over %d iterations; descent stops", iteration, window);
-		break;
-	}
-	if (best_iteration != last_iteration)
-		RCLCPP_INFO(this->node->get_logger(), "best of the descent came at iteration %d of %d", best_iteration, last_iteration);
-	this->logTourSolution("end", best_solution);
-	if (!this->isAllReached(best_solution.placement_ik))
-		this->logReachTimes("never reached all");
-	RCLCPP_INFO(this->node->get_logger(), "time (s): descent %.2f, IK %.2f, TSP %.2f, line checks %.2f, detours %.2f, of which OMPL %.2f (%d tries, %d failed, longest success %.2f)", std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count(), this->ik_seconds, this->tsp_seconds, this->line_check_seconds, this->detour_seconds, this->ompl_seconds, this->num_ompl_tries, this->num_ompl_failures, this->longest_ompl_success_seconds);
-	std::string back_off_counts;
-	for (size_t distance_index = 0; distance_index < this->settings.tour_settings.back_off_distances.size() && distance_index < this->num_back_off_detours_by_distance.size(); ++distance_index)
-		back_off_counts += " " + std::to_string(static_cast<int>(std::round(100.0 * this->settings.tour_settings.back_off_distances[distance_index]))) + " cm " + std::to_string(this->num_back_off_detours_by_distance[distance_index].load());
-	RCLCPP_INFO(this->node->get_logger(), "detours found by: back off:%s, OMPL %d of %d tries", back_off_counts.c_str(), this->num_ompl_tries - this->num_ompl_failures, this->num_ompl_tries);
-	RCLCPP_INFO(this->node->get_logger(), "step time (s): start solve %.2f, KME move %.2f, pose slide %.2f, retry misses %.2f, tour move %.2f", this->start_solve_seconds, this->kme_step_seconds, this->slide_step_seconds, this->retry_misses_seconds, this->tour_move_seconds);
-	RCLCPP_INFO(this->node->get_logger(), "KME move parts (s): IK %.2f, score move %.2f", this->kme_ik_seconds, this->kept_move_score_seconds);
-	this->logMissedViewpoints(best_solution.placement_ik);
-	return best_solution;
+	return this->runReachDescent(this->clampToSearchBox(start), start_poses);
 }
 
-// Moving object: reach steps only, no tour, until all viewpoints are reached.
 double Optimizer::getSecondsToFirstReach() const
 {
 	return this->seconds_to_first_reach;
@@ -465,19 +360,6 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 		return true;
 	}
 	return false;
-}
-
-// Frozen object: new random IK starts for the misses at the same position; kept if more are reached.
-bool Optimizer::retryIkOfMisses(TourSolution& solution, int iteration)
-{
-	++this->ik_retry_count;
-	const TourSolution retried = this->solveTourAtPosition(solution.placement_ik.object_position, this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), {}, solution.order);
-	const bool kept = retried.placement_ik.num_reached > solution.placement_ik.num_reached;
-	RCLCPP_INFO(this->node->get_logger(), "iteration %d IK retry %d at the frozen position: reached %d/%zu vs %d%s", iteration, this->ik_retry_count, retried.placement_ik.num_reached, this->viewpoints.size(), solution.placement_ik.num_reached, kept ? "  <-- kept" : "");
-	if (!kept)
-		return false;
-	solution = retried;
-	return true;
 }
 
 // CPD: one object step down the tour length, no line search. The direction drops the part against the last kept move, the
@@ -1048,7 +930,7 @@ double Optimizer::computeClearanceShortfall(moveit::core::RobotState& state, con
 uint32_t Optimizer::getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const
 {
 	const Eigen::Vector3d cell = (object_position * 1e4).array().round();
-	uint64_t hash = static_cast<uint64_t>(this->settings.ik_settings.random_ik_seed) * 1000003ULL + static_cast<uint64_t>(viewpoint_index) * 7919ULL + static_cast<uint64_t>(this->ik_retry_count) * 104729ULL;
+	uint64_t hash = static_cast<uint64_t>(this->settings.ik_settings.random_ik_seed) * 1000003ULL + static_cast<uint64_t>(viewpoint_index) * 7919ULL;
 	for (int axis = 0; axis < 3; ++axis)
 		hash = hash * 6364136223846793005ULL + static_cast<uint64_t>(static_cast<int64_t>(cell[axis]));
 	return static_cast<uint32_t>(hash ^ (hash >> 32));

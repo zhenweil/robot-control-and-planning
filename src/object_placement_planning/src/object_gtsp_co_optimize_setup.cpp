@@ -60,8 +60,6 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	limits.refine_time_budget = GetParameter<double>(node, "co_refine_time_budget_sec", 60.0);
 	limits.time_budget = GetParameter<double>(node, "co_time_budget_sec", 300.0);
 	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
-	limits.stop_after_iterations = GetIntParameter(node, "co_stop_after_iterations", 0);
-	limits.stop_min_gain = GetParameter<double>(node, "co_stop_min_gain", 0.01);
 	limits.stop_at_first_reach = GetParameter<bool>(node, "stop_at_first_reach", false);
 	limits.stop_room_after_iterations = GetIntParameter(node, "co_stop_room_after_iterations", 3);
 	limits.stop_reach_after_iterations = GetIntParameter(node, "co_stop_reach_after_iterations", 0);
@@ -73,8 +71,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 	MethodSwitches switches;
 	switches.use_kme = GetParameter<bool>(node, "co_room", true);
 	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", false);
-	switches.freeze_object_when_reached = GetParameter<bool>(node, "co_freeze_object_when_reached", false);
-	switches.freeze_object = GetParameter<bool>(node, "co_freeze_object", false);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", true);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);

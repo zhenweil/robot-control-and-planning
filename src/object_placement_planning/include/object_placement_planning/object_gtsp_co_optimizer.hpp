@@ -85,11 +85,9 @@ struct DescentLimits
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
 	double refine_time_budget = 60.0;  // s, for the tour refinement after all are reached
-	int stop_after_iterations = 0;  // all reached: stop if little gain over this many iterations (0 = off)
-	double stop_min_gain = 0.01;  // share of the cost that counts as gain
 	bool stop_at_first_reach = false;  // stop at the first spot that reaches all viewpoints, with no tour
 	int stop_room_after_iterations = 3;  // all reached: stop if no better tour over this many iterations
-	int stop_reach_after_iterations = 0;  // with misses: stop if none newly reached over this many iterations (0 = off)
+	int stop_reach_after_iterations = 10;  // with misses: stop if none newly reached over this many iterations (0 = off)
 };
 
 // Method parts that can be switched off for ablations.
@@ -97,8 +95,6 @@ struct MethodSwitches
 {
 	bool use_kme = true;  // the KME move; off leaves the object where it starts
 	bool use_cpd = false;  // object moves that lower the tour cost
-	bool freeze_object_when_reached = false;
-	bool freeze_object = false;  // the object never moves: only arm poses and the tour improve (baselines' path stage)
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
@@ -207,7 +203,6 @@ private:
 
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	void slidePoses(TourSolution& solution, const std::chrono::steady_clock::time_point& refine_start);
-	bool retryIkOfMisses(TourSolution& solution, int iteration);
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
 	
 	// Tour scoring at a fixed object position
@@ -323,7 +318,6 @@ private:
 	int num_kme_steps = 0;
 	double seconds_to_first_reach = -1.0;
 	bool is_reconfiguration_phase = false;  // the KME step pushes for room, not for misses
-	int ik_retry_count = 0;  // new random IK starts at an unchanged position (frozen object)
 	// Time spent per part of this descent, s.
 	double ik_seconds = 0.0;
 	double margin_seconds = 0.0;
@@ -344,11 +338,6 @@ private:
 	double line_check_seconds = 0.0;
 	double detour_seconds = 0.0;
 	double ompl_seconds = 0.0;
-	double start_solve_seconds = 0.0;  // time per descent step, for the step time log
-	double kme_step_seconds = 0.0;
-	double slide_step_seconds = 0.0;
-	double retry_misses_seconds = 0.0;
-	double tour_move_seconds = 0.0;
 	double kme_ik_seconds = 0.0;  // parts of the KME move
 	double kept_move_score_seconds = 0.0;
 	double longest_ompl_success_seconds = 0.0;

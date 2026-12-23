@@ -150,7 +150,6 @@ private:
 		this->deviation_threshold = object_gtsp_co_optimize::GetParameter<double>(*this, "reconfiguration_deviation_threshold_m", 0.02);	// m off the straight line that counts as a reconfiguration
 		// The same search box, seed and closest IK as object_gtsp_co_optimize, so the comparison is between the methods only.
 		this->settings = object_gtsp_co_optimize::ReadSettings(*this);
-		this->settings.method_switches.freeze_object = true;  // the optimizer only refines the tour here
 	}
 
 	void loadProblem()

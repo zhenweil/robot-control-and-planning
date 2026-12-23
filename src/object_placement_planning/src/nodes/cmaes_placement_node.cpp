@@ -83,7 +83,6 @@ public:
 		object_gtsp_co_optimize::AddMountingSurface(scene);
 		object_gtsp_co_optimize::AddTurntable(scene, mesh_path, mesh_scale);
 		object_gtsp_co_optimize::Settings settings = object_gtsp_co_optimize::ReadSettings(*this);
-		settings.method_switches.freeze_object_when_reached = false;
 		const object_gtsp_co_optimize::DescentLimits& descent_limits = settings.descent_limits;
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), model, scene, group_name, viewpoints, object_rotation, home_pose, settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
 		RCLCPP_INFO(this->get_logger(), "Loaded %d tour poses; CMA-ES in box (%.2f..%.2f, %.2f..%.2f, %.2f..%.2f) m, budget %.0f s, initial step %.3f m", num_viewpoint, descent_limits.search_box_lower_bound.x(), descent_limits.search_box_upper_bound.x(), descent_limits.search_box_lower_bound.y(), descent_limits.search_box_upper_bound.y(), descent_limits.search_box_lower_bound.z(), descent_limits.search_box_upper_bound.z(), time_budget, initial_step_size);
@@ -95,16 +94,15 @@ public:
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
-		// A new best that reaches every viewpoint is refined (frozen object) and planned, as for SGD; the cheapest plannable tour is kept.
+		// A new best that reaches every viewpoint is refined (object held still) and planned, as for SGD; the cheapest plannable tour is kept.
 		const double refine_time_budget = this->getParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
 		// Returns (failed edges, total cost, planned length in m, reconfigurations) of the refined tour.
 		auto RefineAndCountFailedTourEdges = [&](const Eigen::Vector3d& position)
 		{
 			object_gtsp_co_optimize::Settings refine_settings = settings;
-			refine_settings.method_switches.freeze_object = true;
-			refine_settings.descent_limits.time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
+			refine_settings.descent_limits.refine_time_budget = std::min(refine_time_budget, std::max(1.0, time_budget - GetElapsedSeconds()));
 			object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, object_rotation, home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
-			const object_gtsp_co_optimize::TourSolution solution = refiner.runDescent(position);
+			const object_gtsp_co_optimize::TourSolution solution = refiner.refineTour(refiner.solveIkForAllViewpoints(position, std::vector<Joints>(viewpoints.size(), home_pose), {}));
 			if (solution.placement_ik.num_reached < num_viewpoint)
 				return std::make_tuple(num_viewpoint, solution.total_cost, -1.0, solution.num_reconfigurations);
 			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
