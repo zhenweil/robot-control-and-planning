@@ -80,7 +80,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
-	weights.gap_penalty = GetParameter<double>(node, "co_gap_penalty", 100.0);
 	weights.reached_share = GetParameter<double>(node, "co_reached_share", 0.0);
 	weights.collision_search_distance = GetParameter<double>(node, "co_collision_search_distance", 0.02);
 	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
@@ -90,11 +89,11 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 StepSizes ReadStepSizes(rclcpp::Node& node)
 {
 	StepSizes steps;
-	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
 	steps.kme_learning_rate = GetParameter<double>(node, "co_kme_learning_rate", 0.02);
 	steps.room_learning_rate = GetParameter<double>(node, "co_room_learning_rate", -1.0);
 	steps.cpd_max_step = GetParameter<double>(node, "co_cpd_max_step", 0.02);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
+	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 17.18873);
 	steps.slide_joint_margin_deg = GetParameter<double>(node, "co_slide_joint_margin_deg", 2.86479);
 	steps.min_slide_gain = GetParameter<double>(node, "co_min_slide_gain", 0.05);

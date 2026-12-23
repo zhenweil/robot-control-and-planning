@@ -58,7 +58,7 @@ struct PlacementIkSolutions
 // A placement, its viewpoint order and their cost.
 struct TourSolution
 {
-	double total_cost = 0.0;             // tour length + gap and reconfiguration penalties
+	double total_cost = 0.0;             // tour length + through-object charges
 	double tour_length = 0.0;            // sum of edge costs, from the first viewpoint
 	int num_failed_edges = 0;            // no camera path and OMPL failed
 	int num_blocked_edges = 0;           // edges whose straight joint move collides
@@ -103,7 +103,6 @@ struct MethodSwitches
 // Cost terms.
 struct CostWeights
 {
-	double gap_penalty = 100.0;  // per m of missed gap
 	double reached_share = 0.0;  // share of the KME push for all reached viewpoints together; missed ones get the rest
 	double collision_search_distance = 0.02;  // m beyond the clearance; KME counts link pairs inside it; negative = no collision margins
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.

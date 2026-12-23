@@ -527,7 +527,7 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 		reached_poses.push_back(refined_solution.placement_ik.ik_solutions[viewpoint_index].joints);
 	refined_solution.smallest_joint_margin = this->computeSmallestJointMargin(reached_poses);
 	const CostWeights& weights = this->settings.cost_weights;
-	refined_solution.total_cost = refined_solution.tour_length + weights.gap_penalty * refined_solution.placement_ik.gap_sum;
+	refined_solution.total_cost = refined_solution.tour_length;
 	if (weights.through_object_charge > 0.0 && !refined_solution.order.empty())
 	{
 		this->findLinesThroughObject(refined_solution.placement_ik.object_position);

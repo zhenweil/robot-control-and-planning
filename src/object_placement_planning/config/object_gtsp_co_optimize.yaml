@@ -63,7 +63,6 @@
     # KME move: one Adam step raising the margins of all viewpoints; each has an equal vote in its group, missed ones weigh most.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
-    co_gap_penalty: 100.0                 # cost per m of missed gap
     co_room: true                         # the KME move; false: the object never moves
     co_reached_share: 0.0                # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
 
