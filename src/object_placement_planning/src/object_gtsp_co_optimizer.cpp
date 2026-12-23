@@ -279,7 +279,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	auto get_group_gradient = [&](const std::vector<size_t>& viewpoint_indices)
 	{
 		Eigen::Vector3d group_gradient = Eigen::Vector3d::Zero();
-		for (const std::vector<room_margins::Margin>& margins : this->getMarginsPerViewpoint(solution.placement_ik, viewpoint_indices))
+		for (const std::vector<room_margins::Margin>& margins : this->getMarginsOfAllViewpoints(solution.placement_ik, viewpoint_indices))
 			group_gradient += room_margins::ComputeKmeGradient(margins) / static_cast<double>(viewpoint_indices.size());
 		return group_gradient;
 	};
@@ -697,14 +697,18 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 	return margins;
 }
 
-std::vector<std::vector<room_margins::Margin>> Optimizer::getMarginsPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
+std::vector<std::vector<room_margins::Margin>> Optimizer::getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices)
 {
 	this->placeObjectAt(placement_ik.object_position);
 	std::vector<std::vector<room_margins::Margin>> margins_per_viewpoint(viewpoint_indices.size());
 	this->runInParallel(viewpoint_indices.size(), [&](moveit::core::RobotState& thread_state, size_t item_index)
 	{
 		const size_t viewpoint_index = viewpoint_indices[item_index];
-		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, placement_ik.ik_solutions[viewpoint_index].joints, this->getCarryAngleWeight(placement_ik, viewpoint_index));
+		// A missed pose is off in angle already, so its angle counts less.
+		double angle_weight = 1.0;
+		if (!placement_ik.is_reached[viewpoint_index])
+			angle_weight = this->settings.ik_settings.closest_solve_settings.rot_scale * this->settings.ik_settings.closest_solve_settings.rot_scale;
+		margins_per_viewpoint[item_index] = this->getMarginsOfPose(thread_state, placement_ik.ik_solutions[viewpoint_index].joints, angle_weight);
 		// Reach is a missed pose's extra margin: minus its position gap.
 		const Eigen::Vector3d& position_error = placement_ik.ik_solutions[viewpoint_index].position_error;
 		if (!placement_ik.is_reached[viewpoint_index] && position_error.norm() > 1e-12)
@@ -726,14 +730,6 @@ Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(moveit::core::RobotState& s
 }
 
 // A missed pose comes from closest IK, which weights the angle like this; a reached one is exact.
-double Optimizer::getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const
-{
-	if (placement_ik.is_reached[viewpoint_index])
-		return 1.0;
-	const closest_ik::SolveSettings& closest_settings = this->settings.ik_settings.closest_solve_settings;
-	return closest_settings.rot_scale * closest_settings.rot_scale;
-}
-
 // Pose moved to first order so the tool follows an object move.
 Joints Optimizer::carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight)
 {
@@ -751,7 +747,12 @@ std::vector<Joints> Optimizer::carryPoses(const PlacementIkSolutions& placement_
 {
 	std::vector<Joints> carried_poses;
 	for (const IkSolution& ik_solution : placement_ik.ik_solutions)
-		carried_poses.push_back(this->carryPose(*this->state, ik_solution.joints, object_move, this->getCarryAngleWeight(placement_ik, carried_poses.size())));
+	{
+		double angle_weight = 1.0;
+		if (!placement_ik.is_reached[carried_poses.size()])
+			angle_weight = this->settings.ik_settings.closest_solve_settings.rot_scale * this->settings.ik_settings.closest_solve_settings.rot_scale;
+		carried_poses.push_back(this->carryPose(*this->state, ik_solution.joints, object_move, angle_weight));
+	}
 	return carried_poses;
 }
 

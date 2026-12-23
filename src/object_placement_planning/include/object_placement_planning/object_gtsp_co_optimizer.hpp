@@ -169,18 +169,14 @@ public:
 
 	// The one descent from start (abs, clamped to the search box). IK starts from start_poses, or home if empty.
 	TourSolution runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses = {});
-	// The fewest-reconfiguration tour scored so far; empty order before any.
-	const TourSolution& getFewestReconfigurationsSolution() const;
-	// Seconds from the start of the last descent to its first all-reached spot; negative if none.
-	double getSecondsToFirstReach() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
-	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	// IK for every viewpoint; the SGD baseline uses it too.
 	PlacementIkSolutions solveIkForAllViewpoints(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const PlacementIkSolutions* kept_misses = nullptr);
-	// The tour for poses that reach every viewpoint, then refined by pose slides with the object held still.
-	TourSolution refineTour(const PlacementIkSolutions& placement_ik);
-	// IK for every viewpoint, then the order and poses improved and scored.
 	TourSolution solveTourAtPosition(const Eigen::Vector3d& object_position, const std::vector<Joints>& start_poses, const std::vector<Joints>& fallback_start_poses, const std::vector<int>& order);
+	TourSolution refineTour(const PlacementIkSolutions& placement_ik);
+	
+	double getSecondsToFirstReach() const;
+	const TourSolution& getFewestReconfigurationsSolution() const;
+	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 
 	// Logging and display, called by the node
 	void logDetourCauses(const TourSolution& solution);
@@ -205,8 +201,7 @@ private:
 
 	// KME margins and carrying poses
 	std::vector<room_margins::Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
-	std::vector<std::vector<room_margins::Margin>> getMarginsPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
-	double getCarryAngleWeight(const PlacementIkSolutions& placement_ik, size_t viewpoint_index) const;
+	std::vector<std::vector<room_margins::Margin>> getMarginsOfAllViewpoints(const PlacementIkSolutions& placement_ik, const std::vector<size_t>& viewpoint_indices);
 	Eigen::MatrixXd getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const;
 	Joints carryPose(moveit::core::RobotState& state, const Joints& joints, const Eigen::Vector3d& object_move, double angle_weight);
 	std::vector<Joints> carryPoses(const PlacementIkSolutions& placement_ik, const Eigen::Vector3d& object_move);
