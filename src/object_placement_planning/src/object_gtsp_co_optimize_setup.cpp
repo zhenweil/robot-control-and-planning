@@ -70,7 +70,7 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 {
 	MethodSwitches switches;
 	switches.use_kme = GetParameter<bool>(node, "co_room", true);
-	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", false);
+	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", true);
 	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", true);
 	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
@@ -91,7 +91,7 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	StepSizes steps;
 	steps.kme_learning_rate = GetParameter<double>(node, "co_kme_learning_rate", 0.02);
 	steps.room_learning_rate = GetParameter<double>(node, "co_room_learning_rate", -1.0);
-	steps.cpd_max_step = GetParameter<double>(node, "co_cpd_max_step", 0.02);
+	steps.cpd_step_size = GetParameter<double>(node, "co_cpd_step_size", 0.005);
 	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
 	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 20.0);

@@ -101,7 +101,7 @@ struct DescentLimits
 struct MethodSwitches
 {
 	bool use_kme = true;  // the KME move; off leaves the object where it starts
-	bool use_cpd = false;  // object moves that lower the tour cost
+	bool use_cpd = true;  // object moves that lower the tour cost
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
@@ -121,7 +121,7 @@ struct StepSizes
 	double min_step = 0.001;  // m
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
 	double room_learning_rate = -1.0;  // m, Adam step once all are reached; 0 or less = same as kme_learning_rate
-	double cpd_max_step = 0.02;  // m
+	double cpd_step_size = 0.005;  // m, fixed step of the end-of-descent CPD move
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
 	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides
@@ -196,9 +196,9 @@ public:
 private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, int iteration);
+	void runCpdOnTour(TourSolution& solution);
 	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
-	double computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction);
 	void slidePoses(TourSolution& solution, const std::chrono::steady_clock::time_point& refine_start);
 	bool runCpdStep(TourSolution& solution, int iteration);
 

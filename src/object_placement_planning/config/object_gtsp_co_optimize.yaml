@@ -55,7 +55,7 @@
     co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
-    co_cpd_max_step: 0.02                 # m: largest CPD step
+    co_cpd_step_size: 0.005               # m: fixed step of the CPD move at the end
     co_min_step: 0.003                    # m: a smaller step ends a start (both methods); no CPD try below this
     co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
 
@@ -75,4 +75,4 @@
     co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
-    co_tour_object_move: false             # false: the object moves only for reach, never for the tour
+    co_tour_object_move: true              # false: the object moves only for reach, never for the tour

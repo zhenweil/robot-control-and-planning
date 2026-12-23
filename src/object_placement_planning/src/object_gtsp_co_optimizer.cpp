@@ -258,6 +258,9 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 		if (HasFewerReconfigurations(resolved, best_tour))
 			best_tour = resolved;
 	}
+	// One CPD pass on the best tour of every start.
+	if (this->settings.method_switches.use_cpd && !best_tour.order.empty())
+		this->runCpdOnTour(best_tour);
 	if (!best_tour.order.empty())
 	{
 		this->slidePoses(best_tour, std::chrono::steady_clock::now());
@@ -266,6 +269,14 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 	this->logReachTimes("never reached all");
 	this->logMissedViewpoints(best_solution.placement_ik);
 	return best_solution;
+}
+
+// Fixed object steps that each lower the tour cost, until one is rejected or the time is up.
+void Optimizer::runCpdOnTour(TourSolution& solution)
+{
+	for (int cpd_iteration = 1; cpd_iteration <= this->settings.descent_limits.max_iterations && rclcpp::ok() && std::chrono::duration<double>(std::chrono::steady_clock::now() - this->start_time).count() < this->settings.descent_limits.time_budget; ++cpd_iteration)
+		if (!this->runCpdStep(solution, cpd_iteration))
+			break;
 }
 
 // KME: one Adam step raising the margins of all viewpoints, missed ones weighing most; no reversal.
@@ -365,9 +376,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 	const Eigen::Vector3d direction = this->trimAgainstLastKeptMove(this->computeCpdDirection(solution));
 	if (direction.isZero())
 		return false;
-	const double object_step_size = this->computeCpdStepSize(solution, direction);
-	if (object_step_size <= 0.0)
-		return false;
+	const double object_step_size = this->settings.step_sizes.cpd_step_size;
 	this->is_guessing_detours = this->settings.tour_settings.detour_guess_factor > 0.0;
 	TourSolution tour_after_move = this->solveTourAtPosition(solution.placement_ik.object_position + object_step_size * direction, this->carryPoses(solution.placement_ik, object_step_size * direction), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), solution.order);
 	this->is_guessing_detours = false;
@@ -395,34 +404,6 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 	solution = tour_after_move;
 	this->recordObjectMove(solution, direction);
 	return true;
-}
-
-// Object step along a direction from a parabola through the joint travel of the carried poses at three small moves; zero if
-// no gain is predicted. Joint arithmetic only: no IK, no collision checks.
-double Optimizer::computeCpdStepSize(const TourSolution& solution, const Eigen::Vector3d& direction)
-{
-	const double probe = 0.25 * this->settings.step_sizes.cpd_max_step;
-	const auto get_carried_travel = [&](double distance)
-	{
-		const std::vector<Joints> carried_poses = this->carryPoses(solution.placement_ik, distance * direction);
-		std::vector<Joints> tour_poses;
-		for (int viewpoint : solution.order)
-			tour_poses.push_back(carried_poses[static_cast<size_t>(viewpoint)]);
-		return joint_travel::TravelCost(tour_poses, this->settings.tour_settings.edge_weights, this->counted_joints);
-	};
-	const double travel_here = get_carried_travel(0.0);
-	const double travel_near = get_carried_travel(probe);
-	const double travel_far = get_carried_travel(2.0 * probe);
-	const double slope = (-3.0 * travel_here + 4.0 * travel_near - travel_far) / (2.0 * probe);
-	const double curvature = (travel_far - 2.0 * travel_near + travel_here) / (probe * probe);
-	if (slope >= 0.0)
-		return 0.0;
-	if (curvature <= 0.0)
-		return this->settings.step_sizes.cpd_max_step;
-	const double minimum_step = -slope / curvature;
-	if (minimum_step < this->settings.step_sizes.min_step)
-		return 0.0;
-	return std::min(minimum_step, this->settings.step_sizes.cpd_max_step);
 }
 
 // The part of a move direction that does not point against the last kept move; zero if less than smallest_kept_share is left.
