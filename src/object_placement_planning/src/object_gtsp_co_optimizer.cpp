@@ -652,21 +652,12 @@ std::vector<Joints> Optimizer::slideArmPoses(const PlacementIkSolutions& placeme
 {
 	// TODO: check if missed viewpoint needs to slide
 	std::vector<Joints> slid_poses = this->convertIkSolutionsToVectorOfJoints(placement_ik);
-	const double margin = this->settings.step_sizes.slide_joint_margin_deg * radians_per_degree;
 	for (size_t viewpoint_index = 0; viewpoint_index < slid_poses.size(); ++viewpoint_index)
 	{
 		if (slides[viewpoint_index].size() == 0)
 			continue;
 		for (size_t joint_index = 0; joint_index < slid_poses[viewpoint_index].size(); ++joint_index)
-		{
-			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
-			double& value = slid_poses[viewpoint_index][joint_index];
-			const double before = value;
-			value += slide_scale * slides[viewpoint_index][static_cast<Eigen::Index>(joint_index)];
-			// Stay off the limits, but never push a joint further out; the free-spin joint has no margin.
-			if (bounds.position_bounded_ && !this->isFreeSpinJoint(joint_index))
-				value = std::clamp(value, std::min(before, bounds.min_position_ + margin), std::max(before, bounds.max_position_ - margin));
-		}
+			slid_poses[viewpoint_index][joint_index] += slide_scale * slides[viewpoint_index][static_cast<Eigen::Index>(joint_index)];
 	}
 	return slid_poses;
 }

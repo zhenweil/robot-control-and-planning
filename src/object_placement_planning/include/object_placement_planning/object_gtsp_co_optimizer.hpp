@@ -117,8 +117,7 @@ struct StepSizes
 	double cpd_max_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
-	double initial_slide_scale_deg = 17.18873;  // first-try scale on the normalized pose slides
-	double slide_joint_margin_deg = 2.86479;  // kept from each joint limit
+	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides
 };
 
 struct IkSettings
@@ -138,9 +137,9 @@ struct TourSettings
 	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 10.0;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
-	double reconfiguration_check_camera_turn_per_step_deg = 2.00535;  // camera turn per step
+	double reconfiguration_check_camera_turn_per_step_deg = 2.0;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
-	double detour_guess_factor = 1.5;  // trial moves: guessed OMPL length over joint distance, 0 = off
+	double detour_guess_factor = 3.0;  // trial moves: guessed OMPL length over joint distance, 0 = off
 	double quick_ompl_time = 0.5;  // s, the last try for an edge
 	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
 	double failed_edge_cost = 100.0;  // edge cost when every path fails
