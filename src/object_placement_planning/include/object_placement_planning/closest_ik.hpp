@@ -44,6 +44,9 @@ std::set<std::string> ToolSideLinks(const moveit::core::LinkModel* tool);
 // The tool side without its wrist link.
 std::set<std::string> GetCameraLinks(const moveit::core::LinkModel* tool);
 
+// 6 x dof tool Jacobian, [linear; angular] in the base frame. Sets `state` to the joints.
+Eigen::MatrixXd GetToolJacobian(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const std::vector<double>& joints);
+
 // True if either side of a "link - link" pair name is in links.
 bool PairHasAnyLink(const std::string& pair_name, const std::set<std::string>& links);
 

@@ -18,7 +18,6 @@
 #include "object_placement_planning/gtsp.hpp"
 #include "object_placement_planning/marker_utils.hpp"
 #include "object_placement_planning/scene_geometry.hpp"
-#include "object_placement_planning/manipulability.hpp"
 #include "object_placement_planning/real_cost_planning.hpp"
 #include "object_placement_planning/object_gtsp_co_optimizer.hpp"
 
@@ -572,7 +571,7 @@ Eigen::Vector3d Optimizer::computeCpdDirection(const TourSolution& solution)
 	Eigen::Vector3d move = Eigen::Vector3d::Zero();
 	for (size_t viewpoint_index = 0; viewpoint_index < this->viewpoints.size(); ++viewpoint_index)
 	{
-		const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
+		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
 		const Eigen::MatrixXd joint_rate_per_object_move = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping).leftCols<3>();
 		move -= joint_rate_per_object_move.transpose() * length_gradients[viewpoint_index];
 	}
@@ -589,7 +588,7 @@ std::vector<Eigen::VectorXd> Optimizer::computePoseSlidesDownTourLength(const To
 	double largest_slide = 0.0;
 	for (size_t viewpoint_index : this->getReachedViewpointIndices(solution.placement_ik))
 	{
-		const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
+		const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(*this->state, this->group, this->tool, solution.placement_ik.ik_solutions[viewpoint_index].joints);
 		slides[viewpoint_index] = -GetSelfMotionProjector(jacobian) * length_gradients[viewpoint_index];
 		largest_slide = std::max(largest_slide, slides[viewpoint_index].norm());
 	}
@@ -660,14 +659,14 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 		margins.push_back({joints[static_cast<size_t>(joint_index)] - bounds.min_position_, joint_safe_distance, joint_rate_per_object_move.transpose() * joint_direction});
 		margins.push_back({bounds.max_position_ - joints[static_cast<size_t>(joint_index)], joint_safe_distance, joint_rate_per_object_move.transpose() * -joint_direction});
 	}
-	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, joints)).singularValues().minCoeff();
+	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(closest_ik::GetToolJacobian(state, this->group, this->tool, joints)).singularValues().minCoeff();
 	const double delta = 1e-5;  // rad
 	Eigen::VectorXd stretch_slope(num_joints);
 	for (int joint_index = 0; joint_index < num_joints; ++joint_index)
 	{
 		Joints shifted = joints;
 		shifted[static_cast<size_t>(joint_index)] += delta;
-		stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
+		stretch_slope(joint_index) = (Eigen::JacobiSVD<Eigen::MatrixXd>(closest_ik::GetToolJacobian(state, this->group, this->tool, shifted)).singularValues().minCoeff() - stretch) / delta;
 	}
 	// Stretch room is measured from the exact-IK stretch clearance.
 	margins.push_back({stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope});
@@ -714,7 +713,7 @@ std::vector<std::vector<room_margins::Margin>> Optimizer::getMarginsOfAllViewpoi
 // Joint change per object move: the tool follows, its angle weighted by angle_weight (1 = exactly).
 Eigen::MatrixXd Optimizer::getJointRatePerObjectMove(moveit::core::RobotState& state, const Joints& joints, double damping, double angle_weight) const
 {
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, joints);
+	const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, joints);
 	Eigen::VectorXd row_weights = Eigen::VectorXd::Ones(jacobian.rows());
 	row_weights.tail(3).setConstant(angle_weight);
 	Eigen::MatrixXd normal_matrix = jacobian.transpose() * row_weights.asDiagonal() * jacobian;
@@ -729,7 +728,7 @@ Joints Optimizer::carryPose(moveit::core::RobotState& state, const Joints& joint
 {
 	if (joints.empty() || object_move.isZero())
 		return joints;
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, joints);
+	const Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, joints);
 	const double stretch = Eigen::JacobiSVD<Eigen::MatrixXd>(jacobian).singularValues().minCoeff();
 	// Damping grows near a singularity so the carried pose doesn't blow up.
 	const double extra_damping_squared = std::max(0.0, stretch_safe_distance * stretch_safe_distance - stretch * stretch);
@@ -1489,7 +1488,7 @@ std::string Optimizer::solveLineStep(moveit::core::RobotState& state, const Eige
 			return "";
 		if (iteration == max_iterations)
 			break;
-		Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, this->group, this->tool, pose);
+		Eigen::MatrixXd jacobian = closest_ik::GetToolJacobian(state, this->group, this->tool, pose);
 		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(jacobian, this->settings.ik_settings.jacobian_damping) * pose_error;
 		// Drop joints that would leave their range, then solve again with the rest.
 		for (bool has_new_limit = true; has_new_limit;)

@@ -6,7 +6,6 @@
 
 #include <geometric_shapes/shapes.h>
 
-#include "object_placement_planning/manipulability.hpp"
 
 namespace closest_ik
 {
@@ -104,6 +103,15 @@ std::set<std::string> GetCameraLinks(const moveit::core::LinkModel* tool)
 	std::set<std::string> camera_links = ToolSideLinks(tool);
 	camera_links.erase(moveit::core::RobotModel::getRigidlyConnectedParentLinkModel(tool)->getName());
 	return camera_links;
+}
+
+Eigen::MatrixXd GetToolJacobian(moveit::core::RobotState& state, const moveit::core::JointModelGroup* group, const moveit::core::LinkModel* tool, const std::vector<double>& joints)
+{
+	state.setJointGroupPositions(group, joints);
+	state.update();
+	Eigen::MatrixXd jacobian;
+	state.getJacobian(group, tool, Eigen::Vector3d::Zero(), jacobian);
+	return jacobian;
 }
 
 bool PairHasAnyLink(const std::string& pair_name, const std::set<std::string>& links)
@@ -225,7 +233,7 @@ bool HasStretchClearance(const moveit::core::RobotState& state, const moveit::co
 	moveit::core::RobotState stretch_state(state);
 	std::vector<double> joints;
 	stretch_state.copyJointGroupPositions(group, joints);
-	return Eigen::JacobiSVD<Eigen::MatrixXd>(manipulability::ToolJacobian(stretch_state, group, tool, joints)).singularValues().minCoeff() >= margin;
+	return Eigen::JacobiSVD<Eigen::MatrixXd>(GetToolJacobian(stretch_state, group, tool, joints)).singularValues().minCoeff() >= margin;
 }
 
 // A pair's clearance under the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
@@ -271,7 +279,7 @@ Result SolveExact(const planning_scene_monitor::PlanningSceneMonitorPtr& scene, 
 				return {};
 			return {true, true, pose_error, scene_geometry::PoseGap(pose_error, options.rot_scale), joints};
 		}
-		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(manipulability::ToolJacobian(state, group, tool, joints), damping) * pose_error;
+		Eigen::VectorXd joint_step = scene_geometry::DampedPinv(GetToolJacobian(state, group, tool, joints), damping) * pose_error;
 		LimitJointStep(joint_step, max_joint_step);
 		joints = AddToJoints(joints, joint_step);
 		ClampIntoBounds(state, group, joints);
@@ -305,7 +313,7 @@ WeightedCost GetWeightedCost(const WeightedSolveContext& context, moveit::core::
 {
 	const SolveSettings& options = context.options;
 	const Eigen::Index num_joints = static_cast<Eigen::Index>(joints.size());
-	const Eigen::MatrixXd jacobian = manipulability::ToolJacobian(state, context.group, context.tool, joints);
+	const Eigen::MatrixXd jacobian = GetToolJacobian(state, context.group, context.tool, joints);
 	WeightedCost cost;
 	cost.pose_error = scene_geometry::PoseError(context.target, state.getGlobalLinkTransform(context.tool));
 	std::vector<double> residuals;

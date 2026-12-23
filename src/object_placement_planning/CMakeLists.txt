@@ -44,7 +44,6 @@ add_library(object_placement_core STATIC
 	src/gtsp.cpp
 	src/ik_sampling.cpp
 	src/joint_travel.cpp
-	src/manipulability.cpp
 	src/marker_utils.cpp
 	src/mesh_utils.cpp
 	src/object_placement.cpp
