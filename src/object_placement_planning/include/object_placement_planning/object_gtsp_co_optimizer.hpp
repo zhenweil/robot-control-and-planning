@@ -55,14 +55,6 @@ struct PlacementIkSolutions
 	std::vector<std::vector<IkSolution>> closest_ik_candidates;  // per missed viewpoint, its one closest pose (the cheapest)
 };
 
-// A missed viewpoint's IK solved from one neighbour's pose.
-struct NeighborIkResult
-{
-	bool found = false;
-	bool exact = false;
-	IkSolution solution;
-};
-
 // A placement, its viewpoint order and their cost.
 struct TourSolution
 {
@@ -117,6 +109,7 @@ struct CostWeights
 {
 	double gap_penalty = 100.0;  // per m of missed gap
 	double reached_share = 0.0;  // share of the KME push for all reached viewpoints together; missed ones get the rest
+	double collision_search_distance = 0.02;  // m beyond the clearance; KME counts link pairs inside it; negative = no collision margins
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
 
@@ -125,6 +118,7 @@ struct StepSizes
 {
 	double min_step = 0.001;  // m
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
+	double room_learning_rate = -1.0;  // m, Adam step once all are reached; 0 or less = same as kme_learning_rate
 	double cpd_max_step = 0.02;  // m
 	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
@@ -310,16 +304,13 @@ private:
 	
 	// Caches valid at one object position; cleared when it moves.
 	unsigned int num_threads = 1;
-	std::mutex neighbor_ik_cache_mutex;
 	std::mutex straight_path_cache_mutex;
 	std::chrono::steady_clock::time_point start_time;
-	std::map<std::pair<size_t, Joints>, NeighborIkResult> neighbor_ik_cache;  // (viewpoint, start pose) -> result
 	std::map<std::pair<Joints, Joints>, std::pair<bool, Joints>> straight_path_cache;  // (from, to) -> (followed, end pose)
 	bool is_guessing_detours = false;  // set only while a trial move is scored
 	std::set<std::pair<Joints, Joints>> guessed_edges;  // cached without OMPL
 	std::map<std::pair<Joints, Joints>, std::vector<Joints>> edge_path_cache;  // (from, to) -> path; empty = failed
 	planning_pipeline::PlanningPipelinePtr quick_ompl_pipeline;  // made on first use
-	Eigen::Vector3d neighbor_ik_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());
 
 	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it

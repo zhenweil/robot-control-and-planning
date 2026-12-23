@@ -43,7 +43,6 @@ constexpr double joint_safe_distance = 3.0 * radians_per_degree;  // 3deg
 constexpr double stretch_safe_distance = 0.02;
 constexpr double collision_safe_distance = 0.01;  // m
 constexpr double reach_unit_distance = 0.01;  // m
-constexpr double collision_search_distance = 0.02;  // m, farther pairs weigh next to nothing
 
 Joints AddToJoints(const Joints& joints, const Eigen::VectorXd& change)
 {
@@ -418,7 +417,9 @@ bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
 		this->second_moment = Eigen::Vector3d::Zero();
 		this->num_kme_steps = 0;
 	}
-	const double learning_rate = this->settings.step_sizes.kme_learning_rate;
+	double learning_rate = this->settings.step_sizes.kme_learning_rate;
+	if (is_reconfiguration_step && this->settings.step_sizes.room_learning_rate > 0.0)
+		learning_rate = this->settings.step_sizes.room_learning_rate;
 	const double min_step = this->settings.step_sizes.min_step;
 	// Adam (Kingma and Ba, 2015), the same constants as the SGD baseline.
 	const double first_moment_decay = 0.9;
@@ -816,9 +817,12 @@ std::vector<room_margins::Margin> Optimizer::getMarginsOfPose(moveit::core::Robo
 	}
 	// Stretch room is measured from the exact-IK stretch clearance.
 	margins.push_back({stretch - this->settings.ik_settings.exact_solve_settings.exact_stretch_margin, stretch_safe_distance, joint_rate_per_object_move.transpose() * stretch_slope});
+	// A negative search distance leaves collisions out of the margins.
+	if (this->settings.cost_weights.collision_search_distance < 0.0)
+		return margins;
 	// Collision room is measured from the exact-IK rule: arm links keep exact_margin, the camera only must not touch.
 	const double arm_clearance = this->settings.ik_settings.exact_solve_settings.exact_margin;  // m
-	const double window = arm_clearance + collision_search_distance;  // m
+	const double window = arm_clearance + this->settings.cost_weights.collision_search_distance;  // m
 	state.setJointGroupPositions(this->group, joints);
 	state.update();
 	const closest_ik::ClosePairs close_pairs = closest_ik::FindClosePairs(this->scene, state, this->group, closest_ik::CloseRequest(state, this->group, window), window);
