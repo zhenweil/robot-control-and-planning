@@ -139,7 +139,7 @@ struct TourSettings
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.0;  // camera turn per step
 	joint_travel::EdgeWeights edge_weights;  // joint speed limits are filled in by the optimizer
-	double detour_guess_factor = 3.0;  // trial moves: guessed OMPL length over joint distance, 0 = off
+	double detour_guess_factor = 0.0;  // trial moves: guessed OMPL length over joint distance, 0 = off; only the CMA-ES node sets it
 	double quick_ompl_time = 0.5;  // s, the last try for an edge
 	std::vector<double> back_off_distances = {0.05, 0.1, 0.2};  // m, camera back-off tries
 	double failed_edge_cost = 100.0;  // edge cost when every path fails
