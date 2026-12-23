@@ -546,15 +546,6 @@ const TourSolution& Optimizer::getFewestReconfigurationsSolution() const
 	return this->fewest_reconfigurations_solution;
 }
 
-bool HasMoreReachedOrLowerCost(const TourSolution& candidate, const TourSolution& incumbent)
-{
-	if (candidate.order.empty() || incumbent.order.empty())
-		return !candidate.order.empty();
-	if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
-		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
-	return candidate.total_cost < incumbent.total_cost - 1e-9;
-}
-
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent)
 {
 	if (candidate.order.empty() || incumbent.order.empty())
@@ -1960,16 +1951,6 @@ double Optimizer::computeSmallestJointMargin(const std::vector<Joints>& joint_po
 			smallest_margin = std::min(smallest_margin, std::min(value - bounds.min_position_, bounds.max_position_ - value));
 		}
 	return smallest_margin;
-}
-
-const joint_travel::EdgeWeights& Optimizer::getEdgeWeights() const
-{
-	return this->settings.tour_settings.edge_weights;
-}
-
-const std::vector<int>& Optimizer::getCountedJoints() const
-{
-	return this->counted_joints;
 }
 
 std::vector<Joints> Optimizer::convertIkSolutionsToVectorOfJoints(const PlacementIkSolutions& placement_ik) const

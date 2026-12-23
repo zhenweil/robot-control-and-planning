@@ -70,9 +70,6 @@ struct TourSolution
 	std::vector<int> order;
 };
 
-// Most reached, then lowest cost.
-bool HasMoreReachedOrLowerCost(const TourSolution& candidate, const TourSolution& incumbent);
-
 // Most reached, fewest failed edges, fewest reconfigurations, then lowest cost.
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent);
 bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const TourSolution& incumbent);
@@ -176,8 +173,6 @@ public:
 	const TourSolution& getFewestReconfigurationsSolution() const;
 	// Seconds from the start of the last descent to its first all-reached spot; negative if none.
 	double getSecondsToFirstReach() const;
-	const std::vector<int>& getCountedJoints() const;
-	const joint_travel::EdgeWeights& getEdgeWeights() const;
 	double computeSmallestJointMargin(const std::vector<Joints>& joint_poses) const;
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	// IK for every viewpoint; the SGD baseline uses it too.
@@ -337,7 +332,6 @@ private:
 	double detour_seconds = 0.0;
 	double ompl_seconds = 0.0;
 	double kme_ik_seconds = 0.0;  // parts of the KME move
-	double kept_move_score_seconds = 0.0;
 	double longest_ompl_success_seconds = 0.0;
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
