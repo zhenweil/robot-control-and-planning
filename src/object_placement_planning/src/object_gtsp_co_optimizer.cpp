@@ -176,19 +176,15 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 
 // ---------------------------------------------------------------- Descent
 
-TourSolution Optimizer::runDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
-{
-	this->start_time = std::chrono::steady_clock::now();
-	return this->runReachDescent(this->clampToSearchBox(start), start_poses);
-}
-
 double Optimizer::getSecondsToFirstReach() const
 {
 	return this->seconds_to_first_reach;
 }
 
-TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std::vector<Joints>& start_poses)
+TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const std::vector<Joints>& start_poses)
 {
+	this->start_time = std::chrono::steady_clock::now();
+	const Eigen::Vector3d start = this->clampToSearchBox(requested_start);
 	TourSolution solution;
 	solution.placement_ik = this->solveIkForAllViewpoints(start, start_poses.empty() ? std::vector<Joints>(this->viewpoints.size(), this->home_pose) : start_poses, {});
 	this->object_trail.assign(1, start);
@@ -241,7 +237,7 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 			if (solution.num_reconfigurations == 0)
 				break;
 		}
-		if (!this->runKmeStep(solution, iteration))
+		if (!this->runKmeReachStep(solution, iteration))
 			break;
 		const bool reaches_more = solution.placement_ik.num_reached > best_solution.placement_ik.num_reached;
 		const bool has_smaller_gap = solution.placement_ik.num_reached == best_solution.placement_ik.num_reached && solution.placement_ik.gap_sum < best_solution.placement_ik.gap_sum;
@@ -274,7 +270,7 @@ TourSolution Optimizer::runReachDescent(const Eigen::Vector3d& start, const std:
 }
 
 // KME: one Adam step raising the margins of all viewpoints, missed ones weighing most; no reversal.
-bool Optimizer::runKmeStep(TourSolution& solution, int iteration)
+bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 {
 	const MethodSwitches& switches = this->settings.method_switches;
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
