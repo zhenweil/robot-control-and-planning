@@ -38,7 +38,6 @@
     kme_failed_edge_cost: 100.0            # edge cost when every path fails
     kme_through_object_multiple: 3.0       # extra charge on an edge whose straight camera line hits the object: this many times the distance between its two viewpoints (0 = off)
     kme_gtsp_real_cost_rounds: 2             # rounds of planning the tour edges and re-solving the GTSP with their real costs
-    num_extra_ik_starts_for_gtsp: 4       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
 
     reconfiguration_check_camera_move_per_step: 0.01   # m of camera travel per step
     reconfiguration_check_camera_turn_per_step_deg: 2.0  # deg of camera turn per step

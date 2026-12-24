@@ -139,7 +139,6 @@ struct TourSettings
 {
 	int two_opt_rounds = 5;
 	int gtsp_real_cost_rounds = 2;  // rounds of planning the tour edges and re-solving the GTSP with their real costs
-	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 10.0;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step
 	double reconfiguration_check_camera_turn_per_step_deg = 2.0;  // camera turn per step
@@ -227,6 +226,7 @@ private:
 	uint32_t getRandomIkSeed(const Eigen::Vector3d& object_position, size_t viewpoint_index) const;
 	PlacementIkSolutions wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const;
 	Joints wrapFullTurns(const Joints& pose) const;
+	std::vector<Joints> getFlippedArmPoses(const Joints& pose) const;
 
 	// Viewpoint order
 	std::vector<int> reorderTourWithGtsp(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
@@ -291,7 +291,6 @@ private:
 	Eigen::Matrix3d object_rotation = Eigen::Matrix3d::Identity();
 	ProgressDisplay progress_display;
 	std::vector<int> counted_joints;  // joints in the tour length; the camera spin is left out
-	std::vector<Joints> extra_ik_starts_for_gtsp;
 
 	// Caches valid at one object position; cleared when it moves.
 	Eigen::Vector3d straight_path_cache_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::quiet_NaN());

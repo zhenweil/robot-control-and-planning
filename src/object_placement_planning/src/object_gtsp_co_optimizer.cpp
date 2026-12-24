@@ -162,15 +162,6 @@ Optimizer::Optimizer(rclcpp::Node::SharedPtr node, moveit::core::RobotModelConst
 	}
 	this->counted_joints = joint_travel::AllJoints(static_cast<int>(this->home_pose.size()) - 1);  // the last joint only spins the camera
 	this->num_threads = std::max(1u, std::min(std::thread::hardware_concurrency(), static_cast<unsigned int>(this->viewpoints.size())));
-	random_numbers::RandomNumberGenerator extra_ik_start_rng(static_cast<uint32_t>(this->settings.ik_settings.random_ik_seed));
-	moveit::core::RobotState extra_ik_start_state(*this->state);
-	for (int start_index = 0; start_index < this->settings.tour_settings.num_extra_ik_starts_for_gtsp; ++start_index)
-	{
-		Joints extra_ik_start;
-		extra_ik_start_state.setToRandomPositions(this->group, extra_ik_start_rng);
-		extra_ik_start_state.copyJointGroupPositions(this->group, extra_ik_start);
-		this->extra_ik_starts_for_gtsp.push_back(extra_ik_start);
-	}
 }
 
 // ---------------------------------------------------------------- Descent
@@ -1093,27 +1084,27 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	std::vector<size_t> num_own_choices(num_viewpoints);
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 		num_own_choices[viewpoint_index] = ik_pose_candidates[viewpoint_index].size();
-	if (!this->extra_ik_starts_for_gtsp.empty())
+	// Each reached viewpoint's current pose, flipped at the shoulder and wrist, and the home pose start more exact IK solves.
+	this->placeObjectAt(placement_ik.object_position);
+	const double same_pose_distance = 0.1;  // rad
+	this->runInParallel(num_viewpoints, [&](moveit::core::RobotState& thread_state, size_t viewpoint_index)
 	{
-		this->placeObjectAt(placement_ik.object_position);
-		const double same_pose_distance = 0.1;  // rad
-		this->runInParallel(num_viewpoints, [&](moveit::core::RobotState& thread_state, size_t viewpoint_index)
+		if (!placement_ik.is_reached[viewpoint_index])
+			return;
+		const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
+		std::vector<Joints> ik_starts = this->getFlippedArmPoses(ik_pose_candidates[viewpoint_index].front());
+		ik_starts.push_back(this->home_pose);
+		for (const Joints& ik_start : ik_starts)
 		{
-			if (!placement_ik.is_reached[viewpoint_index])
-				return;
-			const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
-			for (const Joints& extra_ik_start : this->extra_ik_starts_for_gtsp)
-			{
-				closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, extra_ik_start, exact_solve_settings);
-				if (!result.exact)
-					continue;
-				result.q = this->wrapFullTurns(result.q);
-				const bool is_new = std::none_of(ik_pose_candidates[viewpoint_index].begin(), ik_pose_candidates[viewpoint_index].end(), [&](const Joints& ik_pose_candidate) { return joint_travel::JointDistance(ik_pose_candidate, result.q, this->counted_joints) < same_pose_distance; });
-				if (is_new)
-					ik_pose_candidates[viewpoint_index].push_back(result.q);
-			}
-		});
-	}
+			closest_ik::Result result = closest_ik::Solve(this->scene, thread_state, this->group, this->tool, target, ik_start, exact_solve_settings);
+			if (!result.exact)
+				continue;
+			result.q = this->wrapFullTurns(result.q);
+			const bool is_new = std::none_of(ik_pose_candidates[viewpoint_index].begin(), ik_pose_candidates[viewpoint_index].end(), [&](const Joints& ik_pose_candidate) { return joint_travel::JointDistance(ik_pose_candidate, result.q, this->counted_joints) < same_pose_distance; });
+			if (is_new)
+				ik_pose_candidates[viewpoint_index].push_back(result.q);
+		}
+	});
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 		for (Joints& ik_pose_candidate : ik_pose_candidates[viewpoint_index])
 			ik_pose_candidate = this->wrapFullTurns(ik_pose_candidate);
@@ -1122,7 +1113,7 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 	int num_all_choices = 0;
 	int num_distinct_choices = 0;
 	int num_distinct_from_neighbors = 0;
-	int num_distinct_from_random_starts = 0;
+	int num_distinct_from_flipped_poses = 0;
 	for (size_t viewpoint_index = 0; viewpoint_index < num_viewpoints; ++viewpoint_index)
 	{
 		if (!placement_ik.is_reached[viewpoint_index])
@@ -1141,12 +1132,12 @@ std::vector<std::vector<Joints>> Optimizer::collectIkPoseCandidatesPerViewpointF
 			if (choice_index < num_own_choices[viewpoint_index])
 				++num_distinct_from_neighbors;
 			else
-				++num_distinct_from_random_starts;
+				++num_distinct_from_flipped_poses;
 		}
 		num_distinct_choices += static_cast<int>(distinct_choices.size());
 	}
 	const double per_reached_viewpoint = 1.0 / std::max(1, num_reached_viewpoints);
-	RCLCPP_INFO(this->node->get_logger(), "GTSP IK choices per reached viewpoint: %.2f, distinct %.2f = current 1 + neighbors %.2f + random starts %.2f (%d reached)", num_all_choices * per_reached_viewpoint, num_distinct_choices * per_reached_viewpoint, num_distinct_from_neighbors * per_reached_viewpoint, num_distinct_from_random_starts * per_reached_viewpoint, num_reached_viewpoints);
+	RCLCPP_INFO(this->node->get_logger(), "GTSP IK choices per reached viewpoint: %.2f, distinct %.2f = current 1 + neighbors %.2f + flipped and home poses %.2f (%d reached)", num_all_choices * per_reached_viewpoint, num_distinct_choices * per_reached_viewpoint, num_distinct_from_neighbors * per_reached_viewpoint, num_distinct_from_flipped_poses * per_reached_viewpoint, num_reached_viewpoints);
 	return ik_pose_candidates;
 }
 
@@ -1785,6 +1776,38 @@ PlacementIkSolutions Optimizer::wrapFullTurnsOfAllPoses(const PlacementIkSolutio
 	for (IkSolution& ik_solution : wrapped_ik.ik_solutions)
 		ik_solution.joints = this->wrapFullTurns(ik_solution.joints);
 	return wrapped_ik;
+}
+
+// The other IK branches of a 6-joint pose: shoulder flip, wrist flip, and both, kept inside the joint limits.
+std::vector<Joints> Optimizer::getFlippedArmPoses(const Joints& pose) const
+{
+	if (pose.size() != 6)
+		return {};
+	Joints shoulder_flip = pose;
+	shoulder_flip[0] += M_PI;
+	shoulder_flip[1] = -shoulder_flip[1];
+	shoulder_flip[2] = -shoulder_flip[2];
+	shoulder_flip[4] = -shoulder_flip[4];
+	Joints wrist_flip = pose;
+	wrist_flip[3] += M_PI;
+	wrist_flip[4] = -wrist_flip[4];
+	wrist_flip[5] += M_PI;
+	Joints both_flip = shoulder_flip;
+	both_flip[3] += M_PI;
+	both_flip[4] = -both_flip[4];
+	both_flip[5] += M_PI;
+	std::vector<Joints> flipped_poses = {shoulder_flip, wrist_flip, both_flip};
+	for (Joints& flipped_pose : flipped_poses)
+	{
+		flipped_pose = this->wrapFullTurns(flipped_pose);
+		for (size_t joint_index = 0; joint_index < flipped_pose.size(); ++joint_index)
+		{
+			const moveit::core::VariableBounds& bounds = this->getJointBounds(joint_index);
+			if (bounds.position_bounded_)
+				flipped_pose[joint_index] = std::clamp(flipped_pose[joint_index], bounds.min_position_, bounds.max_position_);
+		}
+	}
+	return flipped_poses;
 }
 
 // Every joint is brought back into +-180 deg, unless that leaves its limits.
