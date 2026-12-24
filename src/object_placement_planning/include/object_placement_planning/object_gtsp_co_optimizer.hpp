@@ -105,7 +105,6 @@ struct MethodSwitches
 	bool use_kme = true;  // the KME move; off leaves the object where it starts
 	bool use_cpd = false;  // object moves that lower the tour cost
 	bool use_slide = true;  // pose slides along self-motion
-	bool use_cpd_before_reached = false;  // the tour step also runs while viewpoints are missed
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
 };
 

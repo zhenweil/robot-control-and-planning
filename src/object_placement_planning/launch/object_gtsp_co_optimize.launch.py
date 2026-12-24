@@ -44,7 +44,7 @@ def generate_launch_description():
             "tour_input_dir": LaunchConfiguration("tour_input_dir").perform(context),
             "output_dir": LaunchConfiguration("output_dir").perform(context),
             "random_seed": int(seed),
-            "co_time_budget_sec": float(LaunchConfiguration("time_budget_sec").perform(context)),
+            "kme_time_budget_sec": float(LaunchConfiguration("time_budget_sec").perform(context)),
             "keep_alive": use_rviz.perform(context).lower() == "true",
             "show_tour_lines": LaunchConfiguration("show_tour_lines").perform(context).lower() == "true",
             "execute_on_robot": LaunchConfiguration("execute_on_robot").perform(context).lower() == "true",

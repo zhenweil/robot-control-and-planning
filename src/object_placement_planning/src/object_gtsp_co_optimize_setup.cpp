@@ -57,45 +57,44 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	DescentLimits limits;
 	limits.search_box_lower_bound = Eigen::Vector3d(GetParameter<double>(node, "x_min", -0.6), GetParameter<double>(node, "y_min", -0.6), GetParameter<double>(node, "z_min", -0.2));
 	limits.search_box_upper_bound = Eigen::Vector3d(GetParameter<double>(node, "x_max", 0.6), GetParameter<double>(node, "y_max", 0.6), GetParameter<double>(node, "z_max", 0.2));
-	limits.refine_time_budget = GetParameter<double>(node, "co_refine_time_budget_sec", 60.0);
-	limits.time_budget = GetParameter<double>(node, "co_time_budget_sec", 300.0);
-	limits.max_iterations = GetIntParameter(node, "co_max_steps", 200);
+	limits.refine_time_budget = GetParameter<double>(node, "kme_refine_time_budget_sec", 60.0);
+	limits.time_budget = GetParameter<double>(node, "kme_time_budget_sec", 300.0);
+	limits.max_iterations = GetIntParameter(node, "kme_max_steps", 200);
 	limits.stop_at_first_reach = GetParameter<bool>(node, "stop_at_first_reach", false);
-	limits.stop_room_after_iterations = GetIntParameter(node, "co_stop_room_after_iterations", 3);
-	limits.stop_reach_after_iterations = GetIntParameter(node, "co_stop_reach_after_iterations", 0);
+	limits.stop_room_after_iterations = GetIntParameter(node, "kme_stop_room_after_iterations", 3);
+	limits.stop_reach_after_iterations = GetIntParameter(node, "kme_stop_reach_after_iterations", 0);
 	return limits;
 }
 
 MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 {
 	MethodSwitches switches;
-	switches.use_kme = GetParameter<bool>(node, "co_room", true);
-	switches.use_cpd = GetParameter<bool>(node, "co_tour_object_move", false);
-	switches.use_slide = GetParameter<bool>(node, "co_slide", true);
-	switches.use_no_reversal = GetParameter<bool>(node, "co_no_reversal", true);
-	switches.use_cpd_before_reached = GetParameter<bool>(node, "co_cpd_before_reached", false);
+	switches.use_kme = GetParameter<bool>(node, "kme_room", true);
+	switches.use_cpd = GetParameter<bool>(node, "cpd_move", false);
+	switches.use_slide = GetParameter<bool>(node, "kme_slide", true);
+	switches.use_no_reversal = GetParameter<bool>(node, "kme_no_reversal", true);
 	return switches;
 }
 
 CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
-	weights.reached_share = GetParameter<double>(node, "co_reached_share", 0.0);
-	weights.collision_search_distance = GetParameter<double>(node, "co_collision_search_distance", 0.02);
-	weights.through_object_charge = GetParameter<double>(node, "co_through_object_charge", 3.0);
+	weights.reached_share = GetParameter<double>(node, "kme_reached_share", 0.0);
+	weights.collision_search_distance = GetParameter<double>(node, "kme_collision_search_distance", 0.02);
+	weights.through_object_charge = GetParameter<double>(node, "kme_through_object_charge", 3.0);
 	return weights;
 }
 
 StepSizes ReadStepSizes(rclcpp::Node& node)
 {
 	StepSizes steps;
-	steps.kme_learning_rate = GetParameter<double>(node, "co_kme_learning_rate", 0.02);
-	steps.room_learning_rate = GetParameter<double>(node, "co_room_learning_rate", -1.0);
-	steps.cpd_step_size = GetParameter<double>(node, "co_cpd_step_size", 0.005);
-	steps.min_step = GetParameter<double>(node, "co_min_step", 0.001);
-	steps.max_line_search_tries = GetIntParameter(node, "co_max_line_search_tries", 4);
-	steps.initial_slide_scale_deg = GetParameter<double>(node, "co_initial_slide_scale_deg", 20.0);
-	steps.min_slide_gain = GetParameter<double>(node, "co_min_slide_gain", 0.05);
+	steps.kme_learning_rate = GetParameter<double>(node, "kme_learning_rate", 0.02);
+	steps.room_learning_rate = GetParameter<double>(node, "kme_room_learning_rate", -1.0);
+	steps.cpd_step_size = GetParameter<double>(node, "kme_cpd_step_size", 0.005);
+	steps.min_step = GetParameter<double>(node, "kme_min_step", 0.001);
+	steps.max_line_search_tries = GetIntParameter(node, "kme_max_line_search_tries", 4);
+	steps.initial_slide_scale_deg = GetParameter<double>(node, "kme_initial_slide_scale_deg", 20.0);
+	steps.min_slide_gain = GetParameter<double>(node, "kme_min_slide_gain", 0.05);
 	return steps;
 }
 
@@ -115,7 +114,7 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 	ik_settings.closest_solve_settings = options;
 	ik_settings.jacobian_damping = GetParameter<double>(node, "jacobian_damping", 1e-3);
 	ik_settings.random_ik_seed = GetIntParameter(node, "random_seed", 42);
-	ik_settings.exact_ik_random_attempts = GetIntParameter(node, "co_exact_ik_random_attempts", 10);
+	ik_settings.exact_ik_random_attempts = GetIntParameter(node, "kme_exact_ik_random_attempts", 10);
 	return ik_settings;
 }
 
@@ -127,14 +126,14 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 	tour_settings.edge_weights.joint_distance = 0.0;
 	tour_settings.edge_weights.max_turn = GetParameter<double>(node, "max_joint_deviation_weight", 0.0);
 	tour_settings.edge_weights.time = GetParameter<double>(node, "travel_time_weight", 0.0);
-	tour_settings.quick_ompl_time = GetParameter<double>(node, "co_quick_ompl_time", 0.5);
-	tour_settings.failed_edge_cost = GetParameter<double>(node, "co_failed_edge_cost", 100.0);
-	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "co_back_off_distances", {0.05, 0.1, 0.2});
+	tour_settings.quick_ompl_time = GetParameter<double>(node, "kme_quick_ompl_time", 0.5);
+	tour_settings.failed_edge_cost = GetParameter<double>(node, "kme_failed_edge_cost", 100.0);
+	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "kme_back_off_distances", {0.05, 0.1, 0.2});
 	tour_settings.two_opt_rounds = GetIntParameter(node, "gtsp_two_opt_rounds", 5);
 	tour_settings.reconfiguration_check_camera_move_per_step = GetParameter<double>(node, "reconfiguration_check_camera_move_per_step", 0.01);
 	tour_settings.reconfiguration_check_camera_turn_per_step_deg = GetParameter<double>(node, "reconfiguration_check_camera_turn_per_step_deg", 2.0);
 	tour_settings.path_check_max_joint_jump_deg = GetParameter<double>(node, "path_check_max_joint_jump_deg", 10.0);
-	tour_settings.gtsp_penalty_rounds = GetIntParameter(node, "co_gtsp_blocked_rounds", 2);
+	tour_settings.gtsp_penalty_rounds = GetIntParameter(node, "kme_gtsp_blocked_rounds", 2);
 	tour_settings.num_extra_ik_starts_for_gtsp = GetIntParameter(node, "num_extra_ik_starts_for_gtsp", 4);
 	return tour_settings;
 }

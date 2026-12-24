@@ -113,10 +113,10 @@ public:
 			}
 		};
 		consider(solution, optimizer, first_descent_begin);
-		// With co_restart_cmaes, restarts after the random ones start at points drawn by CMA-ES from every descent step so far.
-		const bool use_restart_cmaes = object_gtsp_co_optimize::GetParameter<bool>(*this, "co_restart_cmaes", false);
-		const int num_random_restarts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "co_restart_cmaes_random_restarts", 2));
-		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "co_restart_cmaes_initial_step", 0.05);
+		// With kme_restart_cmaes, restarts after the random ones start at points drawn by CMA-ES from every descent step so far.
+		const bool use_restart_cmaes = object_gtsp_co_optimize::GetParameter<bool>(*this, "kme_restart_cmaes", false);
+		const int num_random_restarts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "kme_restart_cmaes_random_restarts", 2));
+		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_cmaes_initial_step", 0.05);
 		std::vector<object_gtsp_co_optimize::TourSolution> scored_samples;
 		if (use_restart_cmaes)
 			scored_samples = optimizer.getScoredSamples();

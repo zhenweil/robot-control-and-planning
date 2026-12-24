@@ -1,6 +1,6 @@
 # Run settings for object_gtsp_co_optimize.launch.py params_file:=...
 # Values of the runs so far. Positions and bounds are abs (m, base frame).
-# random_seed, co_time_budget_sec and keep_alive come from the launch arguments.
+# random_seed, kme_time_budget_sec and keep_alive come from the launch arguments.
 /**:
   ros__parameters:
     # Start position and search box
@@ -37,12 +37,12 @@
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
     # Edge with no straight camera path: joint move, else back off, else OMPL
-    co_back_off_distances: [0.05, 0.1, 0.2]  # m the camera backs off along its axis, tried in order
-    co_quick_ompl_time: 0.5               # s of OMPL, the last try
-    co_failed_edge_cost: 100.0            # edge cost when every path fails
+    kme_back_off_distances: [0.05, 0.1, 0.2]  # m the camera backs off along its axis, tried in order
+    kme_quick_ompl_time: 0.5               # s of OMPL, the last try
+    kme_failed_edge_cost: 100.0            # edge cost when every path fails
     reconfiguration_deviation_threshold_m: 0.02  # m: an edge whose run path strays farther than this from the straight camera line counts as a reconfiguration (reported next to the MoveIt count)
-    co_through_object_charge: 3.0         # rad added to an edge whose straight camera line hits the object (0 = off)
-    co_gtsp_blocked_rounds: 2             # GTSP re-solves with the tour's edges at their real cost
+    kme_through_object_charge: 3.0         # rad added to an edge whose straight camera line hits the object (0 = off)
+    kme_gtsp_blocked_rounds: 2             # GTSP re-solves with the tour's edges at their real cost
     num_extra_ik_starts_for_gtsp: 0       # fixed random arm postures: each reached viewpoint's IK from them is also a GTSP candidate (0 = off)
     # Reconfiguration: an edge the arm can't follow with the camera on a straight line and an even turn (one Jacobian update per
     # step, exact IK at the end; no joint jump, joint past its (shrunk) limit or collision on the way). Otherwise the next viewpoint takes the arrival pose.
@@ -54,36 +54,35 @@
     unreachable_time_penalty_sec: 50.0    # s added to the planned time for an edge that fails to plan
 
     # Descent
-    co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
-    co_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
+    kme_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
+    kme_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
     stop_at_first_reach: false            # true: stop at the first all-reached spot, with no tour
-    co_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
-    co_restart_cmaes: false               # restart spots drawn by CMA-ES from every descent step so far, after the random restarts
-    co_restart_cmaes_random_restarts: 2   # random restarts after the first descent, before CMA-ES draws the spots
-    co_restart_cmaes_initial_step: 0.05   # m: the CMA-ES cloud size at the first drawn restart
-    co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
-    co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
-    co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
-    co_cpd_step_size: 0.005               # m: fixed step of the CPD move at the end
-    co_min_step: 0.003                    # m: a smaller step ends a start (both methods); no CPD try below this
-    co_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
+    kme_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
+    kme_restart_cmaes: false               # restart spots drawn by CMA-ES from every descent step so far, after the random restarts
+    kme_restart_cmaes_random_restarts: 2   # random restarts after the first descent, before CMA-ES draws the spots
+    kme_restart_cmaes_initial_step: 0.05   # m: the CMA-ES cloud size at the first drawn restart
+    kme_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
+    kme_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
+    kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
+    kme_cpd_step_size: 0.005               # m: fixed step of the CPD move at the end
+    kme_min_step: 0.003                    # m: a smaller step ends a start (both methods); no CPD try below this
+    kme_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
 
     # KME move: one Adam step raising the margins of all viewpoints; each has an equal vote in its group, missed ones weigh most.
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
-    co_room: true                         # the KME move; false: the object never moves
-    co_room_learning_rate: -1.0           # m: Adam step once all are reached (-1: the same as co_kme_learning_rate)
-    co_collision_search_distance: 0.02    # m: how near a collision pair counts in the margins
-    co_reached_share: 0.0                # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
+    kme_room: true                         # the KME move; false: the object never moves
+    kme_room_learning_rate: -1.0           # m: Adam step once all are reached (-1: the same as kme_learning_rate)
+    kme_collision_search_distance: 0.02    # m: how near a collision pair counts in the margins
+    kme_reached_share: 0.0                # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
 
     # Reconfigurations
 
     # Pose slides (tour length + joint room)
-    co_slide: true                        # each step also slides poses along their self-motion
-    co_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
-    co_cpd_before_reached: false          # true: the tour step also runs while viewpoints are missed
-    co_initial_slide_scale_deg: 20.0  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
-    co_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
+    kme_slide: true                        # each step also slides poses along their self-motion
+    kme_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
+    kme_initial_slide_scale_deg: 20.0  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
+    kme_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
-    co_tour_object_move: false             # false: the object moves only for reach, never for the tour
+    cpd_move: false            # CPD: one object move to shorten the tour at the end of every start; false: off
