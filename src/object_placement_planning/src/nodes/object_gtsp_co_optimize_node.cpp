@@ -22,6 +22,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
+#include "object_placement_planning/cmaes.hpp"
 #include "object_placement_planning/joint_travel.hpp"
 #include "object_placement_planning/object_gtsp_co_optimize_setup.hpp"
 #include "object_placement_planning/object_gtsp_co_optimizer.hpp"
@@ -112,6 +113,15 @@ public:
 			}
 		};
 		consider(solution, optimizer, first_descent_begin);
+		// With co_restart_cmaes, restarts after the random ones start at points drawn by CMA-ES from every descent step so far.
+		const bool use_restart_cmaes = object_gtsp_co_optimize::GetParameter<bool>(*this, "co_restart_cmaes", false);
+		const int num_random_restarts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "co_restart_cmaes_random_restarts", 2));
+		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "co_restart_cmaes_initial_step", 0.05);
+		std::vector<object_gtsp_co_optimize::TourSolution> scored_samples;
+		if (use_restart_cmaes)
+			scored_samples = optimizer.getScoredSamples();
+		std::unique_ptr<cmaes::Cmaes> restart_search;
+		Eigen::Vector3d last_told_best_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::max());
 		std::mt19937 restart_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed));
 		std::uniform_real_distribution<double> restart_x(limits.search_box_lower_bound.x(), limits.search_box_upper_bound.x());
 		std::uniform_real_distribution<double> restart_y(limits.search_box_lower_bound.y(), limits.search_box_upper_bound.y());
@@ -125,7 +135,30 @@ public:
 			const double x = restart_x(restart_rng);
 			const double y = restart_y(restart_rng);
 			const double z = restart_z(restart_rng);
-			const Eigen::Vector3d restart_spot(x, y, z);
+			Eigen::Vector3d restart_spot(x, y, z);
+			if (use_restart_cmaes && num_restarts > num_random_restarts)
+			{
+				std::sort(scored_samples.begin(), scored_samples.end(), object_gtsp_co_optimize::IsBetterSolution);
+				if (!restart_search)
+					restart_search = std::make_unique<cmaes::Cmaes>(scored_samples.front().placement_ik.object_position, restart_cmaes_step, static_cast<unsigned int>(settings.ik_settings.random_ik_seed), 0);
+				const size_t population_size = static_cast<size_t>(restart_search->getPopulationSize());
+				std::vector<Eigen::VectorXd> best_points;
+				for (const object_gtsp_co_optimize::TourSolution& sample : scored_samples)
+				{
+					const Eigen::Vector3d sample_position = sample.placement_ik.object_position;
+					const bool is_new = std::none_of(best_points.begin(), best_points.end(), [&](const Eigen::VectorXd& point) { return (point - sample_position).norm() < 1e-6; });
+					if (is_new && best_points.size() < population_size)
+						best_points.push_back(sample_position);
+				}
+				// Told again only when the best step changed, so the cloud does not shrink on repeats.
+				if (best_points.size() >= population_size / 2 && (best_points.front() - last_told_best_position).norm() > 1e-6)
+				{
+					restart_search->tellRankedGeneration(best_points);
+					last_told_best_position = best_points.front();
+				}
+				restart_spot = restart_search->askGeneration().front();
+				RCLCPP_INFO(this->get_logger(), "restart %d from the CMA-ES cloud: %zu scored steps, mean abs (%.4f, %.4f, %.4f), cloud size %.4f m", num_restarts, scored_samples.size(), restart_search->getMean()(0), restart_search->getMean()(1), restart_search->getMean()(2), restart_search->getStepSize());
+			}
 			object_gtsp_co_optimize::Settings restart_settings = settings;
 			restart_settings.descent_limits.time_budget = time_left;
 			object_gtsp_co_optimize::Optimizer restart_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, restart_settings, progress_display);
@@ -133,6 +166,8 @@ public:
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
 			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
 			consider(restarted, restart_optimizer, descent_begin);
+			if (use_restart_cmaes)
+				scored_samples.insert(scored_samples.end(), restart_optimizer.getScoredSamples().begin(), restart_optimizer.getScoredSamples().end());
 			// The best reach so far: most reached, then smallest gap.
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
 			const bool has_smaller_gap = restarted.placement_ik.num_reached == solution.placement_ik.num_reached && restarted.placement_ik.gap_sum < solution.placement_ik.gap_sum;

@@ -123,7 +123,8 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 {
 	TourSettings tour_settings;
 	tour_settings.edge_weights.tool_distance = GetParameter<double>(node, "tool_distance_weight", 1.0);
-	tour_settings.edge_weights.joint_distance = GetParameter<double>(node, "joint_distance_weight", 0.01);
+	// No joint distance in the edge cost: the tour cost is the tool distance.
+	tour_settings.edge_weights.joint_distance = 0.0;
 	tour_settings.edge_weights.max_turn = GetParameter<double>(node, "max_joint_deviation_weight", 0.0);
 	tour_settings.edge_weights.time = GetParameter<double>(node, "travel_time_weight", 0.0);
 	tour_settings.quick_ompl_time = GetParameter<double>(node, "co_quick_ompl_time", 0.5);

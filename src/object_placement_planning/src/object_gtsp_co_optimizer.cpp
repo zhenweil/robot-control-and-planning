@@ -344,6 +344,13 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 	this->kme_ik_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - ik_start).count();
 	RCLCPP_INFO(this->node->get_logger(), "iteration %d KME: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu vs %d  gap sum %.4f m vs %.4f", iteration, object_move.norm(), all_viewpoint_ik_after_move.object_position.x(), all_viewpoint_ik_after_move.object_position.y(), all_viewpoint_ik_after_move.object_position.z(), all_viewpoint_ik_after_move.num_reached, this->viewpoints.size(), solution.placement_ik.num_reached, all_viewpoint_ik_after_move.gap_sum, solution.placement_ik.gap_sum);
 	solution.placement_ik = all_viewpoint_ik_after_move;
+	// With all reached, the tour solved next is the sample.
+	if (!this->isAllReached(all_viewpoint_ik_after_move))
+	{
+		TourSolution missed_sample;
+		missed_sample.placement_ik = all_viewpoint_ik_after_move;
+		this->recordScoredSample(missed_sample);
+	}
 	this->recordObjectMove(solution, object_move.normalized());
 	return true;
 }
@@ -469,7 +476,11 @@ TourSolution Optimizer::runGtspAndScore(const PlacementIkSolutions& placement_ik
 	reordered.order = this->reorderTourWithGtsp(reordered.placement_ik, reordered.order);
 	const TourSolution solution_in_gtsp_order = this->refinePosesAndScore(reordered);
 	if (HasFewerReconfigurationsOrShorterTour(solution_in_gtsp_order, solution_in_given_order))
+	{
+		this->recordScoredSample(solution_in_gtsp_order);
 		return solution_in_gtsp_order;
+	}
+	this->recordScoredSample(solution_in_given_order);
 	return solution_in_given_order;
 }
 
@@ -514,6 +525,19 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 const TourSolution& Optimizer::getFewestReconfigurationsSolution() const
 {
 	return this->fewest_reconfigurations_solution;
+}
+
+const std::vector<TourSolution>& Optimizer::getScoredSamples() const
+{
+	return this->scored_samples;
+}
+
+// The edge paths are dropped: the samples only need the object position and the ranking.
+void Optimizer::recordScoredSample(const TourSolution& solution)
+{
+	TourSolution sample = solution;
+	sample.edge_paths.clear();
+	this->scored_samples.push_back(sample);
 }
 
 Eigen::Vector3d ComputeKmeGradient(const std::vector<Margin>& margins)

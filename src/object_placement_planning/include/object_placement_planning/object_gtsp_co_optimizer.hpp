@@ -188,6 +188,7 @@ public:
 	
 	double getSecondsToFirstReach() const;
 	const TourSolution& getFewestReconfigurationsSolution() const;
+	const std::vector<TourSolution>& getScoredSamples() const;
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 
 	// Logging and display, called by the node
@@ -221,6 +222,7 @@ private:
 	// Tour scoring at a fixed object position
 	TourSolution refinePosesAndScore(const TourSolution& solution);
 	TourSolution runGtspAndScore(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	void recordScoredSample(const TourSolution& solution);
 
 	// IK
 	std::vector<closest_ik::Result> solveClosestIkFromStarts(moveit::core::RobotState& state, const Eigen::Isometry3d& target, const std::vector<Joints>& starts);
@@ -316,6 +318,7 @@ private:
 	unsigned int num_threads = 1;
 	std::chrono::steady_clock::time_point start_time;
 	TourSolution fewest_reconfigurations_solution;  // kept aside; the search never uses it
+	std::vector<TourSolution> scored_samples;  // every KME step with misses and every scored tour, for the next restart spot
 	std::vector<Eigen::Vector3d> object_trail;  // object positions so far
 	Eigen::Vector3d last_kept_move_direction = Eigen::Vector3d::Zero();  // unit; zero before the first kept move of a descent
 	// Adam state of the KME move, reset each descent.

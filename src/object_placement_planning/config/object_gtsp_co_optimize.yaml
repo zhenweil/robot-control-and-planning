@@ -26,8 +26,7 @@
     closest_ik_joint_room_weight: 0.0001  # per joint: x s^2/(1-s^2), s = share of the half range from the middle
     jacobian_damping: 0.001               # damped pseudo-inverse in how poses follow the object
 
-    # Tour cost: tour length, the joint distance of straight moves (camera spin aside)
-    joint_distance_weight: 1.0            # GTSP edge cost per rad of joint distance
+    # Tour cost: the tool distance only
     max_joint_deviation_weight: 0.0       # GTSP edge cost per rad of the largest joint turn
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
@@ -52,6 +51,9 @@
     co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
     co_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
     co_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
+    co_restart_cmaes: false               # restart spots drawn by CMA-ES from every descent step so far, after the random restarts
+    co_restart_cmaes_random_restarts: 2   # random restarts after the first descent, before CMA-ES draws the spots
+    co_restart_cmaes_initial_step: 0.05   # m: the CMA-ES cloud size at the first drawn restart
     co_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
     co_max_line_search_tries: 3           # tries per sub-step (step halves on a failed try)
     co_kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
