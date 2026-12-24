@@ -1345,11 +1345,11 @@ void Optimizer::logDetourCauses(const TourSolution& solution)
 		for (const Joints& from_choice : from_choices)
 			for (const Joints& to_choice : to_choices)
 			{
-				if (!this->isStraightJointMoveCollisionFree(check_state, from_choice, to_choice))
+				if (!this->findJointMoveCollision(check_state, from_choice, to_choice).empty())
 					continue;
 				++num_free;
-				const bool keeps_edge_before = tour_position < 2 || this->isStraightJointMoveCollisionFree(check_state, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 2])].joints, from_choice);
-				const bool keeps_edge_after = tour_position + 1 >= order.size() || this->isStraightJointMoveCollisionFree(check_state, to_choice, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position + 1])].joints);
+				const bool keeps_edge_before = tour_position < 2 || this->findJointMoveCollision(check_state, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 2])].joints, from_choice).empty();
+				const bool keeps_edge_after = tour_position + 1 >= order.size() || this->findJointMoveCollision(check_state, to_choice, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position + 1])].joints).empty();
 				if (keeps_edge_before && keeps_edge_after)
 					++num_keeping_neighbor_edges;
 			}
@@ -1633,7 +1633,7 @@ std::string Optimizer::describeCollision(moveit::core::RobotState& state, const 
 }
 
 // Each joint goes directly to its goal; empty on a collision.
-std::vector<Joints> Optimizer::traceStraightJointPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
+std::vector<Joints> Optimizer::getJointMovePath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
 	const int num_steps = std::max(1, static_cast<int>(std::ceil(GetLargestJointChange(from_pose, to_pose) / (joint_path_check_step_deg * radians_per_degree))));
 	std::vector<Joints> path = {from_pose};
@@ -1650,28 +1650,8 @@ std::vector<Joints> Optimizer::traceStraightJointPath(moveit::core::RobotState& 
 	return path;
 }
 
-// Camera backs off along its axis, joint move, then comes straight in.
-std::vector<Joints> Optimizer::traceBackOffPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double back_off_distance) const
-{
-	const Eigen::Translation3d back_off(0.0, 0.0, -back_off_distance);
-	const auto [leave_break_reason, leave_path] = this->traceCameraPath(state, from_pose, this->getCameraPose(state, from_pose) * back_off);
-	if (!leave_break_reason.empty())
-		return {};
-	// Traced outward from the goal, so reversed it ends exactly there.
-	const auto [approach_break_reason, approach_path] = this->traceCameraPath(state, to_pose, this->getCameraPose(state, to_pose) * back_off);
-	if (!approach_break_reason.empty())
-		return {};
-	const std::vector<Joints> middle_path = this->traceStraightJointPath(state, leave_path.back(), approach_path.back());
-	if (middle_path.empty())
-		return {};
-	std::vector<Joints> path = leave_path;
-	path.insert(path.end(), middle_path.begin() + 1, middle_path.end());
-	path.insert(path.end(), approach_path.rbegin() + 1, approach_path.rend());
-	return path;
-}
-
 // Skips ahead to the farthest waypoint a straight joint move reaches.
-std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const
+std::vector<Joints> Optimizer::shortenPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const
 {
 	if (path.size() < 3)
 		return path;
@@ -1683,7 +1663,7 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 		std::vector<Joints> segment;
 		for (; to_index > from_index + 1; --to_index)
 		{
-			segment = this->traceStraightJointPath(state, path[from_index], path[to_index]);
+			segment = this->getJointMovePath(state, path[from_index], path[to_index]);
 			if (!segment.empty())
 				break;
 		}
@@ -1696,27 +1676,37 @@ std::vector<Joints> Optimizer::shortcutPath(moveit::core::RobotState& state, con
 	return short_path;
 }
 
-// No straight camera path: back off, else OMPL.
-std::vector<Joints> Optimizer::traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
+// No straight camera path: the camera backs off, a joint move, then comes straight in.
+std::vector<Joints> Optimizer::getBackOffDetour(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
 	// The detour takes the shorter way round every joint that can turn a full turn.
 	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
 	size_t back_off_index = 0;
 	for (double back_off_distance : this->settings.tour_settings.back_off_distances)
 	{
-		const std::vector<Joints> back_off_path = this->traceBackOffPath(state, from_pose, nearest_to_pose, back_off_distance);
-		if (!back_off_path.empty())
+		const Eigen::Translation3d back_off(0.0, 0.0, -back_off_distance);
+		const auto [leave_break_reason, leave_path] = this->traceCameraPath(state, from_pose, this->getCameraPose(state, from_pose) * back_off);
+		// Traced outward from the goal, so reversed it ends exactly there.
+		const auto [approach_break_reason, approach_path] = this->traceCameraPath(state, nearest_to_pose, this->getCameraPose(state, nearest_to_pose) * back_off);
+		if (leave_break_reason.empty() && approach_break_reason.empty())
 		{
-			++this->num_back_off_detours_by_distance[std::min(back_off_index, this->num_back_off_detours_by_distance.size() - 1)];
-			return back_off_path;
+			const std::vector<Joints> middle_path = this->getJointMovePath(state, leave_path.back(), approach_path.back());
+			if (!middle_path.empty())
+			{
+				std::vector<Joints> path = leave_path;
+				path.insert(path.end(), middle_path.begin() + 1, middle_path.end());
+				path.insert(path.end(), approach_path.rbegin() + 1, approach_path.rend());
+				++this->num_back_off_detours_by_distance[std::min(back_off_index, this->num_back_off_detours_by_distance.size() - 1)];
+				return path;
+			}
 		}
 		++back_off_index;
 	}
 	return {};
 }
 
-// For an edge with no local detour: a guess on trial moves, else quick OMPL.
-std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joints& to_pose)
+// For an edge with no back-off detour: a guess on trial moves, else quick OMPL, shortened.
+std::vector<Joints> Optimizer::planOmplDetour(const Joints& from_pose, const Joints& to_pose)
 {
 	// Trial move: skip OMPL, the cost is guessed from the joint distance.
 	if (this->is_guessing_detours)
@@ -1724,8 +1714,43 @@ std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joi
 		this->guessed_edges.insert({from_pose, to_pose});
 		return {from_pose, to_pose};
 	}
+	// One short OMPL attempt; empty if it fails.
+	const auto plan_ompl_path = [&]() -> std::vector<Joints>
+	{
+		if (!this->quick_ompl_pipeline)
+		{
+			for (const char* logger_name : {"moveit.ompl_planning", "moveit.ros_planning", "moveit_ros"})
+				if (rcutils_logging_set_logger_level(logger_name, RCUTILS_LOG_SEVERITY_ERROR) != RCUTILS_RET_OK)
+					RCLCPP_WARN(this->node->get_logger(), "Failed to quiet %s logger", logger_name);
+			this->quick_ompl_pipeline = std::make_shared<planning_pipeline::PlanningPipeline>(this->model, this->node, "ompl");
+			this->quick_ompl_pipeline->displayComputedMotionPlans(false);
+			this->quick_ompl_pipeline->checkSolutionPaths(false);
+		}
+		const planning_scene::PlanningSceneConstPtr current_scene = this->scene->getPlanningScene();
+		moveit::core::RobotState start_state(*this->state);
+		start_state.setJointGroupPositions(this->group, from_pose);
+		start_state.update();
+		moveit::core::RobotState goal_state(*this->state);
+		goal_state.setJointGroupPositions(this->group, to_pose);
+		goal_state.update();
+		if (!current_scene->isStateValid(start_state, this->group->getName()) || !current_scene->isStateValid(goal_state, this->group->getName()))
+			return {};
+		planning_interface::MotionPlanRequest request;
+		request.group_name = this->group->getName();
+		request.allowed_planning_time = this->settings.tour_settings.quick_ompl_time;
+		request.num_planning_attempts = 1;
+		moveit::core::robotStateToRobotStateMsg(start_state, request.start_state);
+		request.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, this->group));
+		planning_interface::MotionPlanResponse response;
+		if (!this->quick_ompl_pipeline->generatePlan(current_scene, request, response) || !response.trajectory_)
+			return {};
+		std::vector<Joints> path(response.trajectory_->getWayPointCount());
+		for (size_t waypoint_index = 0; waypoint_index < path.size(); ++waypoint_index)
+			response.trajectory_->getWayPoint(waypoint_index).copyJointGroupPositions(this->group, path[waypoint_index]);
+		return path;
+	};
 	const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
-	const std::vector<Joints> ompl_path = this->planQuickOmplPath(from_pose, to_pose);
+	const std::vector<Joints> ompl_path = plan_ompl_path();
 	const double ompl_try_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
 	this->ompl_seconds += ompl_try_seconds;
 	++this->num_ompl_tries;
@@ -1734,43 +1759,7 @@ std::vector<Joints> Optimizer::planDetourPath(const Joints& from_pose, const Joi
 	else
 		this->longest_ompl_success_seconds = std::max(this->longest_ompl_success_seconds, ompl_try_seconds);
 	moveit::core::RobotState path_state(*this->state);
-	return this->shortcutPath(path_state, ompl_path);
-}
-
-// One short OMPL attempt; empty if it fails.
-std::vector<Joints> Optimizer::planQuickOmplPath(const Joints& from_pose, const Joints& to_pose)
-{
-	if (!this->quick_ompl_pipeline)
-	{
-		for (const char* logger_name : {"moveit.ompl_planning", "moveit.ros_planning", "moveit_ros"})
-			if (rcutils_logging_set_logger_level(logger_name, RCUTILS_LOG_SEVERITY_ERROR) != RCUTILS_RET_OK)
-				RCLCPP_WARN(this->node->get_logger(), "Failed to quiet %s logger", logger_name);
-		this->quick_ompl_pipeline = std::make_shared<planning_pipeline::PlanningPipeline>(this->model, this->node, "ompl");
-		this->quick_ompl_pipeline->displayComputedMotionPlans(false);
-		this->quick_ompl_pipeline->checkSolutionPaths(false);
-	}
-	const planning_scene::PlanningSceneConstPtr current_scene = this->scene->getPlanningScene();
-	moveit::core::RobotState start_state(*this->state);
-	start_state.setJointGroupPositions(this->group, from_pose);
-	start_state.update();
-	moveit::core::RobotState goal_state(*this->state);
-	goal_state.setJointGroupPositions(this->group, to_pose);
-	goal_state.update();
-	if (!current_scene->isStateValid(start_state, this->group->getName()) || !current_scene->isStateValid(goal_state, this->group->getName()))
-		return {};
-	planning_interface::MotionPlanRequest request;
-	request.group_name = this->group->getName();
-	request.allowed_planning_time = this->settings.tour_settings.quick_ompl_time;
-	request.num_planning_attempts = 1;
-	moveit::core::robotStateToRobotStateMsg(start_state, request.start_state);
-	request.goal_constraints.push_back(kinematic_constraints::constructGoalConstraints(goal_state, this->group));
-	planning_interface::MotionPlanResponse response;
-	if (!this->quick_ompl_pipeline->generatePlan(current_scene, request, response) || !response.trajectory_)
-		return {};
-	std::vector<Joints> path(response.trajectory_->getWayPointCount());
-	for (size_t waypoint_index = 0; waypoint_index < path.size(); ++waypoint_index)
-		response.trajectory_->getWayPoint(waypoint_index).copyJointGroupPositions(this->group, path[waypoint_index]);
-	return path;
+	return this->shortenPath(path_state, ompl_path);
 }
 
 // The edge cost's terms, summed along the path; the failed cost if empty.
@@ -1846,7 +1835,7 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 	std::vector<std::vector<Joints>> local_paths(uncached_keys.size());
 	this->runInParallel(uncached_keys.size(), [&](moveit::core::RobotState& thread_state, size_t key_index)
 	{
-		local_paths[key_index] = this->traceDetourWithoutPlanner(thread_state, uncached_keys[key_index].first, uncached_keys[key_index].second);
+		local_paths[key_index] = this->getBackOffDetour(thread_state, uncached_keys[key_index].first, uncached_keys[key_index].second);
 	});
 	for (size_t key_index = 0; key_index < uncached_keys.size(); ++key_index)
 		if (!local_paths[key_index].empty())
@@ -1860,7 +1849,7 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 		if (cached == this->edge_path_cache.end())
 		{
 			const std::chrono::steady_clock::time_point timer_start = std::chrono::steady_clock::now();
-			cached = this->edge_path_cache.emplace(cache_key, this->planDetourPath(cache_key.first, cache_key.second)).first;
+			cached = this->edge_path_cache.emplace(cache_key, this->planOmplDetour(cache_key.first, cache_key.second)).first;
 			this->detour_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timer_start).count();
 		}
 		edge_paths.push_back(cached->second);
@@ -1883,7 +1872,7 @@ std::vector<size_t> Optimizer::getBlockedEdges(const PlacementIkSolutions& place
 			return;
 		const Joints& from_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints;
 		const Joints& to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints;
-		is_blocked[tour_position] = this->isStraightJointMoveCollisionFree(thread_state, from_pose, to_pose) ? 0 : 1;
+		is_blocked[tour_position] = this->findJointMoveCollision(thread_state, from_pose, to_pose).empty() ? 0 : 1;
 	});
 	std::vector<size_t> blocked_edges;
 	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
@@ -1893,7 +1882,7 @@ std::vector<size_t> Optimizer::getBlockedEdges(const PlacementIkSolutions& place
 }
 
 // The first pose on the straight joint move that collides; empty if the move is free.
-Joints Optimizer::findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
+Joints Optimizer::findJointMoveCollision(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
 {
 	// The move takes the shorter way round every joint that can turn a full turn.
 	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
@@ -1910,11 +1899,6 @@ Joints Optimizer::findFirstCollidingPoseOnJointMove(moveit::core::RobotState& st
 			return interpolated_pose;
 	}
 	return Joints();
-}
-
-bool Optimizer::isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
-{
-	return this->findFirstCollidingPoseOnJointMove(state, from_pose, to_pose).empty();
 }
 
 PlacementIkSolutions Optimizer::wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const

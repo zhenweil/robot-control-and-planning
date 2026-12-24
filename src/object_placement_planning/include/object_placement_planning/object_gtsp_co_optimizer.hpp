@@ -255,14 +255,11 @@ private:
 	bool isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
 
 	// Joint-space paths and detours
-	std::vector<Joints> traceStraightJointPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	std::vector<Joints> traceBackOffPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, double back_off_distance) const;
-	std::vector<Joints> shortcutPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
-	std::vector<Joints> traceDetourWithoutPlanner(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	std::vector<Joints> planDetourPath(const Joints& from_pose, const Joints& to_pose);
-	std::vector<Joints> planQuickOmplPath(const Joints& from_pose, const Joints& to_pose);
-	bool isStraightJointMoveCollisionFree(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	Joints findFirstCollidingPoseOnJointMove(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::vector<Joints> getJointMovePath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::vector<Joints> shortenPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
+	std::vector<Joints> getBackOffDetour(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
+	std::vector<Joints> planOmplDetour(const Joints& from_pose, const Joints& to_pose);
+	Joints findJointMoveCollision(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 
 	// Small helpers
 	void placeObjectAt(const Eigen::Vector3d& object_position);
@@ -342,14 +339,14 @@ private:
 	int num_ompl_tries = 0;
 	int num_ompl_failures = 0;
 	mutable std::array<std::atomic<int>, 4> num_back_off_detours_by_distance{};
-	std::atomic<int> num_solved_by_start_pose{0};
-	std::atomic<int> num_solved_by_fallback_pose{0};
-	std::atomic<int> num_solved_by_random_start{0};
-	std::atomic<int> num_solved_by_closest_ik{0};
 	std::atomic<int> num_left_unsolved{0};
-	std::atomic<int> num_closest_solves{0};
 	std::atomic<int> num_closest_steps{0};
+	std::atomic<int> num_closest_solves{0};
+	std::atomic<int> num_solved_by_start_pose{0};
+	std::atomic<int> num_solved_by_closest_ik{0};
 	std::atomic<int> num_capped_closest_solves{0};  // used every allowed step
+	std::atomic<int> num_solved_by_random_start{0};
+	std::atomic<int> num_solved_by_fallback_pose{0};
 };
 
 }  // namespace object_gtsp_co_optimize
