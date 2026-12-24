@@ -147,7 +147,6 @@ private:
 		this->learning_rate = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_learning_rate", 0.02);	// m
 		this->first_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta1", 0.9);
 		this->second_moment_decay = object_gtsp_co_optimize::GetParameter<double>(*this, "sgd_beta2", 0.999);
-		this->deviation_threshold = object_gtsp_co_optimize::GetParameter<double>(*this, "reconfiguration_deviation_threshold_m", 0.02);	// m off the straight line that counts as a reconfiguration
 		// The same search box, seed and closest IK as object_gtsp_co_optimize, so the comparison is between the methods only.
 		this->settings = object_gtsp_co_optimize::ReadSettings(*this);
 	}
@@ -361,15 +360,8 @@ private:
 		out["camera_travel_m"] = all_reached ? camera_travel : -1.0;
 		out["refined_reconfigurations"] = num_reconfigurations;
 
-		// A reconfiguration by camera deviation: an edge whose run path strays farther than the threshold from the straight line.
-		int num_deviation_reconfigurations = -1;
 		if (!edge_details.empty())
-		{
-			num_deviation_reconfigurations = static_cast<int>(std::count_if(edge_details.begin(), edge_details.end(), [&](const std::array<double, 4>& edge) { return edge[1] > this->deviation_threshold; }));
-			RCLCPP_INFO(this->get_logger(), "Reconfigurations by camera deviation (more than %.0f cm off the straight line on the run path): %d", this->deviation_threshold * 100.0, num_deviation_reconfigurations);
 			LogCameraDeviation(this->get_logger(), edge_details);
-		}
-		out["deviation_reconfigurations"] = num_deviation_reconfigurations;
 		for (const std::array<double, 4>& edge : edge_details)
 		{
 			out["edge_planned_length_m"].append(edge[0]);
@@ -405,7 +397,6 @@ private:
 	double learning_rate = 0.0;  // m
 	double first_moment_decay = 0.0;
 	double second_moment_decay = 0.0;
-	double deviation_threshold = 0.0;  // m
 	int random_seed = 0;
 
 	// Problem.

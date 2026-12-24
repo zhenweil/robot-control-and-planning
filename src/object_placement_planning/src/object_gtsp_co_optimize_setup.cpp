@@ -117,11 +117,11 @@ IkSettings ReadIkSettings(rclcpp::Node& node)
 TourSettings ReadTourSettings(rclcpp::Node& node)
 {
 	TourSettings tour_settings;
-	tour_settings.edge_weights.tool_distance = GetParameter<double>(node, "tool_distance_weight", 1.0);
-	// No joint distance in the edge cost: the tour cost is the tool distance.
+	// The tour cost is the tool distance only.
+	tour_settings.edge_weights.tool_distance = 1.0;
 	tour_settings.edge_weights.joint_distance = 0.0;
-	tour_settings.edge_weights.max_turn = GetParameter<double>(node, "max_joint_deviation_weight", 0.0);
-	tour_settings.edge_weights.time = GetParameter<double>(node, "travel_time_weight", 0.0);
+	tour_settings.edge_weights.max_turn = 0.0;
+	tour_settings.edge_weights.time = 0.0;
 	tour_settings.quick_ompl_time = GetParameter<double>(node, "kme_quick_ompl_time", 0.5);
 	tour_settings.failed_edge_cost = GetParameter<double>(node, "kme_failed_edge_cost", 100.0);
 	tour_settings.back_off_distances = GetParameter<std::vector<double>>(node, "kme_back_off_distances", {0.05, 0.1, 0.2});

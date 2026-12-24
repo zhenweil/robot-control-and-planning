@@ -220,14 +220,6 @@ public:
 		const double smallest_margin = optimizer.computeSmallestJointMargin(tour_poses);
 		const double seconds = get_elapsed_seconds();
 		// How far the camera strays from the straight line between consecutive viewpoints on the path that is run, measured on the planned edges.
-		// A reconfiguration by camera deviation: an edge whose run path strays farther than this from the straight line between its viewpoints.
-		const double deviation_threshold = this->getParameter<double>("reconfiguration_deviation_threshold_m", 0.02);
-		int num_deviation_reconfigurations = -1;
-		if (!edge_details.empty())
-		{
-			num_deviation_reconfigurations = static_cast<int>(std::count_if(edge_details.begin(), edge_details.end(), [&](const std::array<double, 4>& edge) { return edge[1] > deviation_threshold; }));
-			RCLCPP_INFO(this->get_logger(), "Reconfigurations by camera deviation (more than %.0f cm off the straight line on the run path): %d", deviation_threshold * 100.0, num_deviation_reconfigurations);
-		}
 		if (!edge_details.empty())
 		{
 			double largest_position_deviation = 0.0, total_position_deviation = 0.0, largest_orientation_deviation = 0.0, total_orientation_deviation = 0.0;
@@ -271,7 +263,6 @@ public:
 		result_json["straight_tour_cost_m"] = solution.tour_length;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
-		result_json["deviation_reconfigurations"] = num_deviation_reconfigurations;
 		result_json["smallest_joint_margin_deg"] = smallest_margin * degrees_per_radian;
 		result_json["search_seconds"] = search_seconds;
 		result_json["seconds"] = seconds;
