@@ -205,16 +205,13 @@ public:
 		// Measured on the paths the search scored; a failed edge counts the failed cost.
 		std::vector<std::array<double, 4>> edge_details;
 		double planned_length = 0.0;  // m
-		double planned_time = 0.0;  // s, for reference
 		if (all_reached)
 		{
 			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl);
-			const std::vector<double> edge_times = TimeTourEdgePaths(this->model, this->group_name, solution.edge_paths);
 			for (size_t edge_index = 0; edge_index < edge_details.size(); ++edge_index)
 			{
 				const bool is_failed = edge_details[edge_index][0] < 0.0;
 				planned_length += is_failed ? settings.tour_settings.failed_edge_cost : edge_details[edge_index][0];
-				planned_time += edge_times[edge_index] < 0.0 ? this->unreachable_time_penalty : edge_times[edge_index];
 			}
 		}
 		const double smallest_margin = optimizer.computeSmallestJointMargin(tour_poses);
@@ -238,7 +235,7 @@ public:
 			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges without a straight camera path; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * degrees_per_radian, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * degrees_per_radian : 0.0);
 		}
 		if (all_reached)
-			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.3f m (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit; planned time %.2f s for reference (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, planned_time, seconds);
+			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.3f m (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, seconds);
 		if (all_reached)
 		{
 			optimizer.logReconfigurationCauses(solution);
@@ -259,7 +256,6 @@ public:
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", solution.edge_paths))
 			camera_travel += std::max(edge_length, 0.0);
 		result_json["camera_travel_m"] = all_reached ? camera_travel : -1.0;
-		result_json["planned_time"] = all_reached ? planned_time : -1.0;  // s
 		result_json["straight_tour_cost_m"] = solution.tour_length;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
@@ -396,7 +392,6 @@ private:
 		this->nominal_position = ToVector3(this->getParameter<std::vector<double>>("object_translation_world", {0.5, 0.0, 0.15}), Eigen::Vector3d(0.5, 0.0, 0.15));
 		this->object_rotation = RotationFromRpyDeg(this->getParameter<std::vector<double>>("object_rotation_rpy_deg", {0.0, 0.0, 0.0}));
 		this->start_position = Eigen::Vector3d(this->getParameter<double>("initial_x", 0.5), this->getParameter<double>("initial_y", 0.0), this->getParameter<double>("initial_z", 0.15));
-		this->unreachable_time_penalty = this->getParameter<double>("unreachable_time_penalty_sec", 50.0);
 		this->keep_alive = this->getParameter<bool>("keep_alive", false);  // keep republishing markers for RViz
 		this->execute_on_robot = this->getParameter<bool>("execute_on_robot", false);  // needs move_group running
 		this->execution_planning_time = this->getParameter<double>("execution_planning_time", 5.0);
@@ -470,7 +465,6 @@ private:
 	Eigen::Vector3d nominal_position = Eigen::Vector3d::Zero();  // abs; the viewpoint files assume the object here
 	Eigen::Matrix3d object_rotation = Eigen::Matrix3d::Identity();
 	Eigen::Vector3d start_position = Eigen::Vector3d::Zero();  // abs
-	double unreachable_time_penalty = 50.0;  // s per failed edge
 	bool keep_alive = false;
 	bool execute_on_robot = false;
 	double execution_planning_time = 5.0;

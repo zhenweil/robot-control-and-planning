@@ -57,7 +57,6 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 	DescentLimits limits;
 	limits.search_box_lower_bound = Eigen::Vector3d(GetParameter<double>(node, "x_min", -0.6), GetParameter<double>(node, "y_min", -0.6), GetParameter<double>(node, "z_min", -0.2));
 	limits.search_box_upper_bound = Eigen::Vector3d(GetParameter<double>(node, "x_max", 0.6), GetParameter<double>(node, "y_max", 0.6), GetParameter<double>(node, "z_max", 0.2));
-	limits.refine_time_budget = GetParameter<double>(node, "kme_refine_time_budget_sec", 60.0);
 	limits.time_budget = GetParameter<double>(node, "kme_time_budget_sec", 300.0);
 	limits.max_iterations = GetIntParameter(node, "kme_max_steps", 200);
 	limits.stop_at_first_reach = GetParameter<bool>(node, "stop_at_first_reach", false);
@@ -79,7 +78,7 @@ CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
 	weights.collision_search_distance = GetParameter<double>(node, "kme_collision_search_distance", 0.02);
-	weights.through_object_charge = GetParameter<double>(node, "kme_through_object_charge", 3.0);
+	weights.through_object_multiple = GetParameter<double>(node, "kme_through_object_multiple", 3.0);
 	return weights;
 }
 
@@ -89,7 +88,7 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	steps.kme_learning_rate = GetParameter<double>(node, "kme_learning_rate", 0.02);
 	steps.cpd_step_size = GetParameter<double>(node, "kme_cpd_step_size", 0.005);
 	steps.min_step = GetParameter<double>(node, "kme_min_step", 0.001);
-	steps.max_line_search_tries = GetIntParameter(node, "kme_max_line_search_tries", 4);
+	steps.max_pose_slide_tries = GetIntParameter(node, "kme_max_pose_slide_tries", 3);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "kme_initial_slide_scale_deg", 20.0);
 	return steps;
 }

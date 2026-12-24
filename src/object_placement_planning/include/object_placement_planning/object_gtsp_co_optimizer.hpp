@@ -93,7 +93,7 @@ struct DescentLimits
 	Eigen::Vector3d search_box_upper_bound = Eigen::Vector3d::Zero();  // abs, m
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
-	double refine_time_budget = 60.0;  // s, for the tour refinement after all are reached
+	double refine_time_budget = std::numeric_limits<double>::max();  // s, cap on the pose slides; only CMA-ES sets it
 	bool stop_at_first_reach = false;  // stop at the first spot that reaches all viewpoints, with no tour
 	int stop_room_after_iterations = 3;  // all reached: stop if no better tour over this many iterations
 	int stop_reach_after_iterations = 10;  // with misses: stop if none newly reached over this many iterations (0 = off)
@@ -111,7 +111,7 @@ struct MethodSwitches
 struct CostWeights
 {
 	double collision_search_distance = 0.02;  // m beyond the clearance; KME counts link pairs inside it; negative = no collision margins
-	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
+	double through_object_multiple = 3.0;  // an edge whose straight line hits the object is charged this many times its viewpoint distance, on top
 };
 
 // Object step and pose slide sizes.
@@ -120,7 +120,7 @@ struct StepSizes
 	double min_step = 0.001;  // m
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
 	double cpd_step_size = 0.005;  // m, fixed step of the end-of-descent CPD move
-	int max_line_search_tries = 4;  // halvings per step
+	int max_pose_slide_tries = 3;  // pose slide sizes tried per step, each half the last
 	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides
 };
 

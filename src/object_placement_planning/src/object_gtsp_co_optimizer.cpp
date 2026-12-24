@@ -352,7 +352,7 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 	const std::vector<Eigen::VectorXd> slides = this->computePoseSlidesDownTourLength(solution);
 	const bool has_slide = std::any_of(slides.begin(), slides.end(), [](const Eigen::VectorXd& slide) { return slide.size() > 0; });
 	double slide_scale = this->settings.step_sizes.initial_slide_scale_deg * radians_per_degree;
-	for (int attempt = 0; attempt < this->settings.step_sizes.max_line_search_tries && has_slide; ++attempt, slide_scale *= 0.5)
+	for (int attempt = 0; attempt < this->settings.step_sizes.max_pose_slide_tries && has_slide; ++attempt, slide_scale *= 0.5)
 	{
 		// Misses did not slide and the object stayed: keep their IK.
 		const TourSolution tour_after_slide = this->runGtspAndScore(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
@@ -500,12 +500,12 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 	refined_solution.smallest_joint_margin = this->computeSmallestJointMargin(reached_poses);
 	const CostWeights& weights = this->settings.cost_weights;
 	refined_solution.total_cost = refined_solution.tour_length;
-	if (weights.through_object_charge > 0.0 && !refined_solution.order.empty())
+	if (weights.through_object_multiple > 0.0 && !refined_solution.order.empty())
 	{
 		this->findLinesThroughObject(refined_solution.placement_ik.object_position);
 		for (size_t tour_position = 1; tour_position < refined_solution.order.size(); ++tour_position)
 			if (this->isLineThroughObject(static_cast<size_t>(refined_solution.order[tour_position - 1]), static_cast<size_t>(refined_solution.order[tour_position])))
-				refined_solution.total_cost += weights.through_object_charge;
+				refined_solution.total_cost += weights.through_object_multiple * (this->viewpoints[static_cast<size_t>(refined_solution.order[tour_position - 1])].translation() - this->viewpoints[static_cast<size_t>(refined_solution.order[tour_position])].translation()).norm();
 	}
 	// Guessed detours are not real paths, so such tours are not remembered.
 	if (!this->is_guessing_detours && HasFewerReconfigurations(refined_solution, this->fewest_reconfigurations_solution))
@@ -957,8 +957,8 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 		return joint_travel::EdgeCost(from_pose, to_pose, tour_settings.edge_weights, this->counted_joints) + tour_settings.edge_weights.tool_distance * (to_position - from_position).norm();
 	};
 	// Charge edges whose straight line runs into the object, before the first solve.
-	const double through_object_charge = this->settings.cost_weights.through_object_charge;
-	if (through_object_charge > 0.0)
+	const double through_object_multiple = this->settings.cost_weights.through_object_multiple;
+	if (through_object_multiple > 0.0)
 	{
 		this->findLinesThroughObject(placement_ik.object_position);
 		for (size_t from_viewpoint = 0; from_viewpoint < ik_pose_candidates.size(); ++from_viewpoint)
@@ -966,6 +966,7 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			{
 				if (!this->isLineThroughObject(from_viewpoint, to_viewpoint))
 					continue;
+				const double through_object_charge = through_object_multiple * (this->viewpoints[from_viewpoint].translation() - this->viewpoints[to_viewpoint].translation()).norm();
 				for (size_t from_pose = 0; from_pose < ik_pose_candidates[from_viewpoint].size(); ++from_pose)
 					for (size_t to_pose = 0; to_pose < ik_pose_candidates[to_viewpoint].size(); ++to_pose)
 						solver.SetExtraEdgeCost({static_cast<int>(from_viewpoint), static_cast<int>(from_pose)}, {static_cast<int>(to_viewpoint), static_cast<int>(to_pose)}, through_object_charge);
@@ -992,8 +993,8 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 			const std::pair<int, int> from_key = {tour.order[tour_position - 1], FindPoseIndex(ik_pose_candidates[from_viewpoint], tour.poses[tour_position - 1])};
 			const std::pair<int, int> to_key = {tour.order[tour_position], FindPoseIndex(ik_pose_candidates[to_viewpoint], tour.poses[tour_position])};
 			double extra_cost = this->computePathCost(edge_paths[tour_position]) - get_estimate(from_key, tour.poses[tour_position - 1], to_key, tour.poses[tour_position]);
-			if (through_object_charge > 0.0 && this->isLineThroughObject(from_viewpoint, to_viewpoint))
-				extra_cost += through_object_charge;
+			if (through_object_multiple > 0.0 && this->isLineThroughObject(from_viewpoint, to_viewpoint))
+				extra_cost += through_object_multiple * (this->viewpoints[from_viewpoint].translation() - this->viewpoints[to_viewpoint].translation()).norm();
 			has_new_cost = solver.SetExtraEdgeCost(from_key, to_key, extra_cost) || has_new_cost;
 		}
 		// The edges at home: edge_paths holds the edge from home first and the edge back home last.
