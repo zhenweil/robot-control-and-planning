@@ -138,7 +138,7 @@ struct IkSettings
 struct TourSettings
 {
 	int two_opt_rounds = 5;
-	int gtsp_penalty_rounds = 2;  // GTSP re-solves with the tour's edges at their real cost
+	int gtsp_real_cost_rounds = 2;  // rounds of planning the tour edges and re-solving the GTSP with their real costs
 	int num_extra_ik_starts_for_gtsp = 4;  // random IK starts whose exact IK adds GTSP candidates
 	double path_check_max_joint_jump_deg = 10.0;  // larger is a flip
 	double reconfiguration_check_camera_move_per_step = 0.01;  // m of camera travel per step

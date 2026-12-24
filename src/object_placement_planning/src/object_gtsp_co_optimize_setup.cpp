@@ -128,7 +128,7 @@ TourSettings ReadTourSettings(rclcpp::Node& node)
 	tour_settings.reconfiguration_check_camera_move_per_step = GetParameter<double>(node, "reconfiguration_check_camera_move_per_step", 0.01);
 	tour_settings.reconfiguration_check_camera_turn_per_step_deg = GetParameter<double>(node, "reconfiguration_check_camera_turn_per_step_deg", 2.0);
 	tour_settings.path_check_max_joint_jump_deg = GetParameter<double>(node, "path_check_max_joint_jump_deg", 10.0);
-	tour_settings.gtsp_penalty_rounds = GetIntParameter(node, "kme_gtsp_blocked_rounds", 2);
+	tour_settings.gtsp_real_cost_rounds = GetIntParameter(node, "kme_gtsp_real_cost_rounds", 2);
 	tour_settings.num_extra_ik_starts_for_gtsp = GetIntParameter(node, "num_extra_ik_starts_for_gtsp", 4);
 	return tour_settings;
 }

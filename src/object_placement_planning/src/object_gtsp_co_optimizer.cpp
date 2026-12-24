@@ -989,7 +989,7 @@ std::vector<int> Optimizer::reorderTourWithGtsp(PlacementIkSolutions& placement_
 	// Only the tour's edges get their real cost: all pose pairs are too many.
 	std::string switches_per_solve;  // diagnostic log
 	bool is_last_solve_checked = false;
-	for (int round = 0; round < tour_settings.gtsp_penalty_rounds; ++round)
+	for (int round = 0; round < tour_settings.gtsp_real_cost_rounds; ++round)
 	{
 		PlacementIkSolutions tour_placement = placement_ik;
 		for (size_t tour_position = 0; tour_position < tour.order.size(); ++tour_position)
