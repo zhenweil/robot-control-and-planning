@@ -365,7 +365,7 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 	{
 		// Misses did not slide and the object stayed: keep their IK.
 		const TourSolution tour_after_slide = this->runGtspAndScore(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
-		const bool kept = tour_after_slide.total_cost < solution.total_cost - this->settings.step_sizes.min_slide_gain;
+		const bool kept = tour_after_slide.total_cost < solution.total_cost;
 		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  blocked edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.tour_length, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;

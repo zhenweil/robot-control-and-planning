@@ -82,7 +82,6 @@
     kme_slide: true                        # each step also slides poses along their self-motion
     kme_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
     kme_initial_slide_scale_deg: 20.0  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
-    kme_min_slide_gain: 0.05               # a pose slide is kept only if the cost drops by more than this
 
     # Ablation switches
     cpd_move: false            # CPD: one object move to shorten the tour at the end of every start; false: off

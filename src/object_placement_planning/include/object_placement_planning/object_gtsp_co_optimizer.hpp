@@ -123,7 +123,6 @@ struct StepSizes
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
 	double room_learning_rate = -1.0;  // m, Adam step once all are reached; 0 or less = same as kme_learning_rate
 	double cpd_step_size = 0.005;  // m, fixed step of the end-of-descent CPD move
-	double min_slide_gain = 0.05;  // cost drop a slide must beat
 	int max_line_search_tries = 4;  // halvings per step
 	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides
 };

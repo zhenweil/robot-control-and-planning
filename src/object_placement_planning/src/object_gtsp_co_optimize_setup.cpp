@@ -94,7 +94,6 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 	steps.min_step = GetParameter<double>(node, "kme_min_step", 0.001);
 	steps.max_line_search_tries = GetIntParameter(node, "kme_max_line_search_tries", 4);
 	steps.initial_slide_scale_deg = GetParameter<double>(node, "kme_initial_slide_scale_deg", 20.0);
-	steps.min_slide_gain = GetParameter<double>(node, "kme_min_slide_gain", 0.05);
 	return steps;
 }
 
