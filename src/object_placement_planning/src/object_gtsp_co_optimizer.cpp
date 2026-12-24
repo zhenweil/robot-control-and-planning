@@ -562,6 +562,15 @@ bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const 
 	return candidate.tour_length < incumbent.tour_length - 1e-9;
 }
 
+// While viewpoints are missed, a smaller gap breaks ties in the reached count.
+bool IsBetterSolution(const TourSolution& candidate, const TourSolution& other)
+{
+	const bool has_missed = candidate.placement_ik.num_reached < static_cast<int>(candidate.placement_ik.ik_solutions.size());
+	if (candidate.placement_ik.num_reached == other.placement_ik.num_reached && has_missed && candidate.placement_ik.gap_sum != other.placement_ik.gap_sum)
+		return candidate.placement_ik.gap_sum < other.placement_ik.gap_sum;
+	return HasFewerReconfigurations(candidate, other);
+}
+
 // ---------------------------------------------------------------- Step directions
 
 // Unit object direction down the tour length; poses follow by IK.

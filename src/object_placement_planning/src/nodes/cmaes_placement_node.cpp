@@ -34,15 +34,6 @@ namespace
 
 using Joints = std::vector<double>;
 
-// Same ranking as the co-optimize node; while viewpoints are missed, a smaller gap breaks ties in the reached count.
-bool IsBetterSolution(const object_gtsp_co_optimize::TourSolution& candidate, const object_gtsp_co_optimize::TourSolution& other)
-{
-	const bool has_missed = candidate.placement_ik.num_reached < static_cast<int>(candidate.placement_ik.ik_solutions.size());
-	if (candidate.placement_ik.num_reached == other.placement_ik.num_reached && has_missed && candidate.placement_ik.gap_sum != other.placement_ik.gap_sum)
-		return candidate.placement_ik.gap_sum < other.placement_ik.gap_sum;
-	return object_gtsp_co_optimize::HasFewerReconfigurations(candidate, other);
-}
-
 }  // namespace
 
 class CmaesPlacementNode : public rclcpp::Node
@@ -132,14 +123,14 @@ public:
 				generation.push_back(optimizer.solveTourAtPosition(Eigen::Vector3d(point), start_poses, {}, best_solution.order));
 				++num_evaluations;
 			}
-			std::sort(generation.begin(), generation.end(), IsBetterSolution);
+			std::sort(generation.begin(), generation.end(), object_gtsp_co_optimize::IsBetterSolution);
 			// Told the clamped positions the candidates were scored at.
 			std::vector<Eigen::VectorXd> ranked_points;
 			for (const object_gtsp_co_optimize::TourSolution& solution : generation)
 				ranked_points.push_back(solution.placement_ik.object_position);
 			search.tellRankedGeneration(ranked_points);
 			++num_generations;
-			const bool improved = IsBetterSolution(generation.front(), best_solution);
+			const bool improved = object_gtsp_co_optimize::IsBetterSolution(generation.front(), best_solution);
 			if (improved)
 				best_solution = generation.front();
 			if (improved && best_solution.placement_ik.num_reached == num_viewpoint)
