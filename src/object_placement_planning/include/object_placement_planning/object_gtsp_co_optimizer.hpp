@@ -241,18 +241,17 @@ private:
 	void dropGuessedEdges();
 
 	// Straight camera paths
-	int followTourAlongStraightCameraPaths(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
-	bool followStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
-	bool followStraightCameraPathToExactPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose);
-	std::pair<std::string, std::vector<Joints>> traceStraightCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
-	std::pair<std::string, std::vector<Joints>> traceCameraPath(moveit::core::RobotState& state, const Joints& from_pose, const Eigen::Isometry3d& to_camera) const;
+	int countReconfigurationsAndAdoptArrivalPoses(PlacementIkSolutions& placement_ik, const std::vector<int>& order);
+	bool canTrackEdge(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose);
+	bool canTrackEdgeToExactPose(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose);
+	std::pair<std::string, std::vector<Joints>> traceCameraLine(moveit::core::RobotState& state, const Joints& from_pose, const Eigen::Isometry3d& to_camera) const;
 	Eigen::Isometry3d getCameraPose(moveit::core::RobotState& state, const Joints& pose) const;
-	std::string solveLineStep(moveit::core::RobotState& state, const Eigen::Isometry3d& camera, Joints& pose) const;
-	int computeNumCameraSteps(double camera_travel, double camera_turn) const;
-	std::string describeBadJointStep(const Joints& before, const Joints& after) const;
-	std::string describeCollision(moveit::core::RobotState& state, const Joints& pose) const;
-	void findLinesThroughObject(const Eigen::Vector3d& object_position);
-	bool isLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
+	std::string solveIkStepToCameraPose(moveit::core::RobotState& state, const Eigen::Isometry3d& camera, Joints& pose) const;
+	int computeNumCameraLineSteps(double camera_travel, double camera_turn) const;
+	std::string getBadJointStepReason(const Joints& before, const Joints& after) const;
+	std::string getCollisionReason(moveit::core::RobotState& state, const Joints& pose) const;
+	void findCameraLinesThroughObject(const Eigen::Vector3d& object_position);
+	bool isCameraLineThroughObject(size_t from_viewpoint, size_t to_viewpoint) const;
 
 	// Joint-space paths and detours
 	std::vector<Joints> getJointMovePath(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
