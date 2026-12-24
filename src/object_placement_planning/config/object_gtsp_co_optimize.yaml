@@ -14,6 +14,11 @@
     z_min: 0.0                            # from the table surface
     z_max: 0.5                            # up to a 50 cm pedestal
 
+    # Object (the viewpoints' frame)
+    object_translation_world: [0.5, 0.0, 0.15]   # abs: where the viewpoints were generated
+    object_rotation_rpy_deg: [0.0, 0.0, 0.0]
+    mesh_scale: 0.01                      # the mesh is in cm
+
     # Hard constraints
     joint_margin_deg: 5.0                 # deg: hard margin from every joint limit (read by the launch file)
     exact_ik_margin: 0.01                 # m: clearance an exact IK pose keeps, arm links only
@@ -27,6 +32,7 @@
     jacobian_damping: 0.001               # damped pseudo-inverse in how poses follow the object
 
     # Tour cost: the tool distance only
+    tool_distance_weight: 1.0             # GTSP edge cost per m of tool travel
     max_joint_deviation_weight: 0.0       # GTSP edge cost per rad of the largest joint turn
     travel_time_weight: 0.0               # GTSP edge cost per second of a straight move (0: time not optimized)
     gtsp_two_opt_rounds: 5
@@ -50,6 +56,7 @@
     # Descent
     co_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
     co_refine_time_budget_sec: 60.0         # s: the tour refinement after all viewpoints are reached stops at this time
+    stop_at_first_reach: false            # true: stop at the first all-reached spot, with no tour
     co_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
     co_restart_cmaes: false               # restart spots drawn by CMA-ES from every descent step so far, after the random restarts
     co_restart_cmaes_random_restarts: 2   # random restarts after the first descent, before CMA-ES draws the spots
@@ -65,6 +72,8 @@
     # Tour steps: kept if the total cost drops (tour length in rad internally); they may lose viewpoints if the gain beats their gaps.
     # Reach
     co_room: true                         # the KME move; false: the object never moves
+    co_room_learning_rate: -1.0           # m: Adam step once all are reached (-1: the same as co_kme_learning_rate)
+    co_collision_search_distance: 0.02    # m: how near a collision pair counts in the margins
     co_reached_share: 0.0                # 0 to 1: share of the push for all reached viewpoints together; missed ones get the rest
 
     # Reconfigurations
