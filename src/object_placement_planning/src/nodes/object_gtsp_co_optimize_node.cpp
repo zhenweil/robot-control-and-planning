@@ -77,7 +77,7 @@ public:
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		// Keep searching until the budget is used: every start that reaches all viewpoints solves its tour and frees its broken edges, and the
-		// tour with the fewest reconfigurations is kept. The search time is the time to the first all-reached spot.
+		// shortest tour is kept. The search time is the time to the first all-reached spot.
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
 		const double first_descent_begin = 0.0;
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
@@ -86,7 +86,7 @@ public:
 		double search_seconds = -1.0;
 		int num_tours = 0;
 		int num_restarts = 0;
-		// A descent that reached all viewpoints returns the tour with the fewest reconfigurations it found.
+		// A descent that reached all viewpoints returns the shortest tour it found.
 		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner, double descent_begin)
 		{
 			if (found.placement_ik.num_reached < num_viewpoints)
@@ -103,8 +103,14 @@ public:
 				has_tour = true;
 				return;
 			}
+			// A tour with a failed edge cannot be executed: it is never kept.
+			if (found.num_failed_edges > 0)
+			{
+				RCLCPP_INFO(this->get_logger(), "Tour at abs (%.4f, %.4f, %.4f) has %d failed edges: not kept.", found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_failed_edges);
+				return;
+			}
 			++num_tours;
-			const bool is_best = !has_tour || object_gtsp_co_optimize::HasFewerReconfigurations(found, best_tour);
+			const bool is_best = !has_tour || object_gtsp_co_optimize::HasShorterTour(found, best_tour);
 			RCLCPP_INFO(this->get_logger(), "Tour %d at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_reconfigurations, found.num_failed_edges, found.tour_length, found.total_cost, is_best ? "  <-- kept" : "");
 			if (is_best)
 			{
@@ -197,7 +203,6 @@ public:
 			std::ofstream(this->output_dir + "/object_gtsp_co_optimize_result.json") << reach_json;
 			return;
 		}
-		const bool all_reached = solution.placement_ik.num_reached == num_viewpoints;
 		const Eigen::Vector3d& object_position = solution.placement_ik.object_position;
 
 		const std::vector<Joints> tour_poses = optimizer.getPosesInTourOrder(solution.placement_ik, solution.order);
@@ -205,7 +210,7 @@ public:
 		// Measured on the paths the search scored; a failed edge counts the failed cost.
 		std::vector<std::array<double, 4>> edge_details;
 		double planned_length = 0.0;  // m
-		if (all_reached)
+		if (has_tour)
 		{
 			edge_details = MeasureTourEdgePaths(this->model, this->group_name, "tool0", solution.edge_paths, solution.edge_used_ompl);
 			for (size_t edge_index = 0; edge_index < edge_details.size(); ++edge_index)
@@ -234,9 +239,9 @@ public:
 			}
 			RCLCPP_INFO(this->get_logger(), "Camera deviation from the straight line on the run path: %d of %d edges without a straight camera path; position largest %.1f cm, mean %.1f cm; orientation largest %.1f deg, mean %.1f deg", num_ompl_edges, num_measured_edges, largest_position_deviation * 100.0, num_measured_edges > 0 ? total_position_deviation / num_measured_edges * 100.0 : 0.0, largest_orientation_deviation * degrees_per_radian, num_measured_edges > 0 ? total_orientation_deviation / num_measured_edges * degrees_per_radian : 0.0);
 		}
-		if (all_reached)
+		if (has_tour)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned length %.3f m (%d failed edges), %d reconfigurations, smallest joint margin %.2f deg beyond the hard limit (%.1f s).", object_position.x(), object_position.y(), object_position.z(), num_viewpoints, planned_length, solution.num_failed_edges, solution.num_reconfigurations, smallest_margin * degrees_per_radian, seconds);
-		if (all_reached)
+		if (has_tour)
 		{
 			optimizer.logReconfigurationCauses(solution);
 		}
@@ -244,17 +249,17 @@ public:
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s).", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds);
 
 		Json::Value result_json;
-		result_json["ok"] = all_reached;
+		result_json["ok"] = has_tour;
 		result_json["num_reachable"] = std::max(0, solution.placement_ik.num_reached);
 		result_json["num_total"] = num_viewpoints;
 		result_json["x"] = object_position.x();
 		result_json["y"] = object_position.y();
 		result_json["z"] = object_position.z();
-		result_json["planned_travel_m"] = all_reached ? planned_length : -1.0;
+		result_json["planned_travel_m"] = has_tour ? planned_length : -1.0;
 		double camera_travel = 0.0;  // m
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", solution.edge_paths))
 			camera_travel += std::max(edge_length, 0.0);
-		result_json["camera_travel_m"] = all_reached ? camera_travel : -1.0;
+		result_json["camera_travel_m"] = has_tour ? camera_travel : -1.0;
 		result_json["straight_tour_cost_m"] = solution.tour_length;
 		result_json["failed_edges"] = solution.num_failed_edges;
 		result_json["reconfigurations"] = solution.num_reconfigurations;
@@ -347,7 +352,7 @@ public:
 
 		// Final markers, drawn as object_placement draws them.
 		ObjectPlacementResult placement_result;
-		placement_result.ok = all_reached;
+		placement_result.ok = has_tour;
 		placement_result.x = object_position.x();
 		placement_result.y = object_position.y();
 		placement_result.z = object_position.z();
@@ -359,7 +364,7 @@ public:
 		marker_publisher->publish(final_markers);
 		optimizer.publishProgressMarkers(solution.placement_ik, solution.order, Eigen::Vector3d::Zero());
 
-		if (this->execute_on_robot && !all_reached)
+		if (this->execute_on_robot && !has_tour)
 			RCLCPP_WARN(this->get_logger(), "Not executing: the tour misses viewpoints.");
 		else if (this->execute_on_robot)
 			this->executeTour(solution, viewpoints, marker_publisher);

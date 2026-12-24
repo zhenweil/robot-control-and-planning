@@ -227,7 +227,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 				in_fixed_order.order = fixed_order;
 				solution = this->refinePosesAndScore(in_fixed_order);
 			}
-			if (HasFewerReconfigurations(solution, best_tour))
+			if (HasShorterTour(solution, best_tour))
 			{
 				best_tour = solution;
 				is_progress = true;
@@ -255,7 +255,7 @@ TourSolution Optimizer::runDescent(const Eigen::Vector3d& requested_start, const
 	if (!best_tour.order.empty() && best_tour.placement_ik.object_position != order_position)
 	{
 		const TourSolution resolved = this->runGtspAndScore(best_tour.placement_ik, {});
-		if (HasFewerReconfigurations(resolved, best_tour))
+		if (HasShorterTour(resolved, best_tour))
 			best_tour = resolved;
 	}
 	// One CPD pass on the best tour of every start.
@@ -562,6 +562,18 @@ bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution&
 	return candidate.total_cost < incumbent.total_cost - 1e-9;
 }
 
+// More reached, shorter tour (a failed edge costs 100 m); fewer reconfigurations break ties.
+bool HasShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
+{
+	if (candidate.order.empty() || incumbent.order.empty())
+		return !candidate.order.empty();
+	if (candidate.placement_ik.num_reached != incumbent.placement_ik.num_reached)
+		return candidate.placement_ik.num_reached > incumbent.placement_ik.num_reached;
+	if (std::abs(candidate.total_cost - incumbent.total_cost) > 1e-9)
+		return candidate.total_cost < incumbent.total_cost;
+	return candidate.num_reconfigurations < incumbent.num_reconfigurations;
+}
+
 // More reached, then fewer failed edges, then either fewer reconfigurations or a shorter tour.
 bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const TourSolution& incumbent)
 {
@@ -582,7 +594,7 @@ bool IsBetterSolution(const TourSolution& candidate, const TourSolution& other)
 	const bool has_missed = candidate.placement_ik.num_reached < static_cast<int>(candidate.placement_ik.ik_solutions.size());
 	if (candidate.placement_ik.num_reached == other.placement_ik.num_reached && has_missed && candidate.placement_ik.gap_sum != other.placement_ik.gap_sum)
 		return candidate.placement_ik.gap_sum < other.placement_ik.gap_sum;
-	return HasFewerReconfigurations(candidate, other);
+	return HasShorterTour(candidate, other);
 }
 
 // ---------------------------------------------------------------- Step directions

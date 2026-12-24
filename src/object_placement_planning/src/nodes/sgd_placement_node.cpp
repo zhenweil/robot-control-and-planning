@@ -205,7 +205,8 @@ private:
 		}
 		const double tour_start = (this->steady_clock.now() - this->start_time).seconds();
 		const object_gtsp_co_optimize::TourSolution tour = this->ik_solver->refineTour(step.placement_ik);
-		const bool is_cheapest = !this->has_plannable_tour || object_gtsp_co_optimize::HasFewerReconfigurations(tour, this->kept_solution);
+		// A tour with a failed edge cannot be executed: it is never kept.
+		const bool is_cheapest = tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasShorterTour(tour, this->kept_solution);
 		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", this->num_restarts + 1, step_index, (this->steady_clock.now() - this->start_time).seconds() - tour_start, tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
 		if (is_cheapest)
 		{
@@ -286,7 +287,7 @@ private:
 	// Logs the causes on the solved tour.
 	void finishKeptTour()
 	{
-		if (!this->has_plannable_tour || this->settings.descent_limits.stop_at_first_reach)
+		if (this->kept_solution.order.empty() || this->settings.descent_limits.stop_at_first_reach)
 			return;
 		object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
 		cause_checker.logReconfigurationCauses(this->kept_solution);
@@ -320,7 +321,9 @@ private:
 
 	void writeResult(double search_seconds)
 	{
-		const bool all_reached = this->has_plannable_tour;
+		bool has_executable_tour = !this->kept_solution.order.empty();
+		if (this->settings.descent_limits.stop_at_first_reach)
+			has_executable_tour = this->has_plannable_tour;
 		EdgeDetails edge_details;
 		std::vector<Joints> tour_poses;
 		if (this->kept_solution.placement_ik.num_reached == this->num_viewpoints)
@@ -329,16 +332,16 @@ private:
 			tour_poses = object_gtsp_co_optimize::Optimizer::getPosesInTourOrder(this->kept_solution.placement_ik, this->kept_solution.order);
 		}
 		const double planned_travel = SumPlannedLength(edge_details, this->settings.tour_settings.failed_edge_cost);  // m
-		const int num_reconfigurations = all_reached ? this->kept_solution.num_reconfigurations : -1;
+		const int num_reconfigurations = has_executable_tour ? this->kept_solution.num_reconfigurations : -1;
 		const int num_reached = std::max(0, this->best_step.num_exact);
 		const double seconds = (this->steady_clock.now() - this->start_time).seconds();
-		if (all_reached)
+		if (has_executable_tour)
 			RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches all %d poses, planned travel %.3f m (%d restarts, %d steps, %.1f s).", this->best_position.x(), this->best_position.y(), this->best_position.z(), this->num_viewpoints, planned_travel, this->num_restarts, this->num_steps, seconds);
 		else
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%d restarts, %d steps, %.1f s).", this->best_position.x(), this->best_position.y(), this->best_position.z(), num_reached, this->num_viewpoints, this->num_restarts, this->num_steps, seconds);
 
 		Json::Value out;
-		out["ok"] = all_reached;
+		out["ok"] = has_executable_tour;
 		out["num_reachable"] = num_reached;
 		out["num_total"] = this->num_viewpoints;
 		out["x"] = this->best_position.x();
@@ -356,7 +359,7 @@ private:
 		double camera_travel = 0.0;  // m
 		for (const double edge_length : MeasureTourEdgeCameraLengths(this->model, this->group_name, "tool0", this->kept_solution.edge_paths))
 			camera_travel += std::max(edge_length, 0.0);
-		out["camera_travel_m"] = all_reached ? camera_travel : -1.0;
+		out["camera_travel_m"] = has_executable_tour ? camera_travel : -1.0;
 		out["refined_reconfigurations"] = num_reconfigurations;
 
 		if (!edge_details.empty())
