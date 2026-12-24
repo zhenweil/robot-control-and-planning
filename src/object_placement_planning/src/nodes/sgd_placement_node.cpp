@@ -290,7 +290,6 @@ private:
 			return;
 		object_gtsp_co_optimize::Optimizer cause_checker(this->shared_from_this(), this->model, this->scene, this->group_name, this->viewpoints, this->object_rotation, this->home_pose, this->settings, object_gtsp_co_optimize::ProgressDisplay{this->mesh_path, this->mesh_scale, false, nullptr});
 		cause_checker.logReconfigurationCauses(this->kept_solution);
-		cause_checker.logDetourCauses(this->kept_solution);
 	}
 
 	Json::Value describeFewestReconfigurationsTour()

@@ -239,7 +239,6 @@ public:
 		if (all_reached)
 		{
 			optimizer.logReconfigurationCauses(solution);
-			optimizer.logDetourCauses(solution);
 		}
 		else
 			RCLCPP_WARN(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches only %d/%d poses (%.1f s).", object_position.x(), object_position.y(), object_position.z(), std::max(0, solution.placement_ik.num_reached), num_viewpoints, seconds);

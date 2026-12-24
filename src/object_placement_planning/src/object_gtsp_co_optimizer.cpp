@@ -357,7 +357,7 @@ bool Optimizer::runPoseSlideStep(TourSolution& solution, int iteration)
 		// Misses did not slide and the object stayed: keep their IK.
 		const TourSolution tour_after_slide = this->runGtspAndScore(this->solveIkForAllViewpoints(solution.placement_ik.object_position, this->slideArmPoses(solution.placement_ik, slides, slide_scale), this->convertIkSolutionsToVectorOfJoints(solution.placement_ik), &solution.placement_ik), solution.order);
 		const bool kept = tour_after_slide.total_cost < solution.total_cost;
-		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  blocked edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.num_blocked_edges, tour_after_slide.tour_length, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
+		RCLCPP_INFO(this->node->get_logger(), "iteration %d poses: slide scale %.2f deg  reached %d/%zu  reconfigurations %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, slide_scale * degrees_per_radian, tour_after_slide.placement_ik.num_reached, this->viewpoints.size(), tour_after_slide.num_reconfigurations, tour_after_slide.tour_length, tour_after_slide.smallest_joint_margin * degrees_per_radian, tour_after_slide.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 		if (!kept)
 			continue;
 		solution = tour_after_slide;
@@ -396,7 +396,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 		kept = is_move_kept();
 		RCLCPP_INFO(this->node->get_logger(), "guessed move checked: cost %.2f guessed, %.2f real%s", guessed_cost, tour_after_move.total_cost, kept ? "" : ", rejected");
 	}
-	RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.num_blocked_edges, tour_after_move.tour_length, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
+	RCLCPP_INFO(this->node->get_logger(), "iteration %d tour: step %.4f m -> abs (%.4f, %.4f, %.4f)  reached %d/%zu  gap sum %.4f m  reconfigurations %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f vs %.2f%s", iteration, object_step_size, tour_after_move.placement_ik.object_position.x(), tour_after_move.placement_ik.object_position.y(), tour_after_move.placement_ik.object_position.z(), tour_after_move.placement_ik.num_reached, this->viewpoints.size(), tour_after_move.placement_ik.gap_sum, tour_after_move.num_reconfigurations, tour_after_move.tour_length, tour_after_move.smallest_joint_margin * degrees_per_radian, tour_after_move.total_cost, solution.total_cost, kept ? "  <-- kept" : "");
 	if (!kept)
 		return false;
 	solution = tour_after_move;
@@ -480,7 +480,6 @@ TourSolution Optimizer::refinePosesAndScore(const TourSolution& solution)
 	TourSolution refined_solution = solution;
 	refined_solution.placement_ik = this->wrapFullTurnsOfAllPoses(refined_solution.placement_ik);
 	refined_solution.num_reconfigurations = this->countReconfigurationsAndAdoptArrivalPoses(refined_solution.placement_ik, refined_solution.order);
-	refined_solution.num_blocked_edges = static_cast<int>(this->getBlockedEdges(refined_solution.placement_ik, refined_solution.order).size());
 	// The path leaves home, visits every viewpoint, and returns home.
 	refined_solution.edge_paths = this->getTourEdgePaths(refined_solution.placement_ik, refined_solution.order);
 	refined_solution.edge_used_ompl.clear();
@@ -1302,91 +1301,6 @@ void Optimizer::logReconfigurationCauses(const TourSolution& solution)
 	RCLCPP_INFO(this->node->get_logger(), "reconfiguration causes: %zu edges (solution says %d): A GTSP had a pair %d (%d fixable without breaking neighbour edges), B only wider IK %d (%d fixable), C none found %d", reconfiguration_edges.size(), solution.num_reconfigurations, num_cause_a, num_local_fix_a, num_cause_b, num_local_fix_b, num_cause_c);
 }
 
-// For every detour edge (its straight joint move collides): A another GTSP choice pair is collision-free, B only IK from 50 random postures gives a free pair, C none found.
-void Optimizer::logDetourCauses(const TourSolution& solution)
-{
-	PlacementIkSolutions placement_ik = solution.placement_ik;
-	const std::vector<int>& order = solution.order;
-	const std::vector<size_t> detour_edges = this->getBlockedEdges(placement_ik, order);
-	const std::vector<std::vector<Joints>> gtsp_choices = this->collectIkPoseCandidatesPerViewpointForGtsp(placement_ik);
-	const closest_ik::SolveSettings& exact_solve_settings = this->settings.ik_settings.exact_solve_settings;
-	const int num_wide_ik_starts = 50;
-	const double same_pose_distance = 0.1;  // rad
-	random_numbers::RandomNumberGenerator wide_ik_start_rng(12345);
-	moveit::core::RobotState check_state(*this->state);
-	std::vector<Joints> wide_ik_starts;
-	for (int start_index = 0; start_index < num_wide_ik_starts; ++start_index)
-	{
-		Joints wide_ik_start;
-		check_state.setToRandomPositions(this->group, wide_ik_start_rng);
-		check_state.copyJointGroupPositions(this->group, wide_ik_start);
-		wide_ik_starts.push_back(wide_ik_start);
-	}
-	auto get_wide_choices = [&](size_t viewpoint_index)
-	{
-		std::vector<Joints> wide_choices = gtsp_choices[viewpoint_index];
-		const Eigen::Isometry3d target = this->getViewpointTarget(placement_ik.object_position, viewpoint_index);
-		for (const Joints& wide_ik_start : wide_ik_starts)
-		{
-			closest_ik::Result result = closest_ik::Solve(this->scene, check_state, this->group, this->tool, target, wide_ik_start, exact_solve_settings);
-			if (!result.exact)
-				continue;
-			result.q = this->wrapFullTurns(result.q);
-			if (std::none_of(wide_choices.begin(), wide_choices.end(), [&](const Joints& wide_choice) { return joint_travel::JointDistance(wide_choice, result.q, this->counted_joints) < same_pose_distance; }))
-				wide_choices.push_back(result.q);
-		}
-		return wide_choices;
-	};
-	// Pairs with a collision-free joint move, and those that also keep the edge before and after free.
-	auto count_free_pairs = [&](size_t tour_position, const std::vector<Joints>& from_choices, const std::vector<Joints>& to_choices, int& num_keeping_neighbor_edges)
-	{
-		int num_free = 0;
-		num_keeping_neighbor_edges = 0;
-		for (const Joints& from_choice : from_choices)
-			for (const Joints& to_choice : to_choices)
-			{
-				if (!this->findJointMoveCollision(check_state, from_choice, to_choice).empty())
-					continue;
-				++num_free;
-				const bool keeps_edge_before = tour_position < 2 || this->findJointMoveCollision(check_state, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 2])].joints, from_choice).empty();
-				const bool keeps_edge_after = tour_position + 1 >= order.size() || this->findJointMoveCollision(check_state, to_choice, placement_ik.ik_solutions[static_cast<size_t>(order[tour_position + 1])].joints).empty();
-				if (keeps_edge_before && keeps_edge_after)
-					++num_keeping_neighbor_edges;
-			}
-		return num_free;
-	};
-	int num_cause_a = 0, num_cause_b = 0, num_cause_c = 0, num_local_fix_a = 0, num_local_fix_b = 0;
-	for (size_t detour_edge : detour_edges)
-	{
-		const size_t tour_position = detour_edge;
-		const size_t from_viewpoint = static_cast<size_t>(order[tour_position - 1]);
-		const size_t to_viewpoint = static_cast<size_t>(order[tour_position]);
-		int num_gtsp_keeping = 0;
-		const int num_gtsp_free = count_free_pairs(tour_position, gtsp_choices[from_viewpoint], gtsp_choices[to_viewpoint], num_gtsp_keeping);
-		const std::vector<Joints> wide_from_choices = get_wide_choices(from_viewpoint);
-		const std::vector<Joints> wide_to_choices = get_wide_choices(to_viewpoint);
-		int num_wide_keeping = 0;
-		const int num_wide_free = count_free_pairs(tour_position, wide_from_choices, wide_to_choices, num_wide_keeping);
-		char cause = 'C';
-		if (num_gtsp_free > 0)
-		{
-			cause = 'A';
-			++num_cause_a;
-			num_local_fix_a += num_gtsp_keeping > 0 ? 1 : 0;
-		}
-		else if (num_wide_free > 0)
-		{
-			cause = 'B';
-			++num_cause_b;
-			num_local_fix_b += num_wide_keeping > 0 ? 1 : 0;
-		}
-		else
-			++num_cause_c;
-		RCLCPP_INFO(this->node->get_logger(), "detour cause %c at tour position %zu (viewpoint %zu -> %zu): GTSP choices %zu x %zu, collision-free pairs %d (%d keep both neighbour edges); wide choices %zu x %zu, collision-free pairs %d (%d keep both neighbour edges)", cause, tour_position, from_viewpoint, to_viewpoint, gtsp_choices[from_viewpoint].size(), gtsp_choices[to_viewpoint].size(), num_gtsp_free, num_gtsp_keeping, wide_from_choices.size(), wide_to_choices.size(), num_wide_free, num_wide_keeping);
-	}
-	RCLCPP_INFO(this->node->get_logger(), "detour causes: %zu edges, A GTSP had a collision-free pair %d (%d fixable without breaking neighbour edges), B only wider IK %d (%d fixable), C none found %d", detour_edges.size(), num_cause_a, num_local_fix_a, num_cause_b, num_local_fix_b, num_cause_c);
-}
-
 // Whether the camera tracks the edge's straight line, and where the arm ends; cached.
 bool Optimizer::canTrackEdge(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose, Joints& end_pose)
 {
@@ -1853,49 +1767,6 @@ std::vector<std::vector<Joints>> Optimizer::getTourEdgePaths(const PlacementIkSo
 	return edge_paths;
 }
 
-// Tour positions whose straight joint move collides.
-std::vector<size_t> Optimizer::getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order)
-{
-	if (order.empty())
-		return {};
-	this->placeObjectAt(placement_ik.object_position);
-	std::vector<char> is_blocked(order.size(), 0);  // char, not bool: written from several threads
-	this->runInParallel(order.size(), [&](moveit::core::RobotState& thread_state, size_t tour_position)
-	{
-		// The move from home is not part of the path.
-		if (tour_position == 0)
-			return;
-		const Joints& from_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position - 1])].joints;
-		const Joints& to_pose = placement_ik.ik_solutions[static_cast<size_t>(order[tour_position])].joints;
-		is_blocked[tour_position] = this->findJointMoveCollision(thread_state, from_pose, to_pose).empty() ? 0 : 1;
-	});
-	std::vector<size_t> blocked_edges;
-	for (size_t tour_position = 0; tour_position < order.size(); ++tour_position)
-		if (is_blocked[tour_position])
-			blocked_edges.push_back(tour_position);
-	return blocked_edges;
-}
-
-// The first pose on the straight joint move that collides; empty if the move is free.
-Joints Optimizer::findJointMoveCollision(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const
-{
-	// The move takes the shorter way round every joint that can turn a full turn.
-	const Joints nearest_to_pose = joint_travel::ShiftToNearestTurn(to_pose, from_pose, this->settings.tour_settings.edge_weights.lower_limit, this->settings.tour_settings.edge_weights.upper_limit);
-	const double check_step = 0.02;  // rad
-	const int num_checks = std::max(1, static_cast<int>(std::ceil(GetLargestJointChange(from_pose, nearest_to_pose) / check_step)));
-	Joints interpolated_pose(from_pose.size());
-	// From the start pose on: home is not an IK pose and may touch the object.
-	for (int check_index = 0; check_index < num_checks; ++check_index)
-	{
-		const double fraction = static_cast<double>(check_index) / num_checks;
-		for (size_t joint_index = 0; joint_index < from_pose.size(); ++joint_index)
-			interpolated_pose[joint_index] = from_pose[joint_index] + fraction * (nearest_to_pose[joint_index] - from_pose[joint_index]);
-		if (!scene_geometry::IsStateValid(this->scene, &state, this->group, interpolated_pose.data()))
-			return interpolated_pose;
-	}
-	return Joints();
-}
-
 PlacementIkSolutions Optimizer::wrapFullTurnsOfAllPoses(const PlacementIkSolutions& placement_ik) const
 {
 	PlacementIkSolutions wrapped_ik = placement_ik;
@@ -2026,7 +1897,7 @@ void Optimizer::runInParallel(size_t num_items, const std::function<void(moveit:
 
 void Optimizer::logTourSolution(const std::string& label, const TourSolution& solution) const
 {
-	RCLCPP_INFO(this->node->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%zu  gap sum %.4f m  reconfigurations %d  blocked edges %d  failed edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f", label.c_str(), solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z(), solution.placement_ik.num_reached, this->viewpoints.size(), solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.num_blocked_edges, solution.num_failed_edges, solution.tour_length, solution.smallest_joint_margin * degrees_per_radian, solution.total_cost);
+	RCLCPP_INFO(this->node->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%zu  gap sum %.4f m  reconfigurations %d  failed edges %d  tour length %.3f m  smallest margin %.2f deg  cost %.2f", label.c_str(), solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z(), solution.placement_ik.num_reached, this->viewpoints.size(), solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.num_failed_edges, solution.tour_length, solution.smallest_joint_margin * degrees_per_radian, solution.total_cost);
 }
 
 // Per missed viewpoint: its gap and what blocks it.

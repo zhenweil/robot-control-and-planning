@@ -71,7 +71,6 @@ struct TourSolution
 	double total_cost = 0.0;             // tour length + through-object charges
 	double tour_length = 0.0;            // sum of edge costs, from the first viewpoint
 	int num_failed_edges = 0;            // no camera path and OMPL failed
-	int num_blocked_edges = 0;           // edges whose straight joint move collides
 	int num_reconfigurations = 0;        // edges the camera can't follow on a straight path
 	double smallest_joint_margin = 0.0;  // rad, over the reached poses
 	std::vector<std::vector<Joints>> edge_paths;  // per edge in tour order, the path run; empty = failed
@@ -187,7 +186,6 @@ public:
 	static std::vector<Joints> getPosesInTourOrder(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 
 	// Logging and display, called by the node
-	void logDetourCauses(const TourSolution& solution);
 	void logReconfigurationCauses(const TourSolution& solution);
 	void publishProgressMarkers(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, const Eigen::Vector3d& object_direction);
 
@@ -234,7 +232,6 @@ private:
 
 	// Tour edges
 	std::vector<size_t> getReconfigurationEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, std::vector<Joints>* arrival_poses = nullptr);
-	std::vector<size_t> getBlockedEdges(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::vector<std::vector<Joints>> getTourEdgePaths(const PlacementIkSolutions& placement_ik, const std::vector<int>& order);
 	std::pair<Joints, Joints> getEdgeEndPoses(const PlacementIkSolutions& placement_ik, const std::vector<int>& order, size_t edge_index) const;
 	double computePathCost(const std::vector<Joints>& path) const;
@@ -258,7 +255,6 @@ private:
 	std::vector<Joints> shortenPath(moveit::core::RobotState& state, const std::vector<Joints>& path) const;
 	std::vector<Joints> getBackOffDetour(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 	std::vector<Joints> planOmplDetour(const Joints& from_pose, const Joints& to_pose);
-	Joints findJointMoveCollision(moveit::core::RobotState& state, const Joints& from_pose, const Joints& to_pose) const;
 
 	// Small helpers
 	void placeObjectAt(const Eigen::Vector3d& object_position);

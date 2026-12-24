@@ -187,7 +187,7 @@ private:
 
 	void logSolution(const std::string& label, const object_gtsp_co_optimize::TourSolution& solution, int num_viewpoint)
 	{
-		RCLCPP_INFO(this->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%d  gap sum %.4f m  reconfigurations %d  blocked edges %d  tour length %.2f  cost %.2f", label.c_str(), solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z(), solution.placement_ik.num_reached, num_viewpoint, solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.num_blocked_edges, solution.tour_length, solution.total_cost);
+		RCLCPP_INFO(this->get_logger(), "%s: abs (%.4f, %.4f, %.4f) m  reached %d/%d  gap sum %.4f m  reconfigurations %d  tour length %.2f  cost %.2f", label.c_str(), solution.placement_ik.object_position.x(), solution.placement_ik.object_position.y(), solution.placement_ik.object_position.z(), solution.placement_ik.num_reached, num_viewpoint, solution.placement_ik.gap_sum, solution.num_reconfigurations, solution.tour_length, solution.total_cost);
 	}
 };
 
