@@ -34,14 +34,13 @@ namespace
 
 using Joints = std::vector<double>;
 
-// Better tour solution: more viewpoints reached, then a smaller missed gap, then a lower weighted total cost.
+// Same ranking as the co-optimize node; while viewpoints are missed, a smaller gap breaks ties in the reached count.
 bool IsBetterSolution(const object_gtsp_co_optimize::TourSolution& candidate, const object_gtsp_co_optimize::TourSolution& other)
 {
-	if (candidate.placement_ik.num_reached != other.placement_ik.num_reached)
-		return candidate.placement_ik.num_reached > other.placement_ik.num_reached;
-	if (candidate.placement_ik.gap_sum != other.placement_ik.gap_sum)
+	const bool has_missed = candidate.placement_ik.num_reached < static_cast<int>(candidate.placement_ik.ik_solutions.size());
+	if (candidate.placement_ik.num_reached == other.placement_ik.num_reached && has_missed && candidate.placement_ik.gap_sum != other.placement_ik.gap_sum)
 		return candidate.placement_ik.gap_sum < other.placement_ik.gap_sum;
-	return candidate.total_cost < other.total_cost;
+	return object_gtsp_co_optimize::HasFewerReconfigurations(candidate, other);
 }
 
 }  // namespace
@@ -145,7 +144,7 @@ public:
 			if (improved && best_solution.placement_ik.num_reached == num_viewpoint)
 			{
 				const auto [num_failed_edges, tour_cost, planned_length, num_reconfigurations] = RefineAndCountFailedTourEdges(best_solution.placement_ik.object_position);
-				const bool is_cheapest = num_failed_edges == 0 && tour_cost < best_tour_cost;
+				const bool is_cheapest = num_failed_edges == 0 && (!has_plannable_tour || num_reconfigurations < best_reconfigurations || (num_reconfigurations == best_reconfigurations && tour_cost < best_tour_cost));
 				if (is_cheapest)
 				{
 					has_plannable_tour = true;

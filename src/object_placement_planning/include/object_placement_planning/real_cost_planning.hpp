@@ -3,15 +3,15 @@
 #include <array>
 #include <string>
 #include <vector>
-
 #include <Eigen/Geometry>
-#include <moveit/move_group_interface/move_group_interface.h>
-#include <moveit/planning_scene_monitor/planning_scene_monitor.h>
+
+#include <rclcpp/rclcpp.hpp>
 #include <moveit/robot_model/robot_model.h>
 #include <moveit/robot_state/robot_state.h>
-#include <moveit/robot_trajectory/robot_trajectory.h>
 #include <moveit_msgs/msg/robot_trajectory.hpp>
-#include <rclcpp/rclcpp.hpp>
+#include <moveit/robot_trajectory/robot_trajectory.h>
+#include <moveit/move_group_interface/move_group_interface.h>
+#include <moveit/planning_scene_monitor/planning_scene_monitor.h>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "object_placement_planning/joint_travel.hpp"
