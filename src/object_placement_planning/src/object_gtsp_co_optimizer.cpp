@@ -282,7 +282,6 @@ void Optimizer::runCpdOnTour(TourSolution& solution)
 // KME: one Adam step raising the margins of all viewpoints, missed ones weighing most; no reversal.
 bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 {
-	const MethodSwitches& switches = this->settings.method_switches;
 	const std::vector<size_t> missed_viewpoints = this->getMissedViewpointIndices(solution.placement_ik);
 	const std::chrono::steady_clock::time_point margin_start = std::chrono::steady_clock::now();
 	// Each viewpoint pushes by its own margins, with an equal vote.
@@ -293,19 +292,13 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 			group_gradient += ComputeKmeGradient(margins) / static_cast<double>(viewpoint_indices.size());
 		return group_gradient;
 	};
-	const double reached_share = this->settings.cost_weights.reached_share;
 	const std::vector<size_t> reached_viewpoints = this->getReachedViewpointIndices(solution.placement_ik);
 	Eigen::Vector3d kme_gradient = Eigen::Vector3d::Zero();
-	if (switches.use_kme)
-	{
-		// Once all are reached, every viewpoint pushes for more room.
-		if (missed_viewpoints.empty())
-			kme_gradient = get_group_gradient(reached_viewpoints);
-		else
-			kme_gradient = (1.0 - reached_share) * get_group_gradient(missed_viewpoints);
-		if (!missed_viewpoints.empty() && reached_share > 0.0)
-			kme_gradient += reached_share * get_group_gradient(reached_viewpoints);
-	}
+	// Once all are reached, every viewpoint pushes for more room.
+	if (missed_viewpoints.empty())
+		kme_gradient = get_group_gradient(reached_viewpoints);
+	else
+		kme_gradient = get_group_gradient(missed_viewpoints);
 	this->margin_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - margin_start).count();
 	// Negated: Adam below steps down the gradient.
 	const Eigen::Vector3d gradient = -kme_gradient;
@@ -318,9 +311,7 @@ bool Optimizer::runKmeReachStep(TourSolution& solution, int iteration)
 		this->second_moment = Eigen::Vector3d::Zero();
 		this->num_kme_steps = 0;
 	}
-	double learning_rate = this->settings.step_sizes.kme_learning_rate;
-	if (is_reconfiguration_step && this->settings.step_sizes.room_learning_rate > 0.0)
-		learning_rate = this->settings.step_sizes.room_learning_rate;
+	const double learning_rate = this->settings.step_sizes.kme_learning_rate;
 	const double min_step = this->settings.step_sizes.min_step;
 	// Adam (Kingma and Ba, 2015), the same constants as the SGD baseline.
 	const double first_moment_decay = 0.9;
@@ -389,7 +380,7 @@ bool Optimizer::runCpdStep(TourSolution& solution, int iteration)
 	this->is_guessing_detours = false;
 	auto is_move_kept = [&]()
 	{
-		const bool adds_reconfiguration = this->settings.method_switches.use_kme && this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
+		const bool adds_reconfiguration = this->isAllReached(solution.placement_ik) && tour_after_move.num_reconfigurations > solution.num_reconfigurations;
 		// CPD never gives up a reached viewpoint; reach belongs to KME.
 		const bool loses_viewpoint = tour_after_move.placement_ik.num_reached < solution.placement_ik.num_reached;
 		return tour_after_move.total_cost < solution.total_cost - 1e-9 && !adds_reconfiguration && !loses_viewpoint;

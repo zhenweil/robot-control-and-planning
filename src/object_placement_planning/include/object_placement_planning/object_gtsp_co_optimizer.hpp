@@ -102,7 +102,6 @@ struct DescentLimits
 // Method parts that can be switched off for ablations.
 struct MethodSwitches
 {
-	bool use_kme = true;  // the KME move; off leaves the object where it starts
 	bool use_cpd = false;  // object moves that lower the tour cost
 	bool use_slide = true;  // pose slides along self-motion
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
@@ -111,7 +110,6 @@ struct MethodSwitches
 // Cost terms.
 struct CostWeights
 {
-	double reached_share = 0.0;  // share of the KME push for all reached viewpoints together; missed ones get the rest
 	double collision_search_distance = 0.02;  // m beyond the clearance; KME counts link pairs inside it; negative = no collision margins
 	double through_object_charge = 3.0;  // rad added to an edge whose straight line hits the object. TODO: try a higher through object charge.
 };
@@ -121,7 +119,6 @@ struct StepSizes
 {
 	double min_step = 0.001;  // m
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
-	double room_learning_rate = -1.0;  // m, Adam step once all are reached; 0 or less = same as kme_learning_rate
 	double cpd_step_size = 0.005;  // m, fixed step of the end-of-descent CPD move
 	int max_line_search_tries = 4;  // halvings per step
 	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides

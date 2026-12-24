@@ -69,7 +69,6 @@ DescentLimits ReadDescentLimits(rclcpp::Node& node)
 MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 {
 	MethodSwitches switches;
-	switches.use_kme = GetParameter<bool>(node, "kme_room", true);
 	switches.use_cpd = GetParameter<bool>(node, "cpd_move", false);
 	switches.use_slide = GetParameter<bool>(node, "kme_slide", true);
 	switches.use_no_reversal = GetParameter<bool>(node, "kme_no_reversal", true);
@@ -79,7 +78,6 @@ MethodSwitches ReadMethodSwitches(rclcpp::Node& node)
 CostWeights ReadCostWeights(rclcpp::Node& node)
 {
 	CostWeights weights;
-	weights.reached_share = GetParameter<double>(node, "kme_reached_share", 0.0);
 	weights.collision_search_distance = GetParameter<double>(node, "kme_collision_search_distance", 0.02);
 	weights.through_object_charge = GetParameter<double>(node, "kme_through_object_charge", 3.0);
 	return weights;
@@ -89,7 +87,6 @@ StepSizes ReadStepSizes(rclcpp::Node& node)
 {
 	StepSizes steps;
 	steps.kme_learning_rate = GetParameter<double>(node, "kme_learning_rate", 0.02);
-	steps.room_learning_rate = GetParameter<double>(node, "kme_room_learning_rate", -1.0);
 	steps.cpd_step_size = GetParameter<double>(node, "kme_cpd_step_size", 0.005);
 	steps.min_step = GetParameter<double>(node, "kme_min_step", 0.001);
 	steps.max_line_search_tries = GetIntParameter(node, "kme_max_line_search_tries", 4);
