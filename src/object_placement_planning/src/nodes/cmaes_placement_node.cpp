@@ -85,27 +85,18 @@ public:
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
-		// A new best that reaches every viewpoint is refined (object held still) and planned, as for SGD; the cheapest plannable tour is kept.
-		const double refine_time_budget = this->getParameter<double>("baseline_refine_time_budget_sec", 60.0);	// s per refinement
-		// One refiner for the whole run: destroying an Optimizer crashes later OMPL planning.
-		object_gtsp_co_optimize::Settings refine_settings = settings;
-		refine_settings.descent_limits.refine_time_budget = refine_time_budget;
-		object_gtsp_co_optimize::Optimizer refiner(this->shared_from_this(), model, scene, group_name, viewpoints, object_rotation, home_pose, refine_settings, object_gtsp_co_optimize::ProgressDisplay{mesh_path, mesh_scale, false, nullptr});
-		// Returns the refined tour and its planned length in m (-1 if it misses a viewpoint).
-		auto RefineTourAndMeasureLength = [&](const Eigen::Vector3d& position)
+		// A new best that reaches every viewpoint is refined on its own poses, as for SGD; it is kept if its tour has no failed edge and is the shortest so far.
+		auto MeasurePlannedLength = [&](const object_gtsp_co_optimize::TourSolution& solution)
 		{
-			object_gtsp_co_optimize::TourSolution solution = refiner.refineTour(refiner.solveIkForAllViewpoints(position, std::vector<Joints>(viewpoints.size(), home_pose), {}));
-			if (solution.placement_ik.num_reached < num_viewpoint)
-				return std::make_pair(solution, -1.0);
-			// Measured on the paths the refinement scored; a failed edge counts the failed cost.
+			// Measured on the scored paths; a failed edge counts the failed cost.
 			double planned_length = 0.0;
 			for (const std::array<double, 4>& edge : MeasureTourEdgePaths(model, group_name, "tool0", solution.edge_paths, solution.edge_used_ompl))
 				planned_length += edge[0] < 0.0 ? settings.tour_settings.failed_edge_cost : edge[0];
-			return std::make_pair(solution, planned_length);
+			return planned_length;
 		};
 		bool has_plannable_tour = false;
 		object_gtsp_co_optimize::TourSolution kept_tour;
-		double best_planned_length = -1.0;  // m, of the kept refined tour
+		double best_planned_length = -1.0;  // m, of the kept tour
 		Eigen::Vector3d best_tour_position = best_solution.placement_ik.object_position;
 
 		cmaes::Cmaes search(best_solution.placement_ik.object_position, initial_step_size, static_cast<unsigned int>(random_seed), population_size);
@@ -134,9 +125,10 @@ public:
 				best_solution = generation.front();
 			if (improved && best_solution.placement_ik.num_reached == num_viewpoint)
 			{
-				const auto [refined_tour, planned_length] = RefineTourAndMeasureLength(best_solution.placement_ik.object_position);
+				const object_gtsp_co_optimize::TourSolution refined_tour = optimizer.refineTour(best_solution.placement_ik);
+				const double planned_length = MeasurePlannedLength(refined_tour);
 				// A tour with a failed edge cannot be executed: it is never kept.
-				const bool is_cheapest = refined_tour.placement_ik.num_reached == num_viewpoint && refined_tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasShorterTour(refined_tour, kept_tour);
+				const bool is_cheapest = refined_tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasShorterTour(refined_tour, kept_tour);
 				if (is_cheapest)
 				{
 					has_plannable_tour = true;
@@ -150,7 +142,7 @@ public:
 			RCLCPP_INFO(this->get_logger(), "generation %d: best of generation reached %d/%d  gap sum %.4f m  reconfigurations %d  tour length %.2f  cost %.2f%s | mean abs (%.4f, %.4f, %.4f)  step %.4f m  %d evaluations  %.0f s", num_generations, generation.front().placement_ik.num_reached, num_viewpoint, generation.front().placement_ik.gap_sum, generation.front().num_reconfigurations, generation.front().tour_length, generation.front().total_cost, improved ? "  <-- new best" : "", mean(0), mean(1), mean(2), search.getStepSize(), num_evaluations, GetElapsedSeconds());
 		}
 		const double seconds = GetElapsedSeconds();
-		// Success needs a refined tour that plans; the result is the kept tour's position.
+		// Success needs a kept tour with no failed edge; the result is its position.
 		const bool all_reached = has_plannable_tour;
 		this->logSolution("best", best_solution, num_viewpoint);
 		RCLCPP_INFO(this->get_logger(), "Done. Object abs (%.4f, %.4f, %.4f) m -- reaches %d/%d poses, %d generations, %d evaluations (%.1f s).", best_solution.placement_ik.object_position.x(), best_solution.placement_ik.object_position.y(), best_solution.placement_ik.object_position.z(), best_solution.placement_ik.num_reached, num_viewpoint, num_generations, num_evaluations, seconds);
@@ -170,7 +162,7 @@ public:
 		out["generations"] = num_generations;
 		out["evaluations"] = num_evaluations;
 		out["seconds"] = seconds;
-		// The kept refined tour, measured as the final check (path from the first viewpoint); the sweep uses it directly.
+		// The kept tour; the sweep reads these fields.
 		out["has_refined_tour"] = has_plannable_tour;
 		out["refined_planned_length_m"] = best_planned_length;
 		out["refined_reconfigurations"] = has_plannable_tour ? kept_tour.num_reconfigurations : -1;
