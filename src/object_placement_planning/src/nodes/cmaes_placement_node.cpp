@@ -136,7 +136,7 @@ public:
 					best_planned_length = planned_length;
 					best_tour_position = best_solution.placement_ik.object_position;
 				}
-				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.3f m, %d reconfigurations (best plannable cost %.2f)%s", num_generations, refined_tour.num_failed_edges, refined_tour.total_cost, planned_length, refined_tour.num_reconfigurations, kept_tour.total_cost, is_cheapest ? "  <-- kept" : "");
+				RCLCPP_INFO(this->get_logger(), "generation %d: refined new best: %d tour edges fail, cost %.2f, planned length %.3f m, %d reconfigurations (best plannable cost %.2f)%s", num_generations, refined_tour.num_failed_edges, refined_tour.total_cost, planned_length, refined_tour.num_reconfigurations, kept_tour.total_cost, is_better_tour ? "  <-- kept" : "");
 			}
 			const Eigen::VectorXd& mean = search.getMean();
 			RCLCPP_INFO(this->get_logger(), "generation %d: best of generation reached %d/%d  gap sum %.4f m  reconfigurations %d  tour length %.2f  cost %.2f%s | mean abs (%.4f, %.4f, %.4f)  step %.4f m  %d evaluations  %.0f s", num_generations, generation.front().placement_ik.num_reached, num_viewpoint, generation.front().placement_ik.gap_sum, generation.front().num_reconfigurations, generation.front().tour_length, generation.front().total_cost, improved ? "  <-- new best" : "", mean(0), mean(1), mean(2), search.getStepSize(), num_evaluations, GetElapsedSeconds());
