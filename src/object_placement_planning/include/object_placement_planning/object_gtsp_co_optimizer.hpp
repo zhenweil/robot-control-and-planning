@@ -81,10 +81,8 @@ struct TourSolution
 
 // Most reached, fewest failed edges, fewest reconfigurations, then lowest cost.
 bool HasFewerReconfigurations(const TourSolution& candidate, const TourSolution& incumbent);
-// Most reached, shortest tour, then fewest reconfigurations.
-bool HasShorterTour(const TourSolution& candidate, const TourSolution& incumbent);
 bool HasFewerReconfigurationsOrShorterTour(const TourSolution& candidate, const TourSolution& incumbent);
-// Like HasShorterTour, but while viewpoints are missed a smaller gap breaks ties in the reached count.
+// Like HasFewerReconfigurations, but while viewpoints are missed a smaller gap breaks ties in the reached count.
 bool IsBetterSolution(const TourSolution& candidate, const TourSolution& other);
 
 // Search box and run limits.

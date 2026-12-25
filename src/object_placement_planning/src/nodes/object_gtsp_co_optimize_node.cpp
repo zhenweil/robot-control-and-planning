@@ -77,7 +77,7 @@ public:
 		const object_gtsp_co_optimize::ProgressDisplay progress_display{this->mesh_path, this->mesh_scale, this->show_tool_path, progress_publisher};
 		object_gtsp_co_optimize::Optimizer optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, settings, progress_display);
 		// Keep searching until the budget is used: every start that reaches all viewpoints solves its tour and frees its broken edges, and the
-		// shortest tour is kept. The search time is the time to the first all-reached spot.
+		// tour with the fewest reconfigurations is kept. The search time is the time to the first all-reached spot.
 		object_gtsp_co_optimize::TourSolution solution = optimizer.runDescent(this->start_position);
 		const double first_descent_begin = 0.0;
 		object_gtsp_co_optimize::TourSolution fewest_solution = optimizer.getFewestReconfigurationsSolution();
@@ -86,7 +86,7 @@ public:
 		double search_seconds = -1.0;
 		int num_tours = 0;
 		int num_restarts = 0;
-		// A descent that reached all viewpoints returns the shortest tour it found.
+		// A descent that reached all viewpoints returns the tour with the fewest reconfigurations it found.
 		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner, double descent_begin)
 		{
 			if (found.placement_ik.num_reached < num_viewpoints)
@@ -110,7 +110,7 @@ public:
 				return;
 			}
 			++num_tours;
-			const bool is_best = !has_tour || object_gtsp_co_optimize::HasShorterTour(found, best_tour);
+			const bool is_best = !has_tour || object_gtsp_co_optimize::HasFewerReconfigurations(found, best_tour);
 			RCLCPP_INFO(this->get_logger(), "Tour %d at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_reconfigurations, found.num_failed_edges, found.tour_length, found.total_cost, is_best ? "  <-- kept" : "");
 			if (is_best)
 			{
@@ -299,7 +299,7 @@ public:
 			}
 			result_json["edge_paths"].append(path_json);
 		}
-		// Second tour kept: fewest reconfigurations; the fields above are the cheapest.
+		// Second tour kept: the fewest-reconfiguration one, now the same rule as the tour above.
 		if (fewest_solution.placement_ik.num_reached == num_viewpoints)
 		{
 			double fewest_planned_length = 0.0;  // m

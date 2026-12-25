@@ -186,7 +186,7 @@ private:
 	}
 
 	// All reached: the object stays where it is, and the tour is solved and refined, as in the co-optimize node. The search goes on
-	// until the budget is used, and the cheapest tour is kept.
+	// until the budget is used, and the tour with the fewest reconfigurations is kept.
 	void solveTourAtReachedSpot(const Eigen::Vector3d& position, const StepResult& step, int step_index)
 	{
 		if (!this->has_plannable_tour)
@@ -206,9 +206,9 @@ private:
 		const double tour_start = (this->steady_clock.now() - this->start_time).seconds();
 		const object_gtsp_co_optimize::TourSolution tour = this->ik_solver->refineTour(step.placement_ik);
 		// A tour with a failed edge cannot be executed: it is never kept.
-		const bool is_cheapest = tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasShorterTour(tour, this->kept_solution);
+		const bool is_better_tour = tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasFewerReconfigurations(tour, this->kept_solution);
 		RCLCPP_INFO(this->get_logger(), "restart %d step %d: all reached; tour refined in %.1f s: %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", this->num_restarts + 1, step_index, (this->steady_clock.now() - this->start_time).seconds() - tour_start, tour.num_reconfigurations, tour.num_failed_edges, tour.tour_length, tour.total_cost, is_cheapest ? "  <-- kept" : "");
-		if (is_cheapest)
+		if (is_better_tour)
 		{
 			this->kept_solution = tour;
 			this->best_step = step;

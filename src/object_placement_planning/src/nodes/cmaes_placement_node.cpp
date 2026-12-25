@@ -85,7 +85,7 @@ public:
 		int num_evaluations = 1;
 		this->logSolution("start", best_solution, num_viewpoint);
 
-		// A new best that reaches every viewpoint is refined on its own poses, as for SGD; it is kept if its tour has no failed edge and is the shortest so far.
+		// A new best that reaches every viewpoint is refined on its own poses, as for SGD; it is kept if its tour has no failed edge and has the fewest reconfigurations so far.
 		auto MeasurePlannedLength = [&](const object_gtsp_co_optimize::TourSolution& solution)
 		{
 			// Measured on the scored paths; a failed edge counts the failed cost.
@@ -128,8 +128,8 @@ public:
 				const object_gtsp_co_optimize::TourSolution refined_tour = optimizer.refineTour(best_solution.placement_ik);
 				const double planned_length = MeasurePlannedLength(refined_tour);
 				// A tour with a failed edge cannot be executed: it is never kept.
-				const bool is_cheapest = refined_tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasShorterTour(refined_tour, kept_tour);
-				if (is_cheapest)
+				const bool is_better_tour = refined_tour.num_failed_edges == 0 && object_gtsp_co_optimize::HasFewerReconfigurations(refined_tour, kept_tour);
+				if (is_better_tour)
 				{
 					has_plannable_tour = true;
 					kept_tour = refined_tour;
