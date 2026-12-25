@@ -23,6 +23,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "object_placement_planning/cmaes.hpp"
+#include "object_placement_planning/restart_spot_chooser.hpp"
 #include "object_placement_planning/joint_travel.hpp"
 #include "object_placement_planning/object_gtsp_co_optimize_setup.hpp"
 #include "object_placement_planning/object_gtsp_co_optimizer.hpp"
@@ -123,8 +124,21 @@ public:
 		const bool use_restart_cmaes = object_gtsp_co_optimize::GetParameter<bool>(*this, "kme_restart_cmaes", false);
 		const int num_random_restarts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "kme_restart_cmaes_random_restarts", 2));
 		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_cmaes_initial_step", 0.05);
+		// kme_restart_statistics_mode: off, cmaes_blend, elite_gaussian or kernel_ucb; the statistics are used more as the history grows.
+		const std::string statistics_mode = object_gtsp_co_optimize::GetParameter<std::string>(*this, "kme_restart_statistics_mode", "off");
+		const bool use_blended_cmaes = statistics_mode == "cmaes_blend";
+		const bool use_spot_chooser = statistics_mode == "elite_gaussian" || statistics_mode == "kernel_ucb";
+		object_gtsp_co_optimize::RestartStatisticsSettings statistics_settings;
+		statistics_settings.warmup_descents = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_statistics_warmup", statistics_settings.warmup_descents);
+		statistics_settings.elite_fraction = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_elite_fraction", statistics_settings.elite_fraction);
+		statistics_settings.inflation = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_elite_inflation", statistics_settings.inflation);
+		statistics_settings.minimum_sigma = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_elite_minimum_sigma", statistics_settings.minimum_sigma);
+		statistics_settings.kernel_bandwidth = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_kernel_bandwidth", statistics_settings.kernel_bandwidth);
+		statistics_settings.exploration_weight = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_kernel_exploration", statistics_settings.exploration_weight);
+		object_gtsp_co_optimize::RestartSpotChooser spot_chooser(statistics_settings, statistics_mode, limits.search_box_lower_bound, limits.search_box_upper_bound, static_cast<unsigned int>(settings.ik_settings.random_ik_seed) + 7919u);
+		const bool keeps_history = use_restart_cmaes || use_blended_cmaes || use_spot_chooser;
 		std::vector<object_gtsp_co_optimize::TourSolution> scored_samples;
-		if (use_restart_cmaes)
+		if (keeps_history)
 			scored_samples = optimizer.getScoredSamples();
 		std::unique_ptr<cmaes::Cmaes> restart_search;
 		Eigen::Vector3d last_told_best_position = Eigen::Vector3d::Constant(std::numeric_limits<double>::max());
@@ -142,7 +156,13 @@ public:
 			const double y = restart_y(restart_rng);
 			const double z = restart_z(restart_rng);
 			Eigen::Vector3d restart_spot(x, y, z);
-			if (use_restart_cmaes && num_restarts > num_random_restarts)
+			const bool follows_statistics = (use_blended_cmaes || use_spot_chooser) && spot_chooser.shouldUseStatistics(num_restarts);
+			if (use_spot_chooser && follows_statistics)
+			{
+				restart_spot = spot_chooser.chooseSpot(scored_samples);
+				RCLCPP_INFO(this->get_logger(), "restart %d follows the statistics (%s): %zu scored steps", num_restarts, statistics_mode.c_str(), scored_samples.size());
+			}
+			if ((use_restart_cmaes && num_restarts > num_random_restarts) || (use_blended_cmaes && follows_statistics))
 			{
 				std::sort(scored_samples.begin(), scored_samples.end(), object_gtsp_co_optimize::IsBetterSolution);
 				if (!restart_search)
@@ -172,7 +192,7 @@ public:
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
 			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
 			consider(restarted, restart_optimizer, descent_begin);
-			if (use_restart_cmaes)
+			if (keeps_history)
 				scored_samples.insert(scored_samples.end(), restart_optimizer.getScoredSamples().begin(), restart_optimizer.getScoredSamples().end());
 			// The best reach so far: most reached, then smallest gap.
 			const bool reaches_more = restarted.placement_ik.num_reached > solution.placement_ik.num_reached;
