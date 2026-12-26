@@ -73,7 +73,7 @@ A coverage path starts at the robot arm home configuration $q_0$ and visits each
 \begin{figure}[t]
 \centering
 \input{figures/flowchart}
-\caption{Pipeline overview. The method runs KME (orange). While viewpoints are missed, the object first moves toward the end-effector positions of their closest IK, and KME then expands the kinematic margins of the missed viewpoints; once all are reached, KME reduces the remaining reconfigurations. After each move step, the GTSP updates the coverage path (green). The loop repeats until the solution stops improving, and the final path is checked with OMPL.}
+\caption{Pipeline overview. Starting from an initial position, KME (orange) computes the object movement using the closest IK solutions of the missed viewpoints. Once all viewpoints are reached, a GTSP (green) is planned once to determine the viewpoint order. KME then continues to move the object using the IK solutions of all viewpoints. The coverage path is evaluated with the planned order (yellow), and the best one so far is kept. If any viewpoint becomes missed again, KME reverts to the closest IK solutions of the missed viewpoints only. Once KME converges, a new start position is selected by UCB (blue). The best coverage path found within the time limit is returned.}
 \label{fig:overview}
 \end{figure}
 

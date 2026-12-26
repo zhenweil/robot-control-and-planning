@@ -1,33 +1,33 @@
-% Pipeline flowchart (fig:overview). Matches Algorithm 1 and object_gtsp_co_optimizer.cpp: one iteration =
-% reach move or KME on missed viewpoints, or, once all are reached, KME on reconfigurations; then the GTSP update. Every object move re-solves the closest IK and the GTSP (green blocks).
+% Pipeline flowchart (fig:overview). Matches object_gtsp_co_optimizer.cpp: KME steps, one GTSP when all are reached, UCB-style restarts.
 \begin{tikzpicture}[
   font=\footnotesize,
-  box/.style={draw, rounded corners=2pt, align=center, minimum height=6mm, inner sep=2pt, text width=#1},
-  box/.default=30mm,
-  gtsp/.style={box=#1, fill=green!12},
-  gtsp/.default=46mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=7mm, inner sep=2pt, text width=#1},
+  box/.default=28mm,
   arr/.style={-{Stealth[length=1.6mm]}, semithick},
   lab/.style={font=\scriptsize, inner sep=1pt},
   dec/.style={draw, diamond, aspect=2.6, align=center, inner sep=0.3pt, fill=gray!8}
 ]
-  \node[box=50mm] (init) at (0,0) {Initial object position $p_0$:\\closest IK and GTSP};
-  \node[dec] (all) at (0,-1.25) {All viewpoints\\reached?};
-  \node[box] (reach) at (-1.75,-2.6) {Move object toward the closest-IK end-effector positions};
-  \node[box, fill=orange!15] (kmem) at (-1.75,-3.8) {KME on\\missed viewpoints};
-  \node[box, fill=orange!15] (kmer) at (1.75,-2.6) {KME on\\reconfigurations};
-  \node[gtsp] (g1) at (0,-4.95) {IK and GTSP update};
-  \node[dec] (any) at (0,-6.2) {Solution\\improved?};
-  \node[box=20mm] (done) at (-2.45,-7.4) {Final check\\with OMPL};
+  \node[box=36mm] (init) at (0,0) {Initial object position $p_0$};
+  \node[box=36mm] (ik) at (0,-1.1) {IK and closest IK};
+  \node[dec] (all) at (0,-2.25) {All viewpoints\\reached?};
+  \node[box=26mm, fill=orange!15] (missed) at (-1.9,-3.6) {KME step on\\missed viewpoints};
+  \node[dec] (planned) at (2.1,-3.45) {Order\\planned?};
+  \node[box=28mm, fill=green!12] (gtsp) at (2.1,-4.6) {Plan GTSP};
+  \node[box=28mm, fill=orange!15] (every) at (2.1,-5.7) {KME step on all\\viewpoints};
+  \node[box=28mm, fill=yellow!20] (eval) at (2.1,-6.9) {Evaluate tour with\\planned order};
+  \node[box=26mm, fill=blue!12] (restart) at (-1.9,-5.0) {Restart from a position chosen by UCB};
 
-  \coordinate (loopin) at (0,-0.6);
-  \def\xr{3.55}
-  \draw[arr] (init) -- (all);
-  \draw[arr] (all.west) -| node[lab, above, pos=0.3] {no} (reach.north);
-  \draw[arr] (all.east) -| node[lab, above, pos=0.3] {yes} (kmer.north);
-  \draw[arr] (reach) -- (kmem);
-  \draw[arr] (kmem.south) -- (kmem.south |- g1.north);
-  \draw[arr] (kmer.south) -- (kmer.south |- g1.north);
-  \draw[arr] (any.west) -| node[lab, above, pos=0.3] {no, all reached} (done.north);
-  \draw[semithick] (any.east) -- node[lab, above] {otherwise} (\xr,-6.2);
-  \draw[arr] (\xr,-6.2) -- (\xr,-0.6) -- (loopin);
+  \draw[arr] (init) -- (ik);
+  \draw[arr] (ik) -- (all);
+  \draw[arr] (all.west) -| node[lab, above, pos=0.3] {no} (missed.north);
+  \draw[arr] (all.east) -| node[lab, above, pos=0.3] {yes} (planned.north);
+  \draw[arr] (missed.west) -- ++(-0.6,0) |- (ik.west);
+  \draw[arr] (planned.south) -- node[lab, right] {no} (gtsp.north);
+  \draw[arr] (planned.west) -- node[lab, above] {yes} (0.1,-3.45) -- (0.1,-5.7) -- (every.west);
+  \draw[arr] (gtsp) -- (every);
+  \draw[arr] (every) -- (eval);
+  \draw[arr] (eval.east) -- (3.9,-6.9) -- (3.9,-1.1) -- (ik.east);
+  \node[lab, rotate=90] at (4.15,-4.0) {not converged};
+  \draw[arr] (eval.west) -- node[lab, above, pos=0.35] {converged} (-1.9,-6.9) -- (restart.south);
+  \draw[arr] (restart.west) -- ++(-0.9,0) |- (init.west);
 \end{tikzpicture}
