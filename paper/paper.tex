@@ -104,14 +104,14 @@ When there is no valid IK solution for a viewpoint, we use the Levenberg--Marqua
 \begin{equation}
 \begin{split}
 E(q) = {}&\underbrace{\lVert e_p \rVert^2 + w_o \lVert e_o \rVert^2}_{\text{pose error}}
-+ \underbrace{w_c \textstyle\sum_k \max(0, c - d_k)^2}_{\text{clearance margin}} \\
++ \underbrace{\textstyle\sum_k \max(0, c - d_k)^2}_{\text{clearance margin}} \\
 &+ \underbrace{w_l \textstyle\sum_j s_j^2 / (1 - s_j^2)}_{\text{joint-limit margin}},
 \end{split}
 \label{eq:closest}
 \end{equation}
-where $w_o$, $w_c$, and $w_l$ are weighting coefficients. The pose error term measures how far the end-effector is from the viewpoint, where $e_p$ and $e_o$ are the position and orientation errors; the clearance term penalizes any collision-pair distance $d_k$ below a threshold $c$; and the joint-limit term penalizes joints more steeply as they approach their limits, where $s_j \in (-1, 1)$ is the normalized position of joint $j$ within its range. The singularity term is left out because the closest IK of an out-of-reach viewpoint is usually near a singularity, with the robot arm fully stretched toward it; penalizing it would pull the closest IK away from the viewpoint. The singularity issue is handled later by KME.
+where $w_o$ and $w_l$ are weighting coefficients. The pose error term measures how far the end-effector is from the viewpoint, where $e_p$ and $e_o$ are the position and orientation errors; the clearance term penalizes any collision-pair distance $d_k$ below a threshold $c$; and the joint-limit term penalizes joints more steeply as they approach their limits, where $s_j \in (-1, 1)$ is the normalized position of joint $j$ within its range. The singularity term is left out so that the robot arm can stretch as far as possible toward the missed viewpoint to maximize reach. The singularity issue is handled later by KME.
 
-The LM solve starts from the viewpoint's previous IK and from three additional random starts. We keep the lowest-cost IK that is collision-free and whose end-effector has an unobstructed path to the viewpoint.
+The LM solve starts from the viewpoint's previous IK. We keep the solution only if it is collision-free and its end-effector has an unobstructed path to the viewpoint.
 
 \subsection{Kinematic Margin Expansion}
 \label{sec:kme}
