@@ -67,12 +67,7 @@ The upper confidence bound (UCB) rule~\cite{auer2002} picks the next option by a
 \label{sec:problem}
 Consider a fixed-base robot arm with $n$ DOF ($n = 6$ or $7$), and let $q \in \mathbb{R}^n$ denote its joint configuration and $T(q) \in SE(3)$ denote its end-effector pose in the base frame. The robot arm must visit, in any order, a set of $N$ viewpoints $\{V_i\}_{i=1}^{N} \subset SE(3)$, precomputed from the object's surface geometry expressed in the object frame. The object is initially placed at position $p_0 \in \mathbb{R}^3$ in the base frame with its orientation fixed, and may translate freely inside a 3D search box $B$. At an object position $p$, a viewpoint $V_i$ is reached if it has a collision-free IK solution $q_i$ within the joint limits.
 
-A coverage path starts at the robot arm home configuration $q_0$ and visits each viewpoint once in an order $\pi$, where $q_i$ denotes the IK solution at viewpoint $V_i$. The length of the coverage path is its total joint-space distance
-\begin{equation}
-L(\pi, Q) = \sum_{k=1}^{N} \lVert q_{\pi(k)} - q_{\pi(k-1)} \rVert_2 ,
-\label{eq:length}
-\end{equation}
-with $q_{\pi(0)} = q_0$. A \emph{reconfiguration}~\cite{wang2024iklink} occurs when the robot arm fails to track a straight line in Cartesian space between two consecutive viewpoints. The goal is to find an object position $p \in B$, a viewpoint order $\pi$ and an IK solution for each viewpoint, such that every viewpoint is reached and both the coverage path length $L$ and the number of reconfigurations $R$ are minimized.
+A coverage path starts at the robot arm home configuration $q_0$ and visits each viewpoint once in an order $\pi$, where $q_i$ denotes the IK solution at viewpoint $V_i$. Its length $L$ is the total end-effector travel distance. A \emph{reconfiguration}~\cite{wang2024iklink} occurs when the end-effector fails to track a straight line in Cartesian space between two consecutive viewpoints. The goal is to find an object position $p \in B$, a viewpoint order $\pi$ and an IK solution for each viewpoint, such that every viewpoint is reached and both the coverage path length $L$ and the number of reconfigurations $R$ are minimized.
 
 \section{Method}
 \begin{figure}[t]
@@ -205,7 +200,7 @@ At a candidate position, each viewpoint's IK is solved by damped least squares s
 
 \subsection{GTSP Replanning}
 \label{sec:gtsp}
-At every evaluated object position, the viewpoint order and IK solutions are replanned as a GTSP over IK candidates, starting from $q_0$ with the joint-space distance~\eqref{eq:length} as motion cost. The candidates of each viewpoint are its current IK solution and the IK solutions started from its neighbors along the path and from four fixed random configurations. The GTSP is solved by 2-opt, warm-started from the current order. Because reconfigurations are known only after tracking, each reconfiguring motion on the solved path is charged $w_r = 2$ and the GTSP is solved again, for two rounds.
+At every evaluated object position, the viewpoint order and IK solutions are replanned as a GTSP over IK candidates, starting from $q_0$ with the tool-tip distance as motion cost. The candidates of each viewpoint are its current IK solution and the IK solutions started from its neighbors along the path and from four fixed random configurations. The GTSP is solved by 2-opt, warm-started from the current order. Because reconfigurations are known only after tracking, each reconfiguring motion on the solved path is charged $w_r = 2$ and the GTSP is solved again, for two rounds.
 
 \section{Experiments}
 \subsection{Setup}
