@@ -11,6 +11,7 @@ namespace object_gtsp_co_optimize
 
 constexpr double spot_key_resolution = 1e-6;  // m
 constexpr int num_candidates = 400;
+constexpr double warmup_descents = 4.0;
 constexpr size_t smallest_history = 3;
 constexpr double kernel_bandwidth = 0.05;  // m, how far a tried spot informs its neighbours
 constexpr double prior_score = 0.5;
@@ -18,6 +19,13 @@ constexpr double prior_score = 0.5;
 RestartSpotChooser::RestartSpotChooser(const Eigen::Vector3d& lower_bound, const Eigen::Vector3d& upper_bound, unsigned int random_seed)
 	: lower_bound(lower_bound), upper_bound(upper_bound), random_generator(random_seed)
 {
+}
+
+bool RestartSpotChooser::shouldUseHistory(int num_finished_descents)
+{
+	const double finished = static_cast<double>(num_finished_descents);
+	std::uniform_real_distribution<double> coin(0.0, 1.0);
+	return coin(this->random_generator) < finished / (finished + warmup_descents);
 }
 
 // Candidate score: kernel-weighted rank of nearby tried spots plus the distance to the nearest tried spot over the box diagonal.

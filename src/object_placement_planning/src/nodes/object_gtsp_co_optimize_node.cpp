@@ -148,7 +148,7 @@ public:
 			const double y = restart_y(restart_rng);
 			const double z = restart_z(restart_rng);
 			Eigen::Vector3d restart_spot(x, y, z);
-			if (use_spot_chooser)
+			if (use_spot_chooser && spot_chooser.shouldUseHistory(num_restarts))
 			{
 				restart_spot = spot_chooser.chooseSpot(scored_samples);
 				RCLCPP_INFO(this->get_logger(), "restart %d is history guided: %zu scored steps", num_restarts, scored_samples.size());

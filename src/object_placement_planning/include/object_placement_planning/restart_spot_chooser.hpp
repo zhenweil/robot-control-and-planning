@@ -16,6 +16,8 @@ class RestartSpotChooser
 public:
 	RestartSpotChooser(const Eigen::Vector3d& lower_bound, const Eigen::Vector3d& upper_bound, unsigned int random_seed);
 
+	// True with probability n / (n + 4) after n finished descents: the more history, the more it is followed.
+	bool shouldUseHistory(int num_finished_descents);
 	// The best-scoring random candidate; a uniform spot while the history is empty.
 	Eigen::Vector3d chooseSpot(const std::vector<TourSolution>& history);
 
