@@ -91,12 +91,12 @@ The kinematic margins of a configuration $q$ at object position $p$ consist of i
 \end{equation}
 where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; and $f_q$, $f_\sigma$, and $f_d$ are normalization factors.
 
-KME moves the object along the direction that increases the smooth minimum of the margins at object position $p$:
+KME moves the object along the gradient of the smooth minimum of the margins, averaged over viewpoints:
 \begin{equation}
-\tilde{M}(p) = -\log \sum_{i} \sum_{m \in \mathcal{M}(q_i, p)} e^{-m},
+\tilde{M}(p) = \operatorname*{mean}_{i} \Big( -\log \sum_{m \in \mathcal{M}(q_i, p)} e^{-m} \Big),
 \label{eq:margin}
 \end{equation}
-where the inner sum adds up the three types of margins of one missed viewpoint at its closest IK $q_i$ (Sec.~\ref{sec:closest}), and the outer sum adds up all missed viewpoints. Unlike a hard minimum, whose gradient follows only the tightest margin, the smooth minimum blends the gradients of all margins, while assigning the most weight to the tightest.
+where $q_i$ is the IK solution of viewpoint $i$ (the closest IK if it is a missed viewpoint, Sec.~\ref{sec:closest}). Unlike a hard minimum, whose gradient follows only the tightest margin, the smooth minimum blends the gradients of all margins, while assigning the most weight to the tightest.
 
 \subsection{Closest IK}
 \label{sec:closest}
