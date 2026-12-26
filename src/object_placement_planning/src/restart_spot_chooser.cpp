@@ -11,19 +11,23 @@ namespace object_gtsp_co_optimize
 
 constexpr double spot_key_resolution = 1e-6;  // m
 constexpr int num_candidates = 400;
+constexpr size_t smallest_history = 3;
+constexpr double kernel_bandwidth = 0.05;  // m, how far a tried spot informs its neighbours
+constexpr double prior_score = 0.5;
 
 RestartSpotChooser::RestartSpotChooser(const Eigen::Vector3d& lower_bound, const Eigen::Vector3d& upper_bound, unsigned int random_seed)
 	: lower_bound(lower_bound), upper_bound(upper_bound), random_generator(random_seed)
 {
 }
 
-// Candidate score: rank of tried spots (weight 1 / distance squared) plus the distance to the nearest tried spot over the box diagonal.
+// Candidate score: kernel-weighted rank of nearby tried spots plus the distance to the nearest tried spot over the box diagonal.
 Eigen::Vector3d RestartSpotChooser::chooseSpot(const std::vector<TourSolution>& history)
 {
 	const std::vector<Eigen::Vector3d> spots_best_first = this->getDistinctSpotsBestFirst(history);
-	if (spots_best_first.empty())
+	if (spots_best_first.size() < smallest_history)
 		return this->drawUniformSpot();
 	const size_t history_size = spots_best_first.size();
+	const double inverse_two_variance = 1.0 / (2.0 * kernel_bandwidth * kernel_bandwidth);
 	const double box_diagonal = (this->upper_bound - this->lower_bound).norm();
 	Eigen::Vector3d best_spot = this->drawUniformSpot();
 	double best_value = -std::numeric_limits<double>::max();
@@ -33,20 +37,16 @@ Eigen::Vector3d RestartSpotChooser::chooseSpot(const std::vector<TourSolution>& 
 		double weight_sum = 0.0;
 		double weighted_rank_sum = 0.0;
 		double nearest_squared_distance = std::numeric_limits<double>::max();
-		double rank_on_spot = -1.0;
 		for (size_t index = 0; index < history_size; ++index)
 		{
-			const double rank_score = static_cast<double>(history_size - index) / static_cast<double>(history_size);
+			const double rank_score = 1.0 - static_cast<double>(index) / static_cast<double>(history_size - 1);
 			const double squared_distance = (spots_best_first[index] - candidate).squaredNorm();
-			if (squared_distance == 0.0)
-				rank_on_spot = rank_score;
 			nearest_squared_distance = std::min(nearest_squared_distance, squared_distance);
-			weight_sum += 1.0 / squared_distance;
-			weighted_rank_sum += rank_score / squared_distance;
+			const double weight = std::exp(-squared_distance * inverse_two_variance);
+			weight_sum += weight;
+			weighted_rank_sum += weight * rank_score;
 		}
-		double quality = weighted_rank_sum / weight_sum;
-		if (rank_on_spot >= 0.0)
-			quality = rank_on_spot;
+		const double quality = (prior_score + weighted_rank_sum) / (1.0 + weight_sum);
 		const double value = quality + std::sqrt(nearest_squared_distance) / box_diagonal;
 		if (value > best_value)
 		{
@@ -75,14 +75,6 @@ std::vector<Eigen::Vector3d> RestartSpotChooser::getDistinctSpotsBestFirst(const
 			spots.push_back(spot);
 	}
 	return spots;
-}
-
-Eigen::Vector3d RestartSpotChooser::drawUniformSpot()
-{
-	std::uniform_real_distribution<double> draw_x(this->lower_bound.x(), this->upper_bound.x());
-	std::uniform_real_distribution<double> draw_y(this->lower_bound.y(), this->upper_bound.y());
-	std::uniform_real_distribution<double> draw_z(this->lower_bound.z(), this->upper_bound.z());
-	return Eigen::Vector3d(draw_x(this->random_generator), draw_y(this->random_generator), draw_z(this->random_generator));
 }
 
 Eigen::Vector3d RestartSpotChooser::drawUniformSpot()
