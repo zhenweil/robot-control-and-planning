@@ -94,7 +94,7 @@ Eigen::Vector3d RestartSpotChooser::drawFromEliteGaussian(const std::vector<Eige
 	return spot.cwiseMax(this->lower_bound).cwiseMin(this->upper_bound);
 }
 
-// Random spots scored by the kernel-weighted rank of nearby history plus a bonus where the history is thin; the best is taken.
+// Random spots scored by the kernel-weighted rank of nearby history plus the distance to the nearest tried spot; the best is taken.
 Eigen::Vector3d RestartSpotChooser::drawFromKernelSurrogate(const std::vector<Eigen::Vector3d>& spots_best_first)
 {
 	if (spots_best_first.size() < smallest_kernel_history)
@@ -104,6 +104,7 @@ Eigen::Vector3d RestartSpotChooser::drawFromKernelSurrogate(const std::vector<Ei
 	for (size_t index = 0; index < history_size; ++index)
 		rank_scores[index] = 1.0 - static_cast<double>(index) / static_cast<double>(history_size - 1);
 	const double inverse_two_variance = 1.0 / (2.0 * this->settings.kernel_bandwidth * this->settings.kernel_bandwidth);
+	const double box_diagonal = (this->upper_bound - this->lower_bound).norm();
 	Eigen::Vector3d best_spot = this->drawUniformSpot();
 	double best_value = -std::numeric_limits<double>::max();
 	for (int candidate_index = 0; candidate_index < this->settings.num_candidates; ++candidate_index)
@@ -111,14 +112,17 @@ Eigen::Vector3d RestartSpotChooser::drawFromKernelSurrogate(const std::vector<Ei
 		const Eigen::Vector3d candidate = this->drawUniformSpot();
 		double weight_sum = 0.0;
 		double weighted_score_sum = 0.0;
+		double nearest_squared_distance = std::numeric_limits<double>::max();
 		for (size_t index = 0; index < history_size; ++index)
 		{
-			const double weight = std::exp(-(spots_best_first[index] - candidate).squaredNorm() * inverse_two_variance);
+			const double squared_distance = (spots_best_first[index] - candidate).squaredNorm();
+			nearest_squared_distance = std::min(nearest_squared_distance, squared_distance);
+			const double weight = std::exp(-squared_distance * inverse_two_variance);
 			weight_sum += weight;
 			weighted_score_sum += weight * rank_scores[index];
 		}
 		const double predicted_score = (prior_score + weighted_score_sum) / (1.0 + weight_sum);
-		const double exploration_bonus = this->settings.exploration_weight / std::sqrt(1.0 + weight_sum);
+		const double exploration_bonus = std::sqrt(nearest_squared_distance) / box_diagonal;
 		const double value = predicted_score + exploration_bonus;
 		if (value > best_value)
 		{

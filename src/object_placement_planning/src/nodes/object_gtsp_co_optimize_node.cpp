@@ -134,7 +134,6 @@ public:
 		statistics_settings.inflation = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_elite_inflation", statistics_settings.inflation);
 		statistics_settings.minimum_sigma = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_elite_minimum_sigma", statistics_settings.minimum_sigma);
 		statistics_settings.kernel_bandwidth = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_kernel_bandwidth", statistics_settings.kernel_bandwidth);
-		statistics_settings.exploration_weight = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_kernel_exploration", statistics_settings.exploration_weight);
 		object_gtsp_co_optimize::RestartSpotChooser spot_chooser(statistics_settings, statistics_mode, limits.search_box_lower_bound, limits.search_box_upper_bound, static_cast<unsigned int>(settings.ik_settings.random_ik_seed) + 7919u);
 		const bool keeps_history = use_restart_cmaes || use_blended_cmaes || use_spot_chooser;
 		std::vector<object_gtsp_co_optimize::TourSolution> scored_samples;

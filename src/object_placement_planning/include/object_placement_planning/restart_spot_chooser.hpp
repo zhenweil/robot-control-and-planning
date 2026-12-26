@@ -20,7 +20,6 @@ struct RestartStatisticsSettings
 	double minimum_sigma = 0.01;        // m, elite_gaussian: smallest spread along any axis
 	double kernel_bandwidth = 0.05;     // m, kernel_ucb: how far a scored spot informs its neighbours
 	int num_candidates = 400;           // kernel_ucb: random spots scored by the surrogate
-	double exploration_weight = 0.6;    // kernel_ucb: bonus for spots with little history
 };
 
 class RestartSpotChooser
