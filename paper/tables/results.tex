@@ -1,27 +1,50 @@
-% Seed 44, 27 starts (3x3x3 grid) per robot and object, commit 625b07c. Ours: 180 s budget. Baselines: 180 s placement, then up to 60 s of our descent with the object frozen.
-% Success = all 44 viewpoints reached and no failed edge. Path and reconfigurations: mean +- std over the n starts where all three methods succeed.
-% Runs: experiments/start_position_sweep/runs/{ours,sgd,cmaes}_flip_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
-\begin{table}[t]
+% Sweep v469, seeds 6--10 (interim: runs still in progress), 8 search boxes per object and seed, 60 s per run.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test, -- if fewer than 6 cells differ.
+\begin{table*}[t]
 \centering
-\caption{Results over 27 start positions. Path length (rad) and reconfigurations: mean $\pm$ std over the $n$ starts where all methods succeed.}
+\caption{Ours (UCB-KME) against each baseline per robot and object, and over all three objects. A cell is one object, seed, and search box. Better value in bold. Solved: cells with every viewpoint reached and no failed edge. Length (m) and reconfigurations: mean over the cells both methods solve; $p$: one-sided Wilcoxon signed-rank test on these pairs (-- if fewer than six pairs differ). \todo{Update after the last seed.}}
 \label{tab:results}
+\footnotesize
 \setlength{\tabcolsep}{4pt}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{llcccc}
+\begin{tabular}{lllrccccc}
 \toprule
-Object & Method & \multicolumn{2}{c}{xArm7} & \multicolumn{2}{c}{UR5e} \\
+Robot & Object & Baseline & Cells & Solved (ours / base.) & Length (ours / base.) & $p$ & Reconf. (ours / base.) & $p$ \\
 \midrule
- & & Success & Path / Reconf. & Success & Path / Reconf. \\
+\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & \textbf{19} / 16 & 5.86 / \textbf{5.63} & 0.628 & \textbf{1.38} / 1.50 & -- \\
+ &  & SGD & 32 & \textbf{19} / 12 & \textbf{5.49} / 7.73 & 0.006 & \textbf{1.67} / 2.83 & 0.006 \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 32 & 24 / 24 & \textbf{4.03} / 4.23 & 0.228 & \textbf{0.58} / 0.67 & 0.207 \\
+ &  & SGD & 32 & \textbf{24} / 23 & \textbf{4.01} / 4.68 & 0.004 & \textbf{0.61} / 0.78 & 0.051 \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 32 & \textbf{28} / 27 & \textbf{5.84} / 6.87 & 0.200 & \textbf{1.52} / 1.78 & 0.084 \\
+ &  & SGD & 32 & \textbf{28} / 26 & \textbf{5.51} / 6.64 & 0.007 & \textbf{1.46} / 1.88 & 0.019 \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 96 & \textbf{71} / 67 & \textbf{5.20} / 5.63 & 0.260 & \textbf{1.15} / 1.31 & 0.036 \\
+ &  & SGD & 96 & \textbf{71} / 61 & \textbf{4.94} / 6.12 & $<$0.001 & \textbf{1.18} / 1.66 & $<$0.001 \\
 \midrule
-\multirow{3}{*}{\shortstack[l]{Bunny\\($n$=26, 27)}}
- & SGD    & \textbf{27/27} & 32.5$\pm$6.9 / 4.1$\pm$1.5 & \textbf{27/27} & 29.4$\pm$4.1 / 3.5$\pm$1.5 \\
- & CMA-ES & 26/27 & 29.4$\pm$6.9 / 3.8$\pm$1.6 & \textbf{27/27} & 30.8$\pm$7.5 / 3.5$\pm$1.8 \\
- & Ours   & \textbf{27/27} & \textbf{26.6$\pm$4.4} / \textbf{1.8$\pm$1.1} & \textbf{27/27} & \textbf{25.6$\pm$5.1} / \textbf{2.8$\pm$1.3} \\
+\multirow{8}{*}{UR5e} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & 32 / 32 & \textbf{2.72} / 3.33 & 0.058 & \textbf{0.97} / 1.00 & -- \\
+ &  & SGD & 32 & 32 / 32 & \textbf{2.72} / 3.64 & 0.004 & \textbf{0.97} / 1.25 & 0.001 \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 32 & 32 / 32 & \textbf{3.63} / 4.35 & 0.032 & \textbf{0.91} / 0.97 & 0.264 \\
+ &  & SGD & 32 & \textbf{32} / 31 & \textbf{3.61} / 4.05 & 0.031 & 0.90 / \textbf{0.87} & -- \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 32 & 32 / 32 & \textbf{4.98} / 6.02 & 0.009 & \textbf{1.09} / 1.53 & $<$0.001 \\
+ &  & SGD & 32 & \textbf{32} / 31 & 5.01 / \textbf{4.71} & 0.841 & \textbf{1.10} / 1.32 & 0.026 \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 96 & 96 / 96 & \textbf{3.78} / 4.57 & $<$0.001 & \textbf{0.99} / 1.17 & 0.001 \\
+ &  & SGD & 96 & \textbf{96} / 94 & \textbf{3.77} / 4.13 & 0.026 & \textbf{0.99} / 1.15 & 0.001 \\
 \midrule
-\multirow{3}{*}{\shortstack[l]{Armadillo\\($n$=27, 25)}}
- & SGD    & \textbf{27/27} & 30.5$\pm$5.6 / 3.4$\pm$1.8 & \textbf{27/27} & 48.4$\pm$11.1 / 6.4$\pm$2.2 \\
- & CMA-ES & \textbf{27/27} & 30.6$\pm$7.5 / 3.3$\pm$1.4 & 25/27 & 40.8$\pm$5.4 / 5.3$\pm$1.8 \\
- & Ours   & \textbf{27/27} & \textbf{30.4$\pm$5.9} / \textbf{2.2$\pm$1.2} & \textbf{27/27} & \textbf{34.5$\pm$8.3} / \textbf{3.5$\pm$1.5} \\
+\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & 16 / 16 & \textbf{1.63} / 2.14 & 0.248 & \textbf{0.12} / 0.81 & 0.006 \\
+ &  & SGD & 32 & 16 / 16 & \textbf{1.63} / 1.94 & 0.022 & \textbf{0.12} / 0.44 & -- \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 24 & 12 / 12 & \textbf{1.38} / 1.55 & 0.002 & \textbf{0.00} / 0.25 & -- \\
+ &  & SGD & 24 & 12 / 12 & \textbf{1.38} / 1.51 & 0.005 & \textbf{0.00} / 0.17 & -- \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 25 & \textbf{25} / 24 & \textbf{1.86} / 2.04 & 0.228 & \textbf{0.00} / 0.42 & $<$0.001 \\
+ &  & SGD & 25 & 25 / 25 & \textbf{1.85} / 2.04 & 0.005 & \textbf{0.00} / 0.12 & -- \\
+\cmidrule{2-9}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 81 & \textbf{53} / 52 & \textbf{1.68} / 1.95 & 0.016 & \textbf{0.04} / 0.50 & $<$0.001 \\
+ &  & SGD & 81 & 53 / 53 & \textbf{1.68} / 1.89 & $<$0.001 & \textbf{0.04} / 0.23 & $<$0.001 \\
 \bottomrule
-\end{tabular}}
-\end{table}
+\end{tabular}
+\end{table*}
