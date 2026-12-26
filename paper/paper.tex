@@ -84,12 +84,12 @@ We formulate the problem as a co-optimization of the object position and the cov
 
 \subsection{Kinematic Margin}
 \label{sec:margin}
-The kinematic margins of a configuration $q$ at object position $p$ consist of its normalized joint-limit, singularity, and clearance terms:
+The kinematic margins of a configuration $q$ at object position $p$ consist of its normalized joint-limit, singularity, and clearance terms. To account for the reach of missed viewpoints, an additional position gap term is added:
 \begin{equation}
-\mathcal{M}(q, p) = \Big\{ \frac{\delta_j}{f_q},\ \frac{\sigma_{\min}(J)}{f_\sigma},\ \frac{d_k}{f_d} \Big\},
+\mathcal{M}(q, p) = \Big\{ \frac{\delta_j}{f_q},\ \frac{\sigma_{\min}(J)}{f_\sigma},\ \frac{d_k}{f_d},\ -\frac{\lVert e_p \rVert}{f_g} \Big\},
 \label{eq:terms}
 \end{equation}
-where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; and $f_q$, $f_\sigma$, and $f_d$ are normalization factors.
+where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; $e_p$ is the position gap between a missed viewpoint and its closest IK; and $f_q$, $f_\sigma$, $f_d$, and $f_g$ are normalization factors.
 
 KME moves the object along the gradient of the smooth minimum of the margins, averaged over viewpoints:
 \begin{equation}
@@ -115,17 +115,13 @@ The LM solve starts from the viewpoint's previous IK. We keep the solution only 
 
 \subsection{Kinematic Margin Expansion}
 \label{sec:kme}
-KME moves the object along the gradient of the smooth minimum~\eqref{eq:margin} w.r.t.\ the object position $p$. To compute it, we first need the derivative of the IK $q_i$ of viewpoint $i$ w.r.t.\ the object position, which is given by
+KME computes the gradient of $\tilde{M}$ in~\eqref{eq:margin} with respect to the object position $p$, denoted as $\frac{d\tilde{M}}{dp}$. By maximizing $\tilde{M}$, the average kinematic margin is improved, and the positional error to the missed viewpoints, if any, is minimized.
+To compute $\frac{d\tilde{M}}{dp}$, we first need the derivative of the IK $q_i$ of viewpoint $i$ w.r.t.\ the object position, which is given by
 \begin{equation}
 \frac{\partial q_i}{\partial p} = J_i^{+} \begin{bmatrix} I_3 \\ 0 \end{bmatrix} ,
 \label{eq:follow}
 \end{equation}
-where $J_i = J(q_i)$ is the $6 \times n$ robot Jacobian and $I_3$ is the identity matrix. The damped pseudo-inverse $J_i^{+}$ is given by
-\begin{equation}
-J_i^{+} = J_i^{\top}(J_i J_i^{\top} + \mu^2 I)^{-1},
-\label{eq:dpinv}
-\end{equation}
-where $\mu$ is a damping factor that prevents the joint motion from becoming excessively large near a singularity. At $q_i$, the gradients of the three kinematic margin terms are as follows.
+where $J_i$ is the robot Jacobian at $q_i$, $I_3$ is the identity matrix, and $J_i^{+}$ is its damped pseudo-inverse, whose damping prevents the joint motion from becoming excessively large near a singularity. At $q_i$, the gradients of the kinematic margin terms are as follows.
 
 \emph{Joint limit:}
 \begin{equation}
@@ -148,41 +144,26 @@ where $\nabla_q \sigma_{\min}$ is the gradient of the smallest singular value w.
 \end{equation}
 where $n_k$ is the unit vector between the two closest points and $J_k$ is their relative Jacobian. The last term $-n_k$ appears only when $d_k$ is measured between a robot link and the object, since moving the object then also changes $d_k$ directly.
 
-For a missed viewpoint, $q_i$ is its closest IK. The move direction is a weighted sum of the gradients~\eqref{eq:grad_joint}--\eqref{eq:grad_clear} over all terms and all missed viewpoints:
+\emph{Positional error:}
 \begin{equation}
-d_{\text{KME}} = \sum_{i} \Big( \sum_j \frac{w^{\delta}_{ij}}{f_q} \frac{d\delta_j}{dp} + \frac{w^{\sigma}_{i}}{f_\sigma} \frac{d\sigma_{\min}}{dp} + \sum_k \frac{w^{d}_{ik}}{f_d} \frac{d\,d_k}{dp} \Big),
+\frac{d(-\lVert e_p \rVert)}{dp} = -\frac{e_p}{\lVert e_p \rVert},
+\label{eq:grad_reach}
+\end{equation}
+where the IK $q_i$ is held fixed, so moving the object against $e_p$ brings the viewpoint toward the end-effector at its closest IK.
+
+Combining these gradients through the smooth minimum~\eqref{eq:margin}, the gradient of $\tilde{M}$ is
+\begin{equation}
+\frac{d\tilde{M}}{dp} = \operatorname*{mean}_{i} \sum_{m \in \mathcal{M}(q_i, p)} w_m \frac{dm}{dp},
 \label{eq:room}
 \end{equation}
-where $i$ indexes the missed viewpoints, $j$ indexes the joints, and $k$ indexes the collision pairs. The weights of the joint-limit, singularity, and clearance terms are given by the smooth minimum~\eqref{eq:margin}:
+where $\frac{dm}{dp}$ is given by~\eqref{eq:grad_joint}--\eqref{eq:grad_reach} and the weight of each margin is
 \begin{equation}
-\begin{aligned}
-w^{\delta}_{ij} &= e^{-\delta_j / f_q},\\
-w^{\sigma}_{i} &= e^{-\sigma_{\min} / f_\sigma},\\
-w^{d}_{ik} &= e^{-d_k / f_d},
-\end{aligned}
+w_m = \frac{e^{-m}}{\sum_{m'} e^{-m'}}.
 \label{eq:weights}
 \end{equation}
-where $\delta_j$, $\sigma_{\min}$, and $d_k$ are the joint-limit, singularity, and clearance terms at $q_i$, and $f_q$, $f_\sigma$, and $f_d$ are their normalization factors in~\eqref{eq:terms}. A term closer to zero receives a larger weight, so its gradient contributes more to the move direction, which means the move mainly frees the tightest margin. The direction $d_{\text{KME}}$ is then normalized to unit length.
+A margin closer to zero receives a larger weight, so the move mainly frees the tightest margin of each viewpoint.
 
-To preserve the reached viewpoints, KME also finds the margins close to zero at reached viewpoints, computes their gradients $g$ by~\eqref{eq:grad_joint}--\eqref{eq:grad_clear}, and removes them one by one from the move direction. As shown in Alg.~\ref{alg:kme}, $d_{\text{KME}}^\top g < 0$ means the KME move would shrink the margin of a reached viewpoint and risk losing it; in that case, the component of $d_{\text{KME}}$ along $g$ is removed. KME applies this check to each of these gradients, and repeats it until no margin of a reached viewpoint shrinks.
 
-Once all viewpoints are reached, KME handles each reconfiguration the same way: the configuration where straight-line tracking stops takes the place of $q_i$ in~\eqref{eq:follow}--\eqref{eq:room}.
-
-\begin{algorithm}[t]
-\caption{KME direction}
-\label{alg:kme}
-\begin{algorithmic}[1]
-\Require missed viewpoints $\mathcal{V}$, reached viewpoints $\mathcal{R}$
-\State $d \gets d_{\text{KME}}$ over the margins of $\mathcal{V}$ \Comment{\eqref{eq:room}}
-\State $G \gets \{\, dm/dp : m \text{ a margin of } \mathcal{R} \text{ close to zero} \,\}$
-\Repeat
-  \For{each $g \in G$ with $d^\top g < 0$} \Comment{$d$ shrinks this margin}
-    \State $d \gets d - (d^\top g / \lVert g \rVert^2)\, g$ \Comment{remove that part}
-  \EndFor
-\Until{$d^\top g \ge 0$ for all $g \in G$}
-\State \Return $d / \lVert d \rVert$
-\end{algorithmic}
-\end{algorithm}
 
 \subsection{Evaluating an Object Position}
 \label{sec:evaluate}
@@ -202,7 +183,7 @@ At every evaluated object position, the viewpoint order and IK solutions are rep
 
 \section{Experiments}
 \subsection{Setup}
-We use a 7-DOF UFactory xArm7 and a 6-DOF Universal Robots UR5e, each with a camera modeled as a cylinder on the flange \todo{dimensions per robot}. The objects are the Stanford bunny scaled to $9.7 \times 12.5 \times 12.3$~cm and the Stanford Armadillo scaled to 12~cm tall ($9.2 \times 10.1 \times 12.0$~cm)~\cite{stanford3dscan}. Viewpoints were generated once per object at 3~cm standoff with a 55$^\circ$ field of view, by greedy set cover up to 90\% of the visible area, which gives 44 viewpoints for each object. A viewpoint counts as reached with safety margins of 1~cm from collision and 0.1~rad from the joint limits. The object may move within $x \in [0.1, 0.6]$, $y \in [-0.6, 0.6]$ and $z \in [-0.7, 0.7]$~m in the base frame, above the mounting surface. Each method starts from 27 positions on a $3 \times 3 \times 3$ grid, $x \in \{0.183, 0.283, 0.383\}$, $y \in \{0, \pm 0.15\}$, $z \in \{0.158, 0.308, 0.458\}$~m, centered midway between the mounting surface and the end-effector at the home configuration, which is at $(0.283, 0, 0.617)$~m for both robot arms. A run succeeds if every viewpoint is reached and every motion plans. The GTSP is solved by a nearest-neighbor construction followed by up to five rounds of 2-opt on the viewpoint order alternated with IK re-selection for the fixed order, a standard GTSP local search~\cite{hu2008gtsp,gutin2010memetic}. The closest IK~\eqref{eq:closest} uses $c = 2$~cm, $w_o = 0.01$, $w_c = 1$ and $w_l = 10^{-4}$, with Levenberg--Marquardt steps of at most 0.1~rad. KME uses normalization factors $f$ of 0.05~rad, 0.02 and 1~cm for the joint-limit, singularity and collision margins. A term counts as close to zero below 6 for the missed viewpoints and below 2 for the reached ones, and a KME move may lose at most 10\% of the reached viewpoints. Reconfigurations are detected by tracking the straight camera line in 1~cm and 2$^\circ$ steps. All parameters, including the 180~s time budget, are shared across all methods, robots and objects. All runs use random seed 44. \todo{CPU.}
+We use a 7-DOF UFactory xArm7 and a 6-DOF Universal Robots UR5e, each with a camera modeled as a cylinder on the flange \todo{dimensions per robot}. The objects are the Stanford bunny scaled to $9.7 \times 12.5 \times 12.3$~cm and the Stanford Armadillo scaled to 12~cm tall ($9.2 \times 10.1 \times 12.0$~cm)~\cite{stanford3dscan}. Viewpoints were generated once per object at 3~cm standoff with a 55$^\circ$ field of view, by greedy set cover up to 90\% of the visible area, which gives 44 viewpoints for each object. A viewpoint counts as reached with safety margins of 1~cm from collision and 0.1~rad from the joint limits. The object may move within $x \in [0.1, 0.6]$, $y \in [-0.6, 0.6]$ and $z \in [-0.7, 0.7]$~m in the base frame, above the mounting surface. Each method starts from 27 positions on a $3 \times 3 \times 3$ grid, $x \in \{0.183, 0.283, 0.383\}$, $y \in \{0, \pm 0.15\}$, $z \in \{0.158, 0.308, 0.458\}$~m, centered midway between the mounting surface and the end-effector at the home configuration, which is at $(0.283, 0, 0.617)$~m for both robot arms. A run succeeds if every viewpoint is reached and every motion plans. The GTSP is solved by a nearest-neighbor construction followed by up to five rounds of 2-opt on the viewpoint order alternated with IK re-selection for the fixed order, a standard GTSP local search~\cite{hu2008gtsp,gutin2010memetic}. The closest IK~\eqref{eq:closest} uses $c = 2$~cm, $w_o = 0.01$, $w_c = 1$ and $w_l = 10^{-4}$, with Levenberg--Marquardt steps of at most 0.1~rad. KME uses normalization factors $f$ of 0.05~rad, 0.02 and 1~cm for the joint-limit, singularity and collision margins. KME moves the object with Adam steps (learning rate 0.02~m, $\beta_1 = 0.9$, $\beta_2 = 0.999$) that increase $\tilde{M}$. A term counts as close to zero below 6 for the missed viewpoints and below 2 for the reached ones, and a KME move may lose at most 10\% of the reached viewpoints. Reconfigurations are detected by tracking the straight camera line in 1~cm and 2$^\circ$ steps. All parameters, including the 180~s time budget, are shared across all methods, robots and objects. All runs use random seed 44. \todo{CPU.}
 
 The descent stops when no step is accepted, at the time budget, or after 200 iterations. The result is then checked by planning every motion between consecutive viewpoints with OMPL: straight joint moves where they are collision-free, otherwise three 0.5~s planning attempts with the shortest path kept. A motion that fails is planned again with five 5~s attempts before it counts as failed. The reported path length is the planned joint path length, without the last wrist joint, which only spins the camera about its axis.
 
