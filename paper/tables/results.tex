@@ -1,8 +1,8 @@
-% Sweep v469, seeds 6--10 (interim: runs still in progress), 8 search boxes per object and seed, 60 s per run.
+% Sweep v469, seeds 6--10 , 8 search boxes per object and seed, 60 s per run.
 % Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test, -- if fewer than 6 cells differ.
 \begin{table*}[t]
 \centering
-\caption{Ours (UCB-KME) against each baseline per robot and object, and over all three objects. A cell is one object, seed, and search box. Better value in bold. Solved: cells with every viewpoint reached and no failed edge. Length (m) and reconfigurations: mean over the cells both methods solve; $p$: one-sided Wilcoxon signed-rank test on these pairs (-- if fewer than six pairs differ). \todo{Update after the last seed.}}
+\caption{Ours (UCB-KME) against each baseline per robot and object, and over all three objects. A cell is one object, seed, and search box. Better value in bold. Solved: cells with every viewpoint reached and no failed edge. Length (m) and reconfigurations: mean over the cells both methods solve; $p$: one-sided Wilcoxon signed-rank test on these pairs (-- if fewer than six pairs differ).}
 \label{tab:results}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -10,41 +10,41 @@
 \toprule
 Robot & Object & Baseline & Cells & Solved (ours / base.) & Length (ours / base.) & $p$ & Reconf. (ours / base.) & $p$ \\
 \midrule
-\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & \textbf{19} / 16 & 5.86 / \textbf{5.63} & 0.628 & \textbf{1.38} / 1.50 & -- \\
- &  & SGD & 32 & \textbf{19} / 12 & \textbf{5.49} / 7.73 & 0.006 & \textbf{1.67} / 2.83 & 0.006 \\
+\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & \textbf{24} / 20 & 5.68 / \textbf{5.44} & 0.622 & \textbf{1.40} / 1.60 & -- \\
+ &  & SGD & 40 & \textbf{24} / 15 & \textbf{5.46} / 7.57 & 0.002 & \textbf{1.60} / 2.93 & 0.002 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 32 & 24 / 24 & \textbf{4.03} / 4.23 & 0.228 & \textbf{0.58} / 0.67 & 0.207 \\
- &  & SGD & 32 & \textbf{24} / 23 & \textbf{4.01} / 4.68 & 0.004 & \textbf{0.61} / 0.78 & 0.051 \\
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 30 / 30 & \textbf{3.98} / 4.38 & 0.076 & \textbf{0.60} / 0.70 & 0.128 \\
+ &  & SGD & 40 & \textbf{30} / 29 & \textbf{3.96} / 4.77 & $<$0.001 & \textbf{0.62} / 0.83 & 0.017 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 32 & \textbf{28} / 27 & \textbf{5.84} / 6.87 & 0.200 & \textbf{1.52} / 1.78 & 0.084 \\
- &  & SGD & 32 & \textbf{28} / 26 & \textbf{5.51} / 6.64 & 0.007 & \textbf{1.46} / 1.88 & 0.019 \\
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & \textbf{35} / 34 & \textbf{5.88} / 6.75 & 0.155 & \textbf{1.53} / 1.74 & 0.091 \\
+ &  & SGD & 40 & \textbf{35} / 33 & \textbf{5.62} / 6.76 & 0.001 & \textbf{1.48} / 1.91 & 0.006 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 96 & \textbf{71} / 67 & \textbf{5.20} / 5.63 & 0.260 & \textbf{1.15} / 1.31 & 0.036 \\
- &  & SGD & 96 & \textbf{71} / 61 & \textbf{4.94} / 6.12 & $<$0.001 & \textbf{1.18} / 1.66 & $<$0.001 \\
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & \textbf{89} / 84 & \textbf{5.15} / 5.59 & 0.126 & \textbf{1.17} / 1.33 & 0.016 \\
+ &  & SGD & 120 & \textbf{89} / 77 & \textbf{4.96} / 6.17 & $<$0.001 & \textbf{1.18} / 1.70 & $<$0.001 \\
 \midrule
-\multirow{8}{*}{UR5e} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & 32 / 32 & \textbf{2.72} / 3.33 & 0.058 & \textbf{0.97} / 1.00 & -- \\
- &  & SGD & 32 & 32 / 32 & \textbf{2.72} / 3.64 & 0.004 & \textbf{0.97} / 1.25 & 0.001 \\
+\multirow{8}{*}{UR5e} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 40 / 40 & \textbf{2.65} / 3.44 & 0.021 & 1.00 / 1.00 & -- \\
+ &  & SGD & 40 & 40 / 40 & \textbf{2.65} / 3.50 & $<$0.001 & \textbf{1.00} / 1.27 & $<$0.001 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 32 & 32 / 32 & \textbf{3.63} / 4.35 & 0.032 & \textbf{0.91} / 0.97 & 0.264 \\
- &  & SGD & 32 & \textbf{32} / 31 & \textbf{3.61} / 4.05 & 0.031 & 0.90 / \textbf{0.87} & -- \\
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 40 / 40 & \textbf{3.57} / 4.23 & 0.017 & \textbf{0.88} / 0.97 & 0.124 \\
+ &  & SGD & 40 & \textbf{40} / 39 & \textbf{3.55} / 4.10 & 0.004 & \textbf{0.87} / 0.90 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 32 & 32 / 32 & \textbf{4.98} / 6.02 & 0.009 & \textbf{1.09} / 1.53 & $<$0.001 \\
- &  & SGD & 32 & \textbf{32} / 31 & 5.01 / \textbf{4.71} & 0.841 & \textbf{1.10} / 1.32 & 0.026 \\
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{5.04} / 6.16 & 0.001 & \textbf{1.10} / 1.55 & $<$0.001 \\
+ &  & SGD & 40 & \textbf{40} / 39 & 5.07 / \textbf{4.67} & 0.890 & \textbf{1.10} / 1.31 & 0.023 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 96 & 96 / 96 & \textbf{3.78} / 4.57 & $<$0.001 & \textbf{0.99} / 1.17 & 0.001 \\
- &  & SGD & 96 & \textbf{96} / 94 & \textbf{3.77} / 4.13 & 0.026 & \textbf{0.99} / 1.15 & 0.001 \\
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 120 / 120 & \textbf{3.75} / 4.61 & $<$0.001 & \textbf{0.99} / 1.18 & $<$0.001 \\
+ &  & SGD & 120 & \textbf{120} / 118 & \textbf{3.75} / 4.08 & 0.007 & \textbf{0.99} / 1.16 & $<$0.001 \\
 \midrule
-\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 32 & 16 / 16 & \textbf{1.63} / 2.14 & 0.248 & \textbf{0.12} / 0.81 & 0.006 \\
- &  & SGD & 32 & 16 / 16 & \textbf{1.63} / 1.94 & 0.022 & \textbf{0.12} / 0.44 & -- \\
+\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 20 / 20 & \textbf{1.62} / 2.05 & 0.194 & \textbf{0.15} / 0.80 & 0.003 \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.62} / 1.86 & 0.035 & \textbf{0.15} / 0.40 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 24 & 12 / 12 & \textbf{1.38} / 1.55 & 0.002 & \textbf{0.00} / 0.25 & -- \\
- &  & SGD & 24 & 12 / 12 & \textbf{1.38} / 1.51 & 0.005 & \textbf{0.00} / 0.17 & -- \\
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 20 / 20 & \textbf{1.39} / 1.58 & $<$0.001 & \textbf{0.00} / 0.20 & -- \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.39} / 1.51 & $<$0.001 & \textbf{0.00} / 0.15 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 25 & \textbf{25} / 24 & \textbf{1.86} / 2.04 & 0.228 & \textbf{0.00} / 0.42 & $<$0.001 \\
- &  & SGD & 25 & 25 / 25 & \textbf{1.85} / 2.04 & 0.005 & \textbf{0.00} / 0.12 & -- \\
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & \textbf{40} / 39 & \textbf{1.85} / 2.09 & 0.011 & \textbf{0.03} / 0.33 & $<$0.001 \\
+ &  & SGD & 40 & 40 / 40 & \textbf{1.85} / 2.09 & $<$0.001 & \textbf{0.03} / 0.12 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 81 & \textbf{53} / 52 & \textbf{1.68} / 1.95 & 0.016 & \textbf{0.04} / 0.50 & $<$0.001 \\
- &  & SGD & 81 & 53 / 53 & \textbf{1.68} / 1.89 & $<$0.001 & \textbf{0.04} / 0.23 & $<$0.001 \\
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & \textbf{80} / 79 & \textbf{1.68} / 1.95 & $<$0.001 & \textbf{0.05} / 0.42 & $<$0.001 \\
+ &  & SGD & 120 & 80 / 80 & \textbf{1.68} / 1.89 & $<$0.001 & \textbf{0.05} / 0.20 & $<$0.001 \\
 \bottomrule
 \end{tabular}
 \end{table*}
