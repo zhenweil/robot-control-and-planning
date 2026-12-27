@@ -1,0 +1,22 @@
+% First tour found: first tour for SGD and CMA-ES, best tour of the first descent for UCB-KME (v469 logs; xArm7 rows to be regenerated after the flipped-IK rerun).
+\begin{table}[!t]
+\centering
+\caption{First tour found (best of the first descent for UCB-KME); ours / baseline, better value in bold.}
+\label{tab:first}
+\scriptsize
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{llcccccc}
+\toprule
+Robot & Baseline & Length (m) & $p$ & Reconf. & $p$ & Time (s) & $p$ \\
+\midrule
+\multirow{2}{*}{\shortstack[l]{Doosan\\A0509}} & CMA-ES & \textbf{7.42} / 8.06 & 0.076 & \textbf{2.06} / 2.27 & 0.093 & \textbf{9.8} / 21.9 & $<$0.001 \\
+ & SGD & \textbf{7.34} / 7.73 & 0.113 & \textbf{2.16} / 2.50 & 0.030 & \textbf{9.8} / 13.3 & 0.017 \\
+\midrule
+\multirow{2}{*}{UR5e} & CMA-ES & \textbf{6.22} / 7.72 & $<$0.001 & \textbf{2.11} / 2.61 & $<$0.001 & \textbf{4.3} / 8.1 & $<$0.001 \\
+ & SGD & \textbf{6.23} / 7.39 & $<$0.001 & \textbf{2.10} / 2.77 & $<$0.001 & \textbf{4.2} / 7.2 & $<$0.001 \\
+\midrule
+\multirow{2}{*}{xArm7} & CMA-ES & \textbf{2.88} / 3.14 & 0.183 & \textbf{1.28} / 1.63 & 0.008 & \textbf{1.4} / 6.6 & $<$0.001 \\
+ & SGD & \textbf{2.88} / 3.65 & $<$0.001 & \textbf{1.26} / 2.33 & $<$0.001 & \textbf{1.4} / 1.9 & $<$0.001 \\
+\bottomrule
+\end{tabular}
+\end{table}

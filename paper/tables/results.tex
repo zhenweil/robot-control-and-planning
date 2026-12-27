@@ -2,15 +2,15 @@
 % Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test, -- if fewer than 6 cells differ.
 \begin{table*}[t]
 \centering
-\caption{Ours (UCB-KME) against each baseline per robot and object, and over all three objects. A cell is one object, seed, and search box. Better value in bold. Solved: cells with every viewpoint reached and no failed edge. Length (m) and reconfigurations: mean over the cells both methods solve; $p$: one-sided Wilcoxon signed-rank test (-- if fewer than six pairs differ).}
+\caption{Ours (UCB-KME) against each baseline; better value in bold. -- : fewer than six differing pairs.}
 \label{tab:results}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{lllrccccc}
 \toprule
-Robot & Object & Baseline & Cells & Solved (ours / base.) & Length (ours / base.) & $p$ & Reconf. (ours / base.) & $p$ \\
+Robot & Object & Baseline & Cells & Solved (ours / base.) & Length, m (ours / base.) & $p$ & Reconf. (ours / base.) & $p$ \\
 \midrule
-\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & \textbf{24} / 20 & 5.68 / \textbf{5.44} & 0.622 & \textbf{1.40} / 1.60 & -- \\
+\multirow{8}{*}{\shortstack[l]{Doosan\\A0509}} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & \textbf{24} / 20 & 5.68 / \textbf{5.44} & 0.622 & \textbf{1.40} / 1.60 & -- \\
  &  & SGD & 40 & \textbf{24} / 15 & \textbf{5.46} / 7.57 & 0.002 & \textbf{1.60} / 2.93 & 0.002 \\
 \cmidrule{2-9}
  & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 30 / 30 & \textbf{3.98} / 4.38 & 0.076 & \textbf{0.60} / 0.70 & 0.128 \\
