@@ -1,4 +1,4 @@
-% Sweep v469, seeds 6--10 , 8 search boxes per object and seed, 60 s per run.
+% Sweep v469 (Doosan A0509, UR5e) and v470 (xArm7), seeds 6--10 , 8 search boxes per object and seed, 60 s per run.
 % Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test, -- if fewer than 6 cells differ.
 \begin{table*}[t]
 \centering
@@ -34,17 +34,17 @@ Robot & Object & Baseline & Cells & Solved (ours / base.) & Length, m (ours / ba
  & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 120 / 120 & \textbf{3.75} / 4.61 & $<$0.001 & \textbf{0.99} / 1.18 & $<$0.001 \\
  &  & SGD & 120 & \textbf{120} / 118 & \textbf{3.75} / 4.08 & 0.007 & \textbf{0.99} / 1.16 & $<$0.001 \\
 \midrule
-\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 20 / 20 & \textbf{1.62} / 2.05 & 0.194 & \textbf{0.15} / 0.80 & 0.003 \\
- &  & SGD & 40 & 20 / 20 & \textbf{1.62} / 1.86 & 0.035 & \textbf{0.15} / 0.40 & -- \\
+\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 20 / 20 & \textbf{1.81} / 2.75 & $<$0.001 & \textbf{0.10} / 0.95 & $<$0.001 \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.81} / 2.09 & 0.012 & \textbf{0.10} / 0.45 & 0.010 \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 20 / 20 & \textbf{1.39} / 1.58 & $<$0.001 & \textbf{0.00} / 0.20 & -- \\
- &  & SGD & 40 & 20 / 20 & \textbf{1.39} / 1.51 & $<$0.001 & \textbf{0.00} / 0.15 & -- \\
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 20 / 20 & \textbf{1.48} / 1.73 & $<$0.001 & \textbf{0.00} / 0.10 & -- \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.48} / 1.72 & 0.004 & \textbf{0.00} / 0.10 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 40 & \textbf{40} / 39 & \textbf{1.85} / 2.09 & 0.011 & \textbf{0.03} / 0.33 & $<$0.001 \\
- &  & SGD & 40 & 40 / 40 & \textbf{1.85} / 2.09 & $<$0.001 & \textbf{0.03} / 0.12 & -- \\
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{2.01} / 2.42 & $<$0.001 & \textbf{0.00} / 0.53 & $<$0.001 \\
+ &  & SGD & 40 & 40 / 40 & \textbf{2.01} / 2.11 & 0.064 & \textbf{0.00} / 0.12 & -- \\
 \cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & \textbf{80} / 79 & \textbf{1.68} / 1.95 & $<$0.001 & \textbf{0.05} / 0.42 & $<$0.001 \\
- &  & SGD & 120 & 80 / 80 & \textbf{1.68} / 1.89 & $<$0.001 & \textbf{0.05} / 0.20 & $<$0.001 \\
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 80 / 80 & \textbf{1.83} / 2.33 & $<$0.001 & \textbf{0.03} / 0.53 & $<$0.001 \\
+ &  & SGD & 120 & 80 / 80 & \textbf{1.83} / 2.01 & $<$0.001 & \textbf{0.03} / 0.20 & $<$0.001 \\
 \bottomrule
 \end{tabular}
 \par\smallskip{\footnotesize UCB-KME against each baseline; better value in bold; -- : fewer than six differing pairs.\par}
