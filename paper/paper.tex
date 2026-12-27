@@ -173,20 +173,25 @@ Given the solved order, the end-effector tries to track a straight line between 
 
 \subsection{Restart by UCB}
 \label{sec:ucb}
-Every object position at which KME takes a step or a path is evaluated is recorded as a sample. When KME converges, it restarts from a new position. With probability $n/(n+4)$, where $n$ is the number of restarts so far, the position is selected by the UCB-style criterion; otherwise it is drawn uniformly from the search box. The criterion needs at least three distinct sample positions, and draws uniformly before that.
-
-The distinct sample positions $p_j$ are ranked from best ($j=0$) to worst ($j=J-1$) by the number of viewpoints reached, then the position gap, then the path keep rule of Sec.~\ref{sec:gtsp}, and given the rank score $s_j = 1 - j/(J-1)$. A candidate position $p$ gets a quality score that averages the rank scores of nearby samples, and an exploration score that grows with the distance to the nearest sample:
+The Upper Confidence Bound (UCB) is a statistics-based search method that favors regions near well-performing positions while still exploring rarely visited regions. Since KME moves the object step by step until it converges, it provides rich statistics on reachability and coverage path quality at visited positions, which allows UCB to guide the next restart position. The candidate restart positions are sampled uniformly from the search box. UCB scores each candidate as the sum of a quality score and an exploration score. \par The quality score at $p$ is calculated as
 \begin{equation}
-Q(p) = \frac{0.5 + \sum_j w_j s_j}{1 + \sum_j w_j}, \qquad w_j = e^{-\lVert p - p_j \rVert^2 / (2\sigma^2)},
+Q(p) = \frac{0.5 + \sum_j w_j s_j}{1 + \sum_j w_j},
 \label{eq:quality}
 \end{equation}
+where $s_j \in [0,1]$ is the rank score of the visited positions, and $w_j$ is the weight of the $j$-th position:
 \begin{equation}
-\mathrm{UCB}(p) = Q(p) + \frac{\min_j \lVert p - p_j \rVert}{D},
-\label{eq:ucb}
+w_j = e^{-\lVert p - p_j \rVert^2 / (2\sigma^2)},
+\label{eq:weight}
 \end{equation}
-where $\sigma = 5$~cm and $D$ is the diagonal of the search box. The prior $0.5$ in~\eqref{eq:quality} is the quality of a position with no nearby samples. KME restarts from the best of 400 candidate positions drawn uniformly from the search box.
+where $p_j$ is its object position and $\sigma$ is the sampling density. Thus $Q(p)$ is higher when $p$ is closer to a good position.\par The exploration score is
+\begin{equation}
+B(p) = \frac{\min_j \lVert p - p_j \rVert}{D},
+\label{eq:explore}
+\end{equation}
+where $\min_j \lVert p - p_j \rVert$ is its distance to the closest visited position, and $D$ is the diagonal of the search box. Thus $B(p)$ is higher when $p$ is farther from the explored positions.\par Initially, KME restarts mostly from random positions drawn uniformly from the search box. As more statistics are collected, it restarts from the candidate with the highest UCB score with increasing probability.
 
 \section{Experiments}
+\input{tables/results}
 \subsection{Setup}
 We use a 6-DOF Doosan A0509, a 6-DOF Universal Robots UR5e, and a 7-DOF UFactory xArm7, each with a camera modeled as a cylinder on the flange \todo{dimensions per robot}. The objects are the Stanford bunny, the Armadillo, and the Stanford dragon~\cite{stanford3dscan}, scaled to 12, 13.8, and 18~cm. Viewpoints were generated once per object at 3~cm standoff by greedy set cover of the visible surface, with the object standing on a turntable that hides its bottom; the field of view is 55$^\circ$ for the bunny and 45$^\circ$ for the other two objects. This gives 23, 30, and 42 viewpoints. A viewpoint counts as reached with safety margins of 1~cm from collision and 5$^\circ$ from the joint limits. The object may move within $x \in [0.2, 0.6]$, $y \in [-0.3, 0.3]$, and $z \in [0, 0.5]$~m in the base frame, which we split into $2 \times 2 \times 2$ search boxes. Each run searches one box, starting from its center, with a 60~s time budget, and we run all 8 boxes with five random seeds per robot and object. A run succeeds if every viewpoint is reached and no motion fails to plan. All methods share the IK, the closest IK, the GTSP, and the path evaluation of Sec.~\ref{sec:gtsp}. The closest IK~\eqref{eq:closest} uses $w_o = 0.01$ and $w_l = 10^{-4}$. KME moves the object with Adam steps (learning rate 0.02~m, $\beta_1 = 0.9$, $\beta_2 = 0.999$), takes at most 50 steps per start, and ends a start when the step falls below 3~mm. Reconfigurations are detected by tracking the straight camera line in 1~cm and 2$^\circ$ steps. The reported path length is the end-effector travel distance of the coverage path. \todo{CPU.}
 
@@ -200,8 +205,6 @@ We compare with two placement methods. Both search the same box from the same st
 Both baselines plan the coverage path at their best position with the same GTSP and path evaluation as our method. We do not compare with B*~\cite{bstar2025}, because it assumes a given viewpoint order and no reconfigurations, whereas here the order is free and the coverage paths in Table~\ref{tab:results} still contain reconfigurations.
 
 \subsection{Results}
-\input{tables/results}
-
 Table~\ref{tab:results} reports the results per object and over all three objects. Over all objects, our method outperforms SGD in both reconfigurations and path length on all three robots. On the Doosan A0509 it solves 71 of 96 cells against 61 for SGD, with 19\% shorter paths and 29\% fewer reconfigurations ($p < 0.001$). On the UR5e its paths are 9\% shorter and its reconfigurations 14\% fewer ($p = 0.026$ and $0.001$), and on the xArm7 11\% shorter and 83\% fewer ($p < 0.001$). Against CMA-ES, our reconfigurations are significantly fewer on all three robots, and our paths are significantly shorter on the UR5e (17\%) and the xArm7 (14\%). On the Doosan A0509 the path length is comparable (5.20~m against 5.63~m, $p = 0.26$), while our method solves four more cells and CMA-ES solves none that ours does not.
 
 \begin{figure}[t]
