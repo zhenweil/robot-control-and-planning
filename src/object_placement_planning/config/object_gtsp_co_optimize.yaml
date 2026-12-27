@@ -44,22 +44,20 @@
     path_check_max_joint_jump_deg: 10.0      # deg: a larger change of any joint in one step is a flip
 
     # Descent
-    kme_max_steps: 50                      # iterations per start before restarting (each: KME move, pose slides, tour step)
+    kme_max_steps: 50                      # iterations per start before restarting (each: KME move, tour step)
     stop_at_first_reach: false            # true: stop at the first all-reached spot, with no tour
     kme_stop_room_after_iterations: 3     # all reached: a start stops if no better tour over this many iterations
     kme_restart_cmaes: false               # restart spots drawn by CMA-ES from every descent step so far, after the random restarts
     kme_restart_cmaes_random_restarts: 2   # random restarts after the first descent, before CMA-ES draws the spots
     kme_restart_cmaes_initial_step: 0.05   # m: the CMA-ES cloud size at the first drawn restart
     kme_stop_reach_after_iterations: 10    # with misses: a start stops if none newly reached over this many iterations (0 = off)
-    kme_max_pose_slide_tries: 3           # tries per pose slide step (the slide size halves after a failed try)
     kme_learning_rate: 0.02            # m: Adam step of the KME move, always taken
     kme_cpd_step_size: 0.005               # m: fixed step of the CPD move at the end
     kme_min_step: 0.003                    # m: a smaller step ends a start (both methods); no CPD try below this
     kme_exact_ik_random_attempts: 10       # exact IK from random starts for a viewpoint, after its current pose fails
     kme_collision_search_distance: 0.02    # m: how near a collision pair counts in the margins
-    kme_slide: true                        # each step also slides poses along their self-motion
+    kme_moves_after_reach: true            # false: a descent ends at its first tour, with no object moves after all are reached
     kme_no_reversal: true                  # KME and tour moves drop the part of their direction that points against the last kept move
-    kme_initial_slide_scale_deg: 20.0  # deg: first-try scale on the normalized pose slides (largest slide moves this much)
 
     # Ablation switches
     cpd_move: false            # CPD: one object move to shorten the tour at the end of every start; false: off

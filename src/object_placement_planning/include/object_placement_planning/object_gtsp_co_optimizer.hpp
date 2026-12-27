@@ -1,6 +1,6 @@
 #pragma once
 // Object placement and coverage tour, optimized together in one descent.
-// Each iteration: KME move, pose slides, then CPD.
+// Each iteration: KME move, then CPD.
 
 #include <set>
 #include <map>
@@ -92,7 +92,6 @@ struct DescentLimits
 	Eigen::Vector3d search_box_upper_bound = Eigen::Vector3d::Zero();  // abs, m
 	double time_budget = 300.0;  // s
 	int max_iterations = 200;
-	double refine_time_budget = std::numeric_limits<double>::max();  // s, cap on the pose slides; only CMA-ES sets it
 	bool stop_at_first_reach = false;  // stop at the first spot that reaches all viewpoints, with no tour
 	int stop_room_after_iterations = 3;  // all reached: stop if no better tour over this many iterations
 	int stop_reach_after_iterations = 10;  // with misses: stop if none newly reached over this many iterations (0 = off)
@@ -102,8 +101,8 @@ struct DescentLimits
 struct MethodSwitches
 {
 	bool use_cpd = false;  // object moves that lower the tour cost
-	bool use_slide = true;  // pose slides along self-motion
 	bool use_no_reversal = true;  // KME and tour moves drop the part of their direction that points against the last kept move
+	bool moves_after_reach = true;  // false: a descent ends at its first tour, with no moves after all are reached
 };
 
 // Cost terms.
@@ -113,14 +112,12 @@ struct CostWeights
 	double through_object_multiple = 3.0;  // an edge whose straight line hits the object is charged this many times its viewpoint distance, on top
 };
 
-// Object step and pose slide sizes.
+// Object step sizes.
 struct StepSizes
 {
 	double min_step = 0.001;  // m
 	double kme_learning_rate = 0.02;  // m, Adam step of the KME move
 	double cpd_step_size = 0.005;  // m, fixed step of the end-of-descent CPD move
-	int max_pose_slide_tries = 3;  // pose slide sizes tried per step, each half the last
-	double initial_slide_scale_deg = 20.0;  // first-try scale on the normalized pose slides
 };
 
 struct IkSettings
@@ -192,17 +189,13 @@ private:
 	// Descent steps
 	bool runKmeReachStep(TourSolution& solution, int iteration);
 	void runCpdOnTour(TourSolution& solution);
-	bool runPoseSlideStep(TourSolution& solution, int iteration);
 	void recordObjectMove(const TourSolution& solution, const Eigen::Vector3d& direction);
-	void slidePoses(TourSolution& solution, const std::chrono::steady_clock::time_point& refine_start);
 	bool runCpdStep(TourSolution& solution, int iteration);
 
 	// Step directions
 	Eigen::Vector3d computeCpdDirection(const TourSolution& solution);
 	Eigen::Vector3d trimAgainstLastKeptMove(const Eigen::Vector3d& direction) const;
-	std::vector<Eigen::VectorXd> computePoseSlidesDownTourLength(const TourSolution& solution);
 	std::vector<Eigen::VectorXd> computeTourLengthGradientPerViewpoint(const PlacementIkSolutions& placement_ik, const std::vector<int>& order) const;
-	std::vector<Joints> slideArmPoses(const PlacementIkSolutions& placement_ik, const std::vector<Eigen::VectorXd>& slides, double slide_scale) const;
 
 	// KME margins and carrying poses
 	std::vector<Margin> getMarginsOfPose(moveit::core::RobotState& state, const Joints& joints, double angle_weight);
