@@ -1766,24 +1766,42 @@ PlacementIkSolutions Optimizer::wrapFullTurnsOfAllPoses(const PlacementIkSolutio
 	return wrapped_ik;
 }
 
-// The other IK branches of a 6-joint pose: shoulder flip, wrist flip, and both, kept inside the joint limits.
+// The other IK branches of a 6- or 7-joint pose: shoulder flip, wrist flip, and both, kept inside the joint limits.
 std::vector<Joints> Optimizer::getFlippedArmPoses(const Joints& pose) const
 {
-	if (pose.size() != 6)
+	if (pose.size() != 6 && pose.size() != 7)
 		return {};
 	Joints shoulder_flip = pose;
-	shoulder_flip[0] += M_PI;
-	shoulder_flip[1] = -shoulder_flip[1];
-	shoulder_flip[2] = -shoulder_flip[2];
-	shoulder_flip[4] = -shoulder_flip[4];
 	Joints wrist_flip = pose;
-	wrist_flip[3] += M_PI;
-	wrist_flip[4] = -wrist_flip[4];
-	wrist_flip[5] += M_PI;
-	Joints both_flip = shoulder_flip;
-	both_flip[3] += M_PI;
-	both_flip[4] = -both_flip[4];
-	both_flip[5] += M_PI;
+	Joints both_flip = pose;
+	if (pose.size() == 6)
+	{
+		shoulder_flip[0] += M_PI;
+		shoulder_flip[1] = -shoulder_flip[1];
+		shoulder_flip[2] = -shoulder_flip[2];
+		shoulder_flip[4] = -shoulder_flip[4];
+		wrist_flip[3] += M_PI;
+		wrist_flip[4] = -wrist_flip[4];
+		wrist_flip[5] += M_PI;
+		both_flip = shoulder_flip;
+		both_flip[3] += M_PI;
+		both_flip[4] = -both_flip[4];
+		both_flip[5] += M_PI;
+	}
+	else
+	{
+		// The 7-joint arm has a spherical shoulder (joints 1-3) and wrist (joints 5-7): the same rotation as (a+pi, -b, c+pi).
+		shoulder_flip[0] += M_PI;
+		shoulder_flip[1] = -shoulder_flip[1];
+		shoulder_flip[2] += M_PI;
+		wrist_flip[4] += M_PI;
+		wrist_flip[5] = -wrist_flip[5];
+		wrist_flip[6] += M_PI;
+		both_flip = shoulder_flip;
+		both_flip[4] += M_PI;
+		both_flip[5] = -both_flip[5];
+		both_flip[6] += M_PI;
+	}
 	std::vector<Joints> flipped_poses = {shoulder_flip, wrist_flip, both_flip};
 	for (Joints& flipped_pose : flipped_poses)
 	{
