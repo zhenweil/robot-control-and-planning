@@ -1,25 +1,22 @@
-% Seed 44, 27 starts per robot and object, 180 s budget, commit 625b07c. w/o KME: co_room off.
-% Change: variant vs full on the n starts where both succeed (paired); * Wilcoxon signed-rank p < 0.05.
-% Runs: experiments/start_position_sweep/runs/{ours_flip,ablation_flip_no_kme}_grid27_{bunny_0.8x,armadillo_1.5x}_{xarm7,ur5e}_180s.
+% Restart ablation (interim): KD-KME (v492 seeds 6--7, v493 seeds 8--10 so far) vs random restarts (v471), paper setup, 60 s per run.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both variants solve; p: one-sided paired Wilcoxon signed-rank test (KD-KME better), -- if fewer than 6 cells differ.
 \begin{table}[t]
 \centering
-\caption{Ablation over 27 start positions. Path and reconfiguration changes are relative to the full method on the $n$ starts where both succeed; $^*$: Wilcoxon signed-rank $p < 0.05$.}
+\caption{Ablation of the restart strategy: KD-KME against random restarts.}
 \label{tab:ablation}
-\setlength{\tabcolsep}{3pt}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{llcccccc}
+\begin{tabular}{lrccccc}
 \toprule
-Object & Variant & \multicolumn{3}{c}{xArm7} & \multicolumn{3}{c}{UR5e} \\
+Robot & Cells & \shortstack{Solved\\(ours / var.)} & \shortstack{Length, m\\(ours / var.)} & $p$ & \shortstack{Reconf.\\(ours / var.)} & $p$ \\
 \midrule
- & & Success & Path & Reconf. & Success & Path & Reconf. \\
+Doosan A0509 & 96 & \textbf{70} / 69 & \textbf{4.56} / 5.08 & 0.023 & \textbf{1.19} / 1.31 & 0.176 \\
+UR5e & 80 & 79 / \textbf{80} & \textbf{3.15} / 3.72 & $<$0.001 & \textbf{0.97} / 1.03 & 0.124 \\
+xArm7 & 72 & 48 / 48 & \textbf{1.81} / 1.82 & 0.416 & \textbf{0.02} / 0.06 & -- \\
 \midrule
-\multirow{2}{*}{Bunny}
- & Full    & 27/27 & -- & -- & 27/27 & -- & -- \\
- & w/o KME & 26/27 & +10\%$^*$ & +77\%$^*$ & 13/27 & +5\% & +26\% \\
-\midrule
-\multirow{2}{*}{Armadillo}
- & Full    & 27/27 & -- & -- & 27/27 & -- & -- \\
- & w/o KME & 25/27 & $-$4\% & +16\% & 14/27 & $-$8\% & $-$12\% \\
+\textbf{All} & 248 & 197 / 197 & \textbf{3.32} / 3.73 & $<$0.001 & \textbf{0.82} / 0.89 & 0.062 \\
 \bottomrule
 \end{tabular}}
+\par\smallskip{\footnotesize ``--'' means no p-value because fewer than six cells differ between the two variants.\par}
 \end{table}

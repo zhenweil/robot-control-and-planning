@@ -1,13 +1,13 @@
 % First tour found: first tour for SGD and CMA-ES, best tour of the first iteration for KD-KME (v469 logs for Doosan A0509 and UR5e, v470 logs for xArm7).
 \begin{table}[!t]
 \centering
-\caption{First tour found.}
+\caption{Comparison between the first coverage path found by KD-KME, CMA-ES, and SGD.}
 \label{tab:first}
 \scriptsize
 \setlength{\tabcolsep}{1.6pt}
 \begin{tabular}{llcccccc}
 \toprule
-Robot & Baseline & Length (m) & $p$ & Reconf. & $p$ & Time (s) & $p$ \\
+Robot & Baseline & \shortstack{Length, m\\(ours / base.)} & $p$ & \shortstack{Reconf.\\(ours / base.)} & $p$ & \shortstack{Time, s\\(ours / base.)} & $p$ \\
 \midrule
 \multirow{2}{*}{\shortstack[l]{Doosan\\A0509}} & CMA-ES & \textbf{7.42} / 8.06 & 0.076 & \textbf{2.06} / 2.27 & 0.093 & \textbf{9.8} / 21.9 & $<$0.001 \\
  & SGD & \textbf{7.34} / 7.73 & 0.113 & \textbf{2.16} / 2.50 & 0.030 & \textbf{9.8} / 13.3 & 0.017 \\
@@ -19,5 +19,5 @@ Robot & Baseline & Length (m) & $p$ & Reconf. & $p$ & Time (s) & $p$ \\
  & SGD & \textbf{3.37} / 4.67 & $<$0.001 & \textbf{1.20} / 2.30 & $<$0.001 & \textbf{1.5} / 1.8 & $<$0.001 \\
 \bottomrule
 \end{tabular}
-\par\smallskip{\footnotesize First tour found by SGD and CMA-ES, and best tour of the first iteration for KD-KME; ours / baseline, better value in bold.\par}
+\par\smallskip{\footnotesize for SGD and CMA-ES, the first coverage path found; for KD-KME, the best coverage path found by the first KME iterations that reach all viewpoints.\par}
 \end{table}
