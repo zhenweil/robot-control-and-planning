@@ -73,13 +73,13 @@ A coverage path starts at the robot arm home configuration $q_0$ and visits each
 \begin{figure}[t]
 \centering
 \input{figures/flowchart}
-\caption{Pipeline overview. Starting from an initial position, KME (orange) computes the object movement using the closest IK solutions of the missed viewpoints. Once all viewpoints are reached, a GTSP (green) is planned once to determine the viewpoint order. KME then continues to move the object using the IK solutions of all viewpoints. The coverage path is evaluated with the planned order (yellow), and the best one so far is kept. If any viewpoint becomes missed again, KME reverts to the closest IK solutions of the missed viewpoints only. Once KME converges, a new start position is selected by UCB (blue). The best coverage path found within the time limit is returned.}
+\caption{Pipeline overview. Starting from an initial position, KME (orange) computes the object movement using the closest IK solutions of the missed viewpoints. Once all viewpoints are reached, a GTSP (green) is planned once to determine the viewpoint order. KME then continues to move the object using the IK solutions of all viewpoints. The coverage path is evaluated with the planned order (yellow), and the best one so far is kept. If any viewpoint becomes missed again, KME reverts to the closest IK solutions of the missed viewpoints only. Once KME converges, a new start position is drawn by KD (blue). The best coverage path found within the time limit is returned.}
 \label{fig:overview}
 \end{figure}
 
 \subsection{Overview}
 
-We formulate the problem as a co-optimization of the object position and the coverage path (Fig.~\ref{fig:overview}). Starting from an initial object position, KME computes the object movement that improves the kinematic margins of IK solutions through the robot Jacobian. While some viewpoints are still missed, the steps are computed on the closest IK solutions of the missed viewpoints. Once all are reached, the coverage path is planned once as a GTSP, and the steps are computed on all IK solutions until convergence. KME then restarts from a position selected by the UCB-style criterion. Based on the statistics of all previous KME steps, UCB scores new candidate start positions by adding up a quality score and an exploration score, favoring positions near previous good steps while still trying unexplored regions. In early restarts, when few statistics are available, the start position is sampled mostly at random; as KME steps accumulate, it is increasingly selected by the UCB-style criterion. The best coverage path found within the time limit is returned.
+We formulate the problem as a co-optimization of the object position and the coverage path (Fig.~\ref{fig:overview}). Starting from an initial object position, KME computes the object movement that improves the kinematic margins of IK solutions through the robot Jacobian. While some viewpoints are still missed, the steps are computed on the closest IK solutions of the missed viewpoints. Once all are reached, the viewpoint order is planned once as a GTSP, and the KME steps keep being computed on all IK solutions until convergence. Each new position after the step is evaluated with the planned order, and the best position is picked after convergence with the viewpoint order replanned. KME then restarts from a position drawn from a rank-weighted kernel density (KD) estimate of all previous KME steps, which turns all visited positions into a smooth probability map using Gaussian kernels, with higher-ranked positions weighted more. In early restarts, when few statistics are available, the start position is sampled mostly at random; as KME steps accumulate, it is increasingly drawn from the KD estimate. The best coverage path found within the time limit is returned.
 
 
 \subsection{Kinematic Margin}
@@ -167,33 +167,33 @@ A margin closer to zero receives a larger weight, so the move mainly frees the t
 
 \subsection{GTSP and Path Evaluation}
 \label{sec:gtsp}
-Once all viewpoints are reached, the viewpoint order and the IK solution of each viewpoint are planned as a GTSP that starts from and ends at the home configuration. Additional IK solutions per viewpoint are solved from the home configuration and from three configurations obtained by flipping the joints of its current IK solution. The viewpoint order is solved by 2-opt with the end-effector travel distance as the edge cost. At the end of each start, the order is solved again at the best position and kept if it has fewer reconfigurations.
+Once all viewpoints are reached, the viewpoint order and the IK solution of each viewpoint are planned as a GTSP that starts from and ends at the home configuration. Additional IK solutions per viewpoint are solved from the home configuration and from three configurations obtained by flipping the joints of its current IK solution. The viewpoint order is solved by 2-opt with the end-effector travel distance as the edge cost. After the convergence, the order is solved again at the best position and kept if it has fewer reconfigurations.
 
 Given the solved order, the end-effector tries to track a straight line between consecutive viewpoints. If tracking fails, the edge is counted as a reconfiguration and replanned as a detour. A path is considered better and thus kept if it has fewer reconfigurations, then a shorter end-effector path.
 
-\subsection{Restart by UCB}
-\label{sec:ucb}
-The Upper Confidence Bound (UCB) is a statistics-based search method that favors regions near well-performing positions while still exploring rarely visited regions. Since KME moves the object step by step until it converges, it provides rich statistics on reachability and coverage path quality at visited positions, which allows UCB to guide the next restart position. The candidate restart positions are sampled uniformly from the search box. UCB scores each candidate as the sum of a quality score and an exploration score. \par The quality score at $p$ is calculated as
+\subsection{Restart by Kernel Density}
+\label{sec:kd}
+Since KME moves the object step by step until it converges, it provides rich statistics on reachability and coverage path quality at visited positions, which guide the next restart position. We rank all distinct visited positions $p_1, \dots, p_N$ from best to worst: a position that reaches more viewpoints ranks higher, then one with fewer reconfigurations. The position of rank $r$ is given the weight
 \begin{equation}
-Q(p) = \frac{0.5 + \sum_j w_j s_j}{1 + \sum_j w_j},
-\label{eq:quality}
+w_r = \frac{1}{r^2}.
+\label{eq:rankweight}
 \end{equation}
-where $s_j \in [0,1]$ is the rank score of the visited positions, and $w_j$ is the weight of the $j$-th position:
+The restart density is the weighted kernel density estimate
 \begin{equation}
-w_j = e^{-\lVert p - p_j \rVert^2 / (2\sigma^2)},
-\label{eq:weight}
+f(p) = \frac{\sum_{r} w_r\, K_h(p - p_r)}{\sum_{r} w_r},
+\label{eq:kd}
 \end{equation}
-where $p_j$ is its object position and $\sigma$ is the sampling density. Thus $Q(p)$ is higher when $p$ is closer to a good position.\par The exploration score is
+where $K_h$ is a Gaussian kernel placed on each visited position, with width $h$ along each axis. We set $h$ by Silverman's rule of thumb,
 \begin{equation}
-B(p) = \frac{\min_j \lVert p - p_j \rVert}{D},
-\label{eq:explore}
+h_a = 1.06\, \sigma_a\, n_{\mathrm{eff}}^{-1/5}, \qquad n_{\mathrm{eff}} = \frac{\left(\sum_r w_r\right)^2}{\sum_r w_r^2},
+\label{eq:bandwidth}
 \end{equation}
-where $\min_j \lVert p - p_j \rVert$ is its distance to the closest visited position, and $D$ is the diagonal of the search box. Thus $B(p)$ is higher when $p$ is farther from the explored positions.\par Initially, KME restarts mostly from random positions drawn uniformly from the search box. As more statistics are collected, it restarts from the candidate with the highest UCB score with increasing probability.
+where $\sigma_a$ is the weighted standard deviation of the visited positions along axis $a$. A restart position is drawn from $f$ by picking $p_r$ with probability proportional to $w_r$ and adding Gaussian noise of width $h$, and it is clamped to the search box.\par Until a position that reaches all viewpoints has been found, KME restarts from positions drawn uniformly from the search box. After $n$ descents, it then restarts from $f$ with probability $n/(n+1)$, and from a uniform position otherwise.
 
 \section{Experiments}
 \input{tables/results}
 \subsection{Setup}
-We first evaluate UCB-KME against two baselines, SGD and CMA-ES (Sec.~\ref{sec:baselines}), in simulation with a 6-DOF Doosan A0509, a 6-DOF Universal Robots UR5e, and a 7-DOF UFactory xArm7. A nozzle 10~cm long and 2~cm in diameter is attached to each robot as the end-effector. We selected three objects from the Stanford 3D Scanning Repository~\cite{stanford3dscan}: the Stanford bunny ($9.3\times 11.9\times 12.0$~cm), the Armadillo ($10.5\times 11.6\times 13.8$~cm), and the Stanford dragon ($8.1\times 12.7\times 18.0$~cm). The objects are resized to the dimensions above to add dimensional diversity while still fitting the robot's reach. The objects sit on a turntable 15~cm in diameter, modeled as a cylinder in simulation, which moves with the object during optimization. The viewpoints were generated through a greedy set cover approach: we uniformly sample points on the object surface and offset them 3~cm along the surface normal as candidate viewpoints. We then repeatedly add the candidate with the most new surface coverage gain to the set until a target fraction of the surface is seen. This gives 23 viewpoints for the bunny, 30 for the Armadillo, and 42 for the dragon. A viewpoint is reached with safety margins of 1~cm from collision and 5$^\circ$ from the joint limits to cover calibration error. 
+We first evaluate KD-KME against two baselines, SGD and CMA-ES (Sec.~\ref{sec:baselines}), in simulation with a 6-DOF Doosan A0509, a 6-DOF Universal Robots UR5e, and a 7-DOF UFactory xArm7. A nozzle 10~cm long and 2~cm in diameter is attached to each robot as the end-effector. We selected three objects from the Stanford 3D Scanning Repository~\cite{stanford3dscan}: the Stanford bunny ($9.3\times 11.9\times 12.0$~cm), the Armadillo ($10.5\times 11.6\times 13.8$~cm), and the Stanford dragon ($8.1\times 12.7\times 18.0$~cm). The objects are resized to the dimensions above to add dimensional diversity while still fitting the robot's reach. The objects sit on a turntable 15~cm in diameter, modeled as a cylinder in simulation, which moves with the object during optimization. The viewpoints were generated through a greedy set cover approach: we uniformly sample points on the object surface and offset them 3~cm along the surface normal as candidate viewpoints. We then repeatedly add the candidate with the most new surface coverage gain to the set until a target fraction of the surface is seen. This gives 23 viewpoints for the bunny, 30 for the Armadillo, and 42 for the dragon. A viewpoint is reached with safety margins of 1~cm from collision and 5$^\circ$ from the joint limits to cover calibration error. 
 \par We define the workspace as a $0.4 \times 0.6 \times 0.5$~m box in the robot base frame, where $x \in [0.2, 0.6]$, $y \in [-0.3, 0.3]$, and $z \in [0, 0.5]$~m. We divide the workspace into $2 \times 2 \times 2$ cells, each $0.2 \times 0.3 \times 0.25$~m. Each run searches one cell, starting from its center, with a 60~s time budget, and we run all 8 cells with five random seeds for each method, robot, and object. All methods share the same IK, closest IK, and GTSP solver.
 
 \subsection{Baselines}
@@ -202,12 +202,12 @@ We first evaluate UCB-KME against two baselines, SGD and CMA-ES (Sec.~\ref{sec:b
 
 2) \emph{CMA-ES}~\cite{hansen2016cmaes} is a derivative-free optimizer that samples candidate positions from an adaptive Gaussian. It samples multiple object positions in the search box, solves the IK and closest IK of every viewpoint, and ranks the positions by the number of viewpoints reached, then the positional error, then the path quality as in Sec.~\ref{sec:gtsp}.
 
-The two methods are adapted so that they are compared with UCB-KME fairly. First, we move the object instead of the robot base. Second, once all viewpoints are reached, both methods plan the coverage path with the same GTSP as UCB-KME. Third, SGD does not stop at the first position where every viewpoint is reached. It keeps restarting randomly within the search box. All three methods return the best solution at the end of the time limit.
+The two methods are adapted so that they are compared with KD-KME fairly. First, we move the object instead of the robot base. Second, once all viewpoints are reached, both methods plan the coverage path with the same GTSP as KD-KME. Third, SGD does not stop at the first position where every viewpoint is reached. It keeps restarting randomly within the search box. All three methods return the best solution at the end of the time limit.
 
 We did not choose B*~\cite{bstar2025} as a baseline because it requires a given viewpoint order and assumes paths without reconfigurations, whereas in our problem the order is free and the coverage paths in Table~\ref{tab:results} still contain reconfigurations.
 
-\subsection{Parameters}
-The closest IK~\eqref{eq:closest} uses $w_o = 0.01$ and $w_l = 10^{-4}$. KME moves the object with Adam steps (learning rate 0.02~m, $\beta_1 = 0.9$, $\beta_2 = 0.999$), takes at most 50 steps per start, and ends a start when the step falls below 3~mm. Reconfigurations are detected by tracking the straight camera line in 1~cm and 2$^\circ$ steps. The reported path length is the end-effector travel distance of the coverage path. All experiments ran on an Intel Core i7-10710U CPU with 16~GB RAM.
+\subsection{Implementation Details}
+The closest IK~\eqref{eq:closest} uses $w_o = 0.01$ and $w_l = 10^{-4}$. KME moves the object with Adam steps (learning rate 0.02~m, $\beta_1 = 0.9$, $\beta_2 = 0.999$), takes at most 50 steps per start, and ends a start when the step falls below 3~mm. To avoid moving back and forth, each step drops the part of its direction that points against the last accepted move, and the step is skipped if almost nothing of the direction remains. Reconfigurations are detected by tracking the straight camera line in 1~cm and 2$^\circ$ steps. The reported path length is the end-effector travel distance of the coverage path. All experiments ran on an Intel Core i7-10710U CPU with 16~GB RAM. We use the same parameters for all objects and all robots.
 
 \subsection{Results}
 \input{tables/first}
@@ -220,7 +220,7 @@ Table~\ref{tab:results} reports the success rate, end-effector travel length, an
 \label{fig:tour}
 \end{figure}
 
-Table~\ref{tab:first} compares the first coverage path each method finds: the first tour for SGD and CMA-ES, and the best tour of the first descent for UCB-KME. Even at this stage, UCB-KME achieves shorter paths and fewer reconfigurations than both baselines on all three robots, with a statistically significant advantage in nine of the twelve comparisons. The lead is smallest on the Doosan A0509, where only the reconfigurations against SGD are significant ($p = 0.030$). It also finds this path sooner than both baselines on all three robots ($p < 0.05$), and the later steps and restarts lower the reconfigurations further (Table~\ref{tab:results}).
+Table~\ref{tab:first} compares the first coverage path each method finds: the first tour for SGD and CMA-ES, and the best tour of the first descent for KD-KME. Even at this stage, KD-KME achieves shorter paths and fewer reconfigurations than both baselines on all three robots, with a statistically significant advantage in nine of the twelve comparisons. The lead is smallest on the Doosan A0509, where only the reconfigurations against SGD are significant ($p = 0.030$). It also finds this path sooner than both baselines on all three robots ($p < 0.05$), and the later steps and restarts lower the reconfigurations further (Table~\ref{tab:results}).
 
 \subsection{Ablation}
 \input{tables/ablation}
@@ -228,13 +228,13 @@ Table~\ref{tab:first} compares the first coverage path each method finds: the fi
 We remove KME, keeping every other parameter: \emph{w/o KME} turns off the margin expansion on both missed viewpoints and reconfigurations. Table~\ref{tab:ablation} reports the results from the same 27 starts. Without KME, 33 of the 108 runs fail, against one for the full method, all with 1--15 viewpoints missed, where no reach step frees the blockers. 30 of these failures are on the UR5e, where only 11 and 13 of the 27 runs succeed. On the starts where both succeed, it also leaves 19--39\% more reconfigurations, significant in two of the four cases ($p < 0.05$) and close in a third ($p = 0.06$), since the reconfigurations no longer get room, while the path changes by 1--9\%, not significantly. KME thus decides whether every viewpoint is reached on the 6-DOF robot arm and reduces the reconfigurations on both.
 
 \subsection{Real-Robot Demonstration}
-We also performed a real-robot demonstration on a UR3e. The bunny, Armadillo, and dragon are scaled to fit its reach. We define its workspace as a $0.3 \times 0.4 \times 0.5$~m box, divide it into $2 \times 2 \times 2$ cells, run UCB-KME in each cell, and execute the best of the eight solutions, ranked by viewpoints reached, then reconfigurations, then path length. For each object, the robot followed the planned path without collisions or faults.
+We also performed a real-robot demonstration on a UR3e. The bunny, Armadillo, and dragon are scaled to fit its reach. We define its workspace as a $0.3 \times 0.4 \times 0.5$~m box, divide it into $2 \times 2 \times 2$ cells, run KD-KME in each cell, and execute the best of the eight solutions, ranked by viewpoints reached, then reconfigurations, then path length. For each object, the robot followed the planned path without collisions or faults.
 
 \section{Discussion and Limitations}
-The descent is local: UCB-KME solves 89 of 120 cells on the Doosan A0509 and 80 of 120 on the xArm7, and in the remaining cells it ends with missed viewpoints or an edge that cannot be planned, where no reach or KME move frees them. The baselines also fail on all of these cells, which suggests that some of them may be infeasible for the given object and search cell. Only the object position is optimized, with its orientation fixed; the kinematic margin slopes extend directly to rotations. The viewpoints fix the camera's roll about its axis; leaving it free would add IK solutions and likely remove further reconfigurations. Finally, the method plans free motions between discrete tool poses; tasks that require the tool to stay in contact between poses need a motion model that follows the surface.
+The descent is local: KD-KME solves 89 of 120 cells on the Doosan A0509 and 80 of 120 on the xArm7, and in the remaining cells it ends with missed viewpoints or an edge that cannot be planned, where no reach or KME move frees them. The baselines also fail on all of these cells, which suggests that some of them may be infeasible for the given object and search cell. Only the object position is optimized, with its orientation fixed; the kinematic margin slopes extend directly to rotations. The viewpoints fix the camera's roll about its axis; leaving it free would add IK solutions and likely remove further reconfigurations. Finally, the method plans free motions between discrete tool poses; tasks that require the tool to stay in contact between poses need a motion model that follows the surface.
 
 \section{Conclusion}
-We presented UCB-KME, a co-optimization of the object placement and the coverage path of a fixed-base manipulator. KME moves the object to expand the joint-limit, singularity, and collision margins at the viewpoints that block reach and straight tool paths, and a UCB-style criterion based on the statistics of the visited positions selects the restarts. On two 6-DOF arms and one 7-DOF arm, it yields 13--95\% fewer reconfigurations and 8--22\% shorter coverage paths than SGD and CMA-ES, which share its coverage path planner. Future work includes optimizing the object orientation, a free camera roll, and contact tasks.
+We presented KD-KME, a co-optimization of the object placement and the coverage path of a fixed-base manipulator. KME moves the object to expand the joint-limit, singularity, and collision margins at the viewpoints that block reach and straight tool paths, and a kernel density estimate of the visited positions selects the restarts. On two 6-DOF arms and one 7-DOF arm, it yields 13--95\% fewer reconfigurations and 8--22\% shorter coverage paths than SGD and CMA-ES, which share its coverage path planner. Future work includes optimizing the object orientation, a free camera roll, and contact tasks.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}
