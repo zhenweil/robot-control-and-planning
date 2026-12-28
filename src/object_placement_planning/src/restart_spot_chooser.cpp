@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <tuple>
 
@@ -95,6 +96,37 @@ Eigen::Vector3d RestartSpotChooser::chooseSpotNearBest(const std::vector<TourSol
 	std::normal_distribution<double> draw_offset(0.0, local_spread);
 	const Eigen::Vector3d center = spots_best_first[draw_index(this->random_generator)];
 	const Eigen::Vector3d offset(draw_offset(this->random_generator), draw_offset(this->random_generator), draw_offset(this->random_generator));
+	return (center + offset).cwiseMax(this->lower_bound).cwiseMin(this->upper_bound);
+}
+
+Eigen::Vector3d RestartSpotChooser::chooseSpotAdaptive(const std::vector<TourSolution>& history)
+{
+	const bool has_full_reach = std::any_of(history.begin(), history.end(), [&](const TourSolution& sample) { return sample.placement_ik.num_reached >= this->required_reached; });
+	const std::vector<Eigen::Vector3d> spots_best_first = this->getDistinctSpotsBestFirst(history);
+	if (!has_full_reach || spots_best_first.size() < 2)
+		return this->drawUniformSpot();
+	std::vector<double> weights(spots_best_first.size());
+	for (size_t index = 0; index < weights.size(); ++index)
+		weights[index] = 1.0 / static_cast<double>((index + 1) * (index + 1));
+	const double weight_sum = std::accumulate(weights.begin(), weights.end(), 0.0);
+	double weight_square_sum = 0.0;
+	Eigen::Vector3d mean = Eigen::Vector3d::Zero();
+	for (size_t index = 0; index < weights.size(); ++index)
+	{
+		weight_square_sum += weights[index] * weights[index];
+		mean += weights[index] * spots_best_first[index];
+	}
+	mean /= weight_sum;
+	Eigen::Vector3d variance = Eigen::Vector3d::Zero();
+	for (size_t index = 0; index < weights.size(); ++index)
+		variance += weights[index] * (spots_best_first[index] - mean).cwiseAbs2();
+	variance /= weight_sum;
+	const double effective_count = weight_sum * weight_sum / weight_square_sum;
+	const Eigen::Vector3d bandwidth = 1.06 * variance.cwiseSqrt() * std::pow(effective_count, -0.2);
+	std::discrete_distribution<size_t> draw_center(weights.begin(), weights.end());
+	const Eigen::Vector3d center = spots_best_first[draw_center(this->random_generator)];
+	std::normal_distribution<double> standard_normal(0.0, 1.0);
+	const Eigen::Vector3d offset(bandwidth.x() * standard_normal(this->random_generator), bandwidth.y() * standard_normal(this->random_generator), bandwidth.z() * standard_normal(this->random_generator));
 	return (center + offset).cwiseMax(this->lower_bound).cwiseMin(this->upper_bound);
 }
 

@@ -28,6 +28,9 @@ public:
 	// A spot drawn around one of the three best distinct spots so far; a uniform spot while the history is short.
 	Eigen::Vector3d chooseSpotNearBest(const std::vector<TourSolution>& history);
 
+	// Every distinct scored spot is a center, weighted 1/rank squared; the spread is the weighted spread of the history (Silverman). Uniform until a spot reached every viewpoint.
+	Eigen::Vector3d chooseSpotAdaptive(const std::vector<TourSolution>& history);
+
 private:
 	std::vector<Eigen::Vector3d> getDistinctSpotsBestFirst(const std::vector<TourSolution>& history) const;
 	Eigen::Vector3d drawUniformSpot();

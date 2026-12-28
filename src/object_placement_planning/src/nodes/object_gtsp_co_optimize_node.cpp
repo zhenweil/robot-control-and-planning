@@ -202,14 +202,14 @@ public:
 		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_cmaes_initial_step", 0.05);
 		// kme_restart_statistics_mode: off or history_guided; guided restarts score random spots against every scored step so far.
 		const std::string statistics_mode = object_gtsp_co_optimize::GetParameter<std::string>(*this, "kme_restart_statistics_mode", "off");
-		const bool use_local_chooser = statistics_mode == "local_guided" || statistics_mode == "local_guided_half" || statistics_mode == "local_guided_fast" || statistics_mode == "local_guided_full";
+		const bool use_local_chooser = statistics_mode == "local_guided" || statistics_mode == "local_guided_half" || statistics_mode == "local_guided_fast" || statistics_mode == "local_guided_full" || statistics_mode == "adaptive_guided";
 		const bool use_spot_chooser = statistics_mode == "history_guided" || use_local_chooser;
 		object_gtsp_co_optimize::RestartSpotChooser spot_chooser(limits.search_box_lower_bound, limits.search_box_upper_bound, static_cast<unsigned int>(settings.ik_settings.random_ik_seed) + 7919u);
 		if (statistics_mode == "local_guided_half")
 			spot_chooser.setMaxHistoryShare(0.5);
 		if (statistics_mode == "local_guided_fast")
 			spot_chooser.setWarmup(1.0, 1);
-		if (statistics_mode == "local_guided_full")
+		if (statistics_mode == "local_guided_full" || statistics_mode == "adaptive_guided")
 		{
 			spot_chooser.setWarmup(1.0, 1);
 			spot_chooser.setRequiredReached(num_viewpoints);
@@ -236,7 +236,12 @@ public:
 			Eigen::Vector3d restart_spot(x, y, z);
 			if (use_spot_chooser && spot_chooser.shouldUseHistory(num_restarts))
 			{
-				restart_spot = use_local_chooser ? spot_chooser.chooseSpotNearBest(scored_samples) : spot_chooser.chooseSpot(scored_samples);
+				if (statistics_mode == "adaptive_guided")
+					restart_spot = spot_chooser.chooseSpotAdaptive(scored_samples);
+				else if (use_local_chooser)
+					restart_spot = spot_chooser.chooseSpotNearBest(scored_samples);
+				else
+					restart_spot = spot_chooser.chooseSpot(scored_samples);
 				RCLCPP_INFO(this->get_logger(), "restart %d is history guided: %zu scored steps", num_restarts, scored_samples.size());
 			}
 			if (use_restart_cmaes && num_restarts > num_random_restarts)
