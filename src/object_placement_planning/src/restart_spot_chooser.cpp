@@ -11,10 +11,10 @@ namespace object_gtsp_co_optimize
 
 constexpr double spot_key_resolution = 1e-6;  // m
 constexpr int num_candidates = 400;
-constexpr double warmup_descents = 4.0;
-constexpr size_t smallest_history = 3;
 constexpr double kernel_bandwidth = 0.05;  // m, how far a tried spot informs its neighbours
 constexpr double prior_score = 0.5;
+constexpr size_t num_best_spots = 3;
+constexpr double local_spread = 0.05;  // m, standard deviation around a best spot
 
 RestartSpotChooser::RestartSpotChooser(const Eigen::Vector3d& lower_bound, const Eigen::Vector3d& upper_bound, unsigned int random_seed)
 	: lower_bound(lower_bound), upper_bound(upper_bound), random_generator(random_seed)
@@ -25,14 +25,30 @@ bool RestartSpotChooser::shouldUseHistory(int num_finished_descents)
 {
 	const double finished = static_cast<double>(num_finished_descents);
 	std::uniform_real_distribution<double> coin(0.0, 1.0);
-	return coin(this->random_generator) < finished / (finished + warmup_descents);
+	return coin(this->random_generator) < std::min(this->max_history_share, finished / (finished + this->warmup_descents));
+}
+
+void RestartSpotChooser::setWarmup(double warmup_descents, size_t smallest_history)
+{
+	this->warmup_descents = warmup_descents;
+	this->smallest_history = smallest_history;
+}
+
+void RestartSpotChooser::setRequiredReached(int required_reached)
+{
+	this->required_reached = required_reached;
+}
+
+void RestartSpotChooser::setMaxHistoryShare(double max_history_share)
+{
+	this->max_history_share = max_history_share;
 }
 
 // Candidate score: kernel-weighted rank of nearby tried spots plus the distance to the nearest tried spot over the box diagonal.
 Eigen::Vector3d RestartSpotChooser::chooseSpot(const std::vector<TourSolution>& history)
 {
 	const std::vector<Eigen::Vector3d> spots_best_first = this->getDistinctSpotsBestFirst(history);
-	if (spots_best_first.size() < smallest_history)
+	if (spots_best_first.size() < this->smallest_history)
 		return this->drawUniformSpot();
 	const size_t history_size = spots_best_first.size();
 	const double inverse_two_variance = 1.0 / (2.0 * kernel_bandwidth * kernel_bandwidth);
@@ -63,6 +79,23 @@ Eigen::Vector3d RestartSpotChooser::chooseSpot(const std::vector<TourSolution>& 
 		}
 	}
 	return best_spot;
+}
+
+// Only spots that reached every viewpoint count as best spots; partial reaches are a trap when full reach is rare.
+Eigen::Vector3d RestartSpotChooser::chooseSpotNearBest(const std::vector<TourSolution>& history)
+{
+	std::vector<TourSolution> fully_reached;
+	for (const TourSolution& sample : history)
+		if (sample.placement_ik.num_reached >= this->required_reached)
+			fully_reached.push_back(sample);
+	const std::vector<Eigen::Vector3d> spots_best_first = this->getDistinctSpotsBestFirst(fully_reached);
+	if (spots_best_first.size() < this->smallest_history)
+		return this->drawUniformSpot();
+	std::uniform_int_distribution<size_t> draw_index(0, std::min(num_best_spots, spots_best_first.size()) - 1);
+	std::normal_distribution<double> draw_offset(0.0, local_spread);
+	const Eigen::Vector3d center = spots_best_first[draw_index(this->random_generator)];
+	const Eigen::Vector3d offset(draw_offset(this->random_generator), draw_offset(this->random_generator), draw_offset(this->random_generator));
+	return (center + offset).cwiseMax(this->lower_bound).cwiseMin(this->upper_bound);
 }
 
 // Every scored step once, the best by the descent's own ranking first.

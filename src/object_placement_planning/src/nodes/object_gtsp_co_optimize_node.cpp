@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -87,6 +88,8 @@ public:
 		double search_seconds = -1.0;
 		int num_tours = 0;
 		int num_restarts = 0;
+		// The best tours found so far, fewest reconfigurations first; the polish solves start from them.
+		std::vector<object_gtsp_co_optimize::TourSolution> elite_tours;
 		// A descent that reached all viewpoints returns the tour with the fewest reconfigurations it found.
 		auto consider = [&](const object_gtsp_co_optimize::TourSolution& found, object_gtsp_co_optimize::Optimizer& owner, double descent_begin)
 		{
@@ -111,6 +114,10 @@ public:
 				return;
 			}
 			++num_tours;
+			elite_tours.push_back(found);
+			std::stable_sort(elite_tours.begin(), elite_tours.end(), [](const object_gtsp_co_optimize::TourSolution& first, const object_gtsp_co_optimize::TourSolution& second) { return object_gtsp_co_optimize::HasFewerReconfigurations(first, second); });
+			if (elite_tours.size() > 30)
+				elite_tours.resize(30);
 			const bool is_best = !has_tour || object_gtsp_co_optimize::HasFewerReconfigurations(found, best_tour);
 			RCLCPP_INFO(this->get_logger(), "Tour %d at abs (%.4f, %.4f, %.4f): %d reconfigurations, %d failed edges, tour length %.3f m, cost %.2f%s", num_tours, found.placement_ik.object_position.x(), found.placement_ik.object_position.y(), found.placement_ik.object_position.z(), found.num_reconfigurations, found.num_failed_edges, found.tour_length, found.total_cost, is_best ? "  <-- kept" : "");
 			if (is_best)
@@ -120,14 +127,93 @@ public:
 			}
 		};
 		consider(solution, optimizer, first_descent_begin);
+		// Polish: a short descent warm-started from one of the three best tours (its spot nudged 1 cm, its poses kept). UCB picks the tour.
+		const int polish_solves = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "kme_polish_solves_per_restart", 0));
+		std::mt19937 polish_rng(static_cast<unsigned int>(settings.ik_settings.random_ik_seed) + 104729u);
+		std::map<std::array<long long, 3>, std::vector<double>> polish_costs_by_spot;
+		auto get_spot_key = [](const Eigen::Vector3d& spot) { return std::array<long long, 3>{std::llround(spot.x() * 1000.0), std::llround(spot.y() * 1000.0), std::llround(spot.z() * 1000.0)}; };
+		auto get_tour_cost = [](const object_gtsp_co_optimize::TourSolution& tour) { return 3.0 * tour.num_reconfigurations + tour.total_cost; };
+		auto polish = [&](int num_solves)
+		{
+			for (int solve_index = 0; solve_index < num_solves; ++solve_index)
+			{
+				if (elite_tours.size() < 2 || limits.time_budget - get_elapsed_seconds() < 1.0)
+					return;
+				std::vector<size_t> arm_indices;
+				for (size_t index = 0; index < elite_tours.size() && arm_indices.size() < 3; ++index)
+				{
+					const bool is_new_spot = std::none_of(arm_indices.begin(), arm_indices.end(), [&](size_t taken) { return (elite_tours[taken].placement_ik.object_position - elite_tours[index].placement_ik.object_position).norm() < 0.02; });
+					if (is_new_spot)
+						arm_indices.push_back(index);
+				}
+				double total_solves = 0.0;
+				std::vector<double> all_costs;
+				for (size_t arm_index : arm_indices)
+				{
+					const object_gtsp_co_optimize::TourSolution& arm = elite_tours[arm_index];
+					std::vector<double>& costs = polish_costs_by_spot[get_spot_key(arm.placement_ik.object_position)];
+					if (costs.empty())
+						costs.push_back(get_tour_cost(arm));
+					total_solves += static_cast<double>(costs.size());
+					all_costs.insert(all_costs.end(), costs.begin(), costs.end());
+				}
+				double mean_all = 0.0;
+				for (double cost : all_costs)
+					mean_all += cost / static_cast<double>(all_costs.size());
+				double variance = 0.0;
+				for (double cost : all_costs)
+					variance += (cost - mean_all) * (cost - mean_all) / static_cast<double>(all_costs.size());
+				const double spread = std::max(0.5, std::sqrt(variance));
+				size_t chosen_arm = arm_indices.front();
+				double lowest_bound = std::numeric_limits<double>::max();
+				for (size_t arm_index : arm_indices)
+				{
+					const std::vector<double>& costs = polish_costs_by_spot[get_spot_key(elite_tours[arm_index].placement_ik.object_position)];
+					double mean = 0.0;
+					for (double cost : costs)
+						mean += cost / static_cast<double>(costs.size());
+					const double lower_bound = mean - spread * std::sqrt(2.0 * std::log(total_solves + 1.0) / static_cast<double>(costs.size()));
+					if (lower_bound < lowest_bound)
+					{
+						lowest_bound = lower_bound;
+						chosen_arm = arm_index;
+					}
+				}
+				const object_gtsp_co_optimize::TourSolution arm_tour = elite_tours[chosen_arm];
+				std::vector<object_gtsp_co_optimize::Joints> own_poses;
+				for (const object_gtsp_co_optimize::IkSolution& ik_solution : arm_tour.placement_ik.ik_solutions)
+					own_poses.push_back(ik_solution.joints);
+				std::normal_distribution<double> draw_nudge(0.0, 0.01);
+				const Eigen::Vector3d polish_start = arm_tour.placement_ik.object_position + Eigen::Vector3d(draw_nudge(polish_rng), draw_nudge(polish_rng), draw_nudge(polish_rng));
+				object_gtsp_co_optimize::Settings polish_settings = settings;
+				polish_settings.descent_limits.time_budget = limits.time_budget - get_elapsed_seconds();
+				object_gtsp_co_optimize::Optimizer polish_optimizer(this->shared_from_this(), this->model, this->scene, this->group_name, viewpoints, this->object_rotation, this->home_pose, polish_settings, progress_display);
+				const object_gtsp_co_optimize::TourSolution polished = polish_optimizer.runDescent(polish_start, own_poses);
+				if (polished.placement_ik.num_reached == num_viewpoints && polished.num_failed_edges == 0)
+					polish_costs_by_spot[get_spot_key(arm_tour.placement_ik.object_position)].push_back(get_tour_cost(polished));
+				RCLCPP_INFO(this->get_logger(), "polish at abs (%.4f, %.4f, %.4f): %d reconfigurations, tour length %.3f m (was %d, %.3f m)", arm_tour.placement_ik.object_position.x(), arm_tour.placement_ik.object_position.y(), arm_tour.placement_ik.object_position.z(), polished.num_reconfigurations, polished.tour_length, arm_tour.num_reconfigurations, arm_tour.tour_length);
+				consider(polished, polish_optimizer, get_elapsed_seconds());
+			}
+		};
+		polish(polish_solves);
 		// With kme_restart_cmaes, restarts after the random ones start at points drawn by CMA-ES from every descent step so far.
 		const bool use_restart_cmaes = object_gtsp_co_optimize::GetParameter<bool>(*this, "kme_restart_cmaes", false);
 		const int num_random_restarts = static_cast<int>(object_gtsp_co_optimize::GetParameter<int64_t>(*this, "kme_restart_cmaes_random_restarts", 2));
 		const double restart_cmaes_step = object_gtsp_co_optimize::GetParameter<double>(*this, "kme_restart_cmaes_initial_step", 0.05);
 		// kme_restart_statistics_mode: off or history_guided; guided restarts score random spots against every scored step so far.
 		const std::string statistics_mode = object_gtsp_co_optimize::GetParameter<std::string>(*this, "kme_restart_statistics_mode", "off");
-		const bool use_spot_chooser = statistics_mode == "history_guided";
+		const bool use_local_chooser = statistics_mode == "local_guided" || statistics_mode == "local_guided_half" || statistics_mode == "local_guided_fast" || statistics_mode == "local_guided_full";
+		const bool use_spot_chooser = statistics_mode == "history_guided" || use_local_chooser;
 		object_gtsp_co_optimize::RestartSpotChooser spot_chooser(limits.search_box_lower_bound, limits.search_box_upper_bound, static_cast<unsigned int>(settings.ik_settings.random_ik_seed) + 7919u);
+		if (statistics_mode == "local_guided_half")
+			spot_chooser.setMaxHistoryShare(0.5);
+		if (statistics_mode == "local_guided_fast")
+			spot_chooser.setWarmup(1.0, 1);
+		if (statistics_mode == "local_guided_full")
+		{
+			spot_chooser.setWarmup(1.0, 1);
+			spot_chooser.setRequiredReached(num_viewpoints);
+		}
 		const bool keeps_history = use_restart_cmaes || use_spot_chooser;
 		std::vector<object_gtsp_co_optimize::TourSolution> scored_samples;
 		if (keeps_history)
@@ -150,7 +236,7 @@ public:
 			Eigen::Vector3d restart_spot(x, y, z);
 			if (use_spot_chooser && spot_chooser.shouldUseHistory(num_restarts))
 			{
-				restart_spot = spot_chooser.chooseSpot(scored_samples);
+				restart_spot = use_local_chooser ? spot_chooser.chooseSpotNearBest(scored_samples) : spot_chooser.chooseSpot(scored_samples);
 				RCLCPP_INFO(this->get_logger(), "restart %d is history guided: %zu scored steps", num_restarts, scored_samples.size());
 			}
 			if (use_restart_cmaes && num_restarts > num_random_restarts)
@@ -183,6 +269,7 @@ public:
 			const object_gtsp_co_optimize::TourSolution restarted = restart_optimizer.runDescent(restart_spot);
 			RCLCPP_INFO(this->get_logger(), "restart %d from abs (%.4f, %.4f, %.4f): reached %d/%d (%.1f s)", num_restarts, restart_spot.x(), restart_spot.y(), restart_spot.z(), restarted.placement_ik.num_reached, num_viewpoints, get_elapsed_seconds());
 			consider(restarted, restart_optimizer, descent_begin);
+			polish(polish_solves);
 			if (keeps_history)
 				scored_samples.insert(scored_samples.end(), restart_optimizer.getScoredSamples().begin(), restart_optimizer.getScoredSamples().end());
 			// The best reach so far: most reached, then smallest gap.

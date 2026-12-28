@@ -18,8 +18,15 @@ public:
 
 	// True with probability n / (n + 4) after n finished descents: the more history, the more it is followed.
 	bool shouldUseHistory(int num_finished_descents);
+	// Caps the share of restarts that follow the history (default 1: no cap).
+	void setMaxHistoryShare(double max_history_share);
+	// Faster guidance: follow the history after fewer descents and with a smaller history.
+	void setWarmup(double warmup_descents, size_t smallest_history);
+	void setRequiredReached(int required_reached);
 	// The best-scoring random candidate; a uniform spot while the history is empty.
 	Eigen::Vector3d chooseSpot(const std::vector<TourSolution>& history);
+	// A spot drawn around one of the three best distinct spots so far; a uniform spot while the history is short.
+	Eigen::Vector3d chooseSpotNearBest(const std::vector<TourSolution>& history);
 
 private:
 	std::vector<Eigen::Vector3d> getDistinctSpotsBestFirst(const std::vector<TourSolution>& history) const;
@@ -28,6 +35,10 @@ private:
 	Eigen::Vector3d lower_bound;
 	Eigen::Vector3d upper_bound;
 	std::mt19937 random_generator;
+	double max_history_share = 1.0;
+	double warmup_descents = 4.0;
+	size_t smallest_history = 3;
+	int required_reached = 0;
 };
 
 }  // namespace object_gtsp_co_optimize
