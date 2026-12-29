@@ -1,0 +1,22 @@
+% Ablation 3: KD-KME (v492 seeds 6--7, v493 seeds 8--10) vs KD-KME-R (v495, moves stop once all viewpoints are reached), paper setup, 60 s per run.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test (KD-KME better), -- if fewer than 6 cells differ.
+\begin{table}[t]
+\centering
+\caption{Ablation of post-reach moves: KD-KME against KD-KME-R.}
+\label{tab:ablation_r}
+\footnotesize
+\setlength{\tabcolsep}{1.5pt}
+
+\begin{tabular}{lrccccc}
+\toprule
+Robot & Cells & \shortstack{Solved\\(ours / var.)} & \shortstack{Length, m\\(ours / var.)} & $p$ & \shortstack{Reconf.\\(ours / var.)} & $p$ \\
+\midrule
+Doosan A0509 & 120 & 87 / \textbf{88} & \textbf{4.55} / 4.90 & 0.107 & \textbf{1.20} / 1.41 & 0.002 \\
+UR5e & 120 & 119 / 119 & \textbf{3.25} / 3.39 & 0.217 & \textbf{0.96} / 0.98 & 0.128 \\
+xArm7 & 120 & 80 / 80 & \textbf{1.82} / 1.93 & 0.050 & \textbf{0.03} / 0.21 & $<$0.001 \\
+\midrule
+\textbf{All} & 360 & 286 / \textbf{287} & \textbf{3.25} / 3.44 & 0.026 & \textbf{0.77} / 0.90 & $<$0.001 \\
+\bottomrule
+\end{tabular}
+\par\smallskip{\footnotesize ours: KD-KME; var.: KD-KME-R.\par}
+\end{table}
