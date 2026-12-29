@@ -1,4 +1,4 @@
-% First tour found: first tour for SGD and CMA-ES, best tour of the first iteration for KD-KME (v469 logs for Doosan A0509 and UR5e, v470 logs for xArm7).
+% First tour found: first tour for SGD and CMA-ES, best tour of the first iteration for KD-KME (KD-KME v492/v493 logs; SGD and CMA-ES v469 logs for Doosan A0509 and UR5e, v470 logs for xArm7).
 \begin{table}[!t]
 \centering
 \caption{Comparison between the first coverage path found by KD-KME, CMA-ES, and SGD.}
@@ -9,14 +9,14 @@
 \toprule
 Robot & Baseline & \shortstack{Length, m\\(ours / base.)} & $p$ & \shortstack{Reconf.\\(ours / base.)} & $p$ & \shortstack{Time, s\\(ours / base.)} & $p$ \\
 \midrule
-\multirow{2}{*}{\shortstack[l]{Doosan\\A0509}} & CMA-ES & \textbf{7.42} / 8.06 & 0.076 & \textbf{2.06} / 2.27 & 0.093 & \textbf{9.8} / 21.9 & $<$0.001 \\
- & SGD & \textbf{7.34} / 7.73 & 0.113 & \textbf{2.16} / 2.50 & 0.030 & \textbf{9.8} / 13.3 & 0.017 \\
+\multirow{2}{*}{\shortstack[l]{Doosan\\A0509}} & CMA-ES & \textbf{7.32} / 8.09 & 0.027 & \textbf{2.08} / 2.26 & 0.081 & \textbf{10.3} / 21.5 & $<$0.001 \\
+ & SGD & \textbf{7.33} / 7.73 & 0.128 & \textbf{2.16} / 2.50 & 0.023 & \textbf{9.0} / 13.3 & 0.005 \\
 \midrule
-\multirow{2}{*}{UR5e} & CMA-ES & \textbf{6.22} / 7.72 & $<$0.001 & \textbf{2.11} / 2.61 & $<$0.001 & \textbf{4.3} / 8.1 & $<$0.001 \\
- & SGD & \textbf{6.23} / 7.39 & $<$0.001 & \textbf{2.10} / 2.77 & $<$0.001 & \textbf{4.2} / 7.2 & $<$0.001 \\
+\multirow{2}{*}{UR5e} & CMA-ES & \textbf{6.23} / 7.76 & $<$0.001 & \textbf{2.19} / 2.61 & 0.001 & \textbf{5.7} / 8.1 & $<$0.001 \\
+ & SGD & \textbf{6.24} / 7.40 & $<$0.001 & \textbf{2.21} / 2.76 & $<$0.001 & \textbf{5.4} / 7.1 & $<$0.001 \\
 \midrule
-\multirow{2}{*}{xArm7} & CMA-ES & \textbf{3.37} / 4.06 & 0.002 & \textbf{1.20} / 1.81 & $<$0.001 & \textbf{1.5} / 7.5 & $<$0.001 \\
- & SGD & \textbf{3.37} / 4.67 & $<$0.001 & \textbf{1.20} / 2.30 & $<$0.001 & \textbf{1.5} / 1.8 & $<$0.001 \\
+\multirow{2}{*}{xArm7} & CMA-ES & \textbf{3.23} / 4.06 & $<$0.001 & \textbf{1.16} / 1.81 & $<$0.001 & \textbf{1.6} / 7.5 & $<$0.001 \\
+ & SGD & \textbf{3.23} / 4.67 & $<$0.001 & \textbf{1.16} / 2.30 & $<$0.001 & \textbf{1.6} / 1.8 & 0.019 \\
 \bottomrule
 \end{tabular}
 \par\smallskip{\footnotesize for SGD and CMA-ES, the first coverage path found; for KD-KME, the best coverage path found by the first KME iterations that reach all viewpoints.\par}
