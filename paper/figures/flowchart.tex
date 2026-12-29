@@ -16,6 +16,7 @@
   \node[box=28mm, fill=orange!15] (every) at (2.1,-5.7) {KME step on all\\viewpoints};
   \node[box=28mm, fill=yellow!20] (eval) at (2.1,-6.9) {Evaluate tour with\\planned order};
   \node[box=26mm, fill={rgb,255:red,176;green,214;blue,245}] (restart) at (-1.9,-5.0) {Restart from a position drawn by KD};
+  \node[box=26mm, fill=green!12] (replan) at (-1.9,-6.9) {Replan order at\\the best position};
 
   \draw[arr] (init) -- (ik);
   \draw[arr] (ik) -- (all);
@@ -28,6 +29,7 @@
   \draw[arr] (every) -- (eval);
   \draw[arr] (eval.east) -- (3.9,-6.9) -- (3.9,-1.1) -- (ik.east);
   \node[lab, rotate=90] at (4.15,-4.0) {not converged};
-  \draw[arr] (eval.west) -- node[lab, above, pos=0.35] {converged} (-1.9,-6.9) -- (restart.south);
+  \draw[arr] (eval.west) -- node[lab, above] {converged} (replan.east);
+  \draw[arr] (replan.north) -- (restart.south);
   \draw[arr] (restart.west) -- ++(-0.9,0) |- (init.west);
 \end{tikzpicture}
