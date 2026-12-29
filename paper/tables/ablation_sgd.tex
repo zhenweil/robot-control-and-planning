@@ -1,0 +1,22 @@
+% Ablation 2: random-KME (v471) vs SGD (v469 Doosan A0509, UR5e; v470 xArm7), paper setup, 60 s per run.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test (random-KME better), -- if fewer than 6 cells differ.
+\begin{table}[t]
+\centering
+\caption{Ablation of KME: random-KME against SGD.}
+\label{tab:ablation_sgd}
+\footnotesize
+\setlength{\tabcolsep}{1.5pt}
+
+\begin{tabular}{lrccccc}
+\toprule
+Robot & Cells & \shortstack{Solved\\(ours / var.)} & \shortstack{Length, m\\(ours / var.)} & $p$ & \shortstack{Reconf.\\(ours / var.)} & $p$ \\
+\midrule
+Doosan A0509 & 120 & \textbf{86} / 77 & \textbf{4.97} / 6.17 & $<$0.001 & \textbf{1.29} / 1.70 & $<$0.001 \\
+UR5e & 120 & \textbf{120} / 118 & \textbf{3.77} / 4.08 & 0.001 & \textbf{1.03} / 1.16 & $<$0.001 \\
+xArm7 & 120 & 80 / 80 & \textbf{1.83} / 2.01 & $<$0.001 & \textbf{0.07} / 0.20 & 0.004 \\
+\midrule
+\textbf{All} & 360 & \textbf{286} / 275 & \textbf{3.54} / 4.06 & $<$0.001 & \textbf{0.82} / 1.03 & $<$0.001 \\
+\bottomrule
+\end{tabular}
+\par\smallskip{\footnotesize ours: random-KME; var.: SGD.\par}
+\end{table}

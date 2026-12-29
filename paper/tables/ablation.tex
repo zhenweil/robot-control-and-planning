@@ -1,15 +1,15 @@
-% Restart ablation (final): KD-KME (v492 seeds 6--7, v493 seeds 8--10) vs random-KME (v471), paper setup, 60 s per run.
-% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both variants solve; p: one-sided paired Wilcoxon signed-rank test (KD-KME better), -- if fewer than 6 cells differ.
+% Ablation 1: KD-KME (v492 seeds 6--7, v493 seeds 8--10) vs random-KME (v471), paper setup, 60 s per run.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test (KD-KME better), -- if fewer than 6 cells differ.
 \begin{table}[t]
 \centering
 \caption{Ablation of the restart strategy: KD-KME against random-KME.}
 \label{tab:ablation}
 \footnotesize
-\setlength{\tabcolsep}{2.5pt}
-\resizebox{\columnwidth}{!}{%
+\setlength{\tabcolsep}{1.5pt}
+
 \begin{tabular}{lrccccc}
 \toprule
-Robot & Cells & \shortstack{Solved\\(KD-KME / random)} & \shortstack{Length, m\\(KD-KME / random)} & $p$ & \shortstack{Reconf.\\(KD-KME / random)} & $p$ \\
+Robot & Cells & \shortstack{Solved\\(ours / var.)} & \shortstack{Length, m\\(ours / var.)} & $p$ & \shortstack{Reconf.\\(ours / var.)} & $p$ \\
 \midrule
 Doosan A0509 & 120 & \textbf{87} / 86 & \textbf{4.56} / 5.05 & 0.022 & \textbf{1.20} / 1.28 & 0.260 \\
 UR5e & 120 & 119 / \textbf{120} & \textbf{3.25} / 3.82 & $<$0.001 & \textbf{0.96} / 1.03 & 0.015 \\
@@ -17,6 +17,6 @@ xArm7 & 120 & 80 / 80 & \textbf{1.82} / 1.83 & 0.233 & \textbf{0.03} / 0.07 & 0.
 \midrule
 \textbf{All} & 360 & 286 / 286 & \textbf{3.24} / 3.63 & $<$0.001 & \textbf{0.77} / 0.84 & 0.028 \\
 \bottomrule
-\end{tabular}}
-\par\smallskip{\footnotesize ``--'' means no p-value because fewer than six cells differ between KD-KME and random-KME.\par}
+\end{tabular}
+\par\smallskip{\footnotesize ours: KD-KME; var.: random-KME.\par}
 \end{table}
