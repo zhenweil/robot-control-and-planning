@@ -68,7 +68,7 @@ CMA-ES~\cite{hansen2016cmaes} is a derivative-free optimizer for finding the var
 \label{sec:problem}
 Consider a fixed-base robot arm with $n$ DOF ($n = 6$ or $7$), and let $q \in \mathbb{R}^n$ denote its joint configuration and $T(q) \in SE(3)$ denote its end-effector pose in the base frame. The robot arm must visit, in any order, a set of $N$ viewpoints $\{V_i\}_{i=1}^{N} \subset SE(3)$, precomputed from the object's surface geometry expressed in the object frame. The object is initially placed at position $p_0 \in \mathbb{R}^3$ in the base frame with its orientation fixed, and may translate freely inside a 3D search box $B$. At an object position $p$, a viewpoint $V_i$ is reached if it has a collision-free IK solution $q_i$ within the joint limits.
 
-A coverage path starts at the robot arm home configuration $q_0$ and visits each viewpoint once in an order $\pi$, where $q_i$ denotes the IK solution at viewpoint $V_i$. Its length $L$ is the total end-effector travel distance. A \emph{reconfiguration}~\cite{wang2024iklink} occurs when the end-effector fails to track a straight line in Cartesian space between two consecutive viewpoints. The goal is to find an object position $p \in B$, a viewpoint order $\pi$ and an IK solution for each viewpoint, such that every viewpoint is reached and both the coverage path length $L$ and the number of reconfigurations $R$ are minimized.
+A coverage path starts at the robot arm home configuration $q_0$ and visits each viewpoint once in an order $\pi$, and returns to $q_0$, where $q_i$ denotes the IK solution at viewpoint $V_i$. Its length $L$ is the total end-effector travel distance. A \emph{reconfiguration}~\cite{wang2024iklink} occurs when the end-effector fails to track a straight line in Cartesian space between two consecutive viewpoints. The goal is to find an object position $p \in B$, a viewpoint order $\pi$ and an IK solution for each viewpoint, such that every viewpoint is reached and both the coverage path length $L$ and the number of reconfigurations $R$ are minimized.
 
 \section{Method}
 \begin{figure}[t]
@@ -85,12 +85,12 @@ We formulate the problem as a co-optimization of the object position and the cov
 
 \subsection{Kinematic Margin}
 \label{sec:margin}
-The kinematic margins of a configuration $q$ at object position $p$ consist of its normalized joint-limit, singularity, and clearance terms. To account for the positional error of missed viewpoints, a position gap term is added:
+The kinematic margins of a configuration $q$ at object position $p$ consist of its normalized joint-limit, singularity, and clearance terms. A positional error term is also added:
 \begin{equation}
 \mathcal{M}(q, p) = \Big\{ \frac{\delta_j}{f_q},\ \frac{\sigma_{\min}(J)}{f_\sigma},\ \frac{d_k}{f_l},\ -\frac{\lVert e_p \rVert}{f_l} \Big\},
 \label{eq:terms}
 \end{equation}
-where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; $e_p$ is the position gap between a missed viewpoint and its closest IK; and $f_q$, $f_\sigma$, and $f_l$ are normalization factors.
+where $\delta_j$ is the remaining range of joint $j$ to its limit; $\sigma_{\min}(J)$ is the smallest singular value of the robot Jacobian $J$, a measure of singularity; $d_k$ is the shortest distance between a robot link and the object, the environment, or another robot link; $e_p$ is the positional error of a missed viewpoint, pointing from the end-effector at its closest IK to the viewpoint; and $f_q$, $f_\sigma$, and $f_l$ are normalization factors. The positional error term is included only for missed viewpoints.
 
 KME moves the object along the gradient of the smooth minimum of the margins, averaged over viewpoints:
 \begin{equation}
@@ -126,28 +126,28 @@ where $J_i$ is the robot Jacobian at $q_i$, $I_3$ is the identity matrix, and $J
 
 \emph{Joint limit:}
 \begin{equation}
-\frac{d\delta_j}{dp} = -\operatorname{sgn}(s_j) \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} e_j,
+\frac{d(\delta_j / f_q)}{dp} = -\frac{\operatorname{sgn}(s_j)}{f_q} \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} e_j,
 \label{eq:grad_joint}
 \end{equation}
-where $\operatorname{sgn}(s_j)$ is the sign of the offset $s_j$ and $e_j$ is the $j$-th unit vector.
+where $e_j$ is the $j$-th unit vector.
 
 \emph{Singularity:}
 \begin{equation}
-\frac{d\sigma_{\min}}{dp} = \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} \nabla_q \sigma_{\min},
+\frac{d(\sigma_{\min} / f_\sigma)}{dp} = \frac{1}{f_\sigma} \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} \nabla_q \sigma_{\min},
 \label{eq:grad_sing}
 \end{equation}
 where $\nabla_q \sigma_{\min}$ is the gradient of the smallest singular value with respect to $q$.
 
 \emph{Clearance:}
 \begin{equation}
-\frac{d\,d_k}{dp} = \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} J_k^{\top} n_k - n_k,
+\frac{d(d_k / f_l)}{dp} = \frac{1}{f_l} \bigg( \Big(\frac{\partial q_i}{\partial p}\Big)^{\!\top} J_k^{\top} n_k - n_k \bigg),
 \label{eq:grad_clear}
 \end{equation}
-where $n_k$ is the unit vector between the two closest points and $J_k$ is their relative Jacobian. The last term $-n_k$ appears only when $d_k$ is measured between a robot link and the object, since moving the object then also changes $d_k$ directly.
+where $n_k$ is the unit vector between the two closest points, pointing toward the robot link from the other body, and $J_k$ is the Jacobian of the closest point on that link (minus that of the other point if it is also on the robot). The last term $-n_k$ appears only when $d_k$ is measured between a robot link and the object, since moving the object then also changes $d_k$ directly.
 
 \emph{Positional error:}
 \begin{equation}
-\frac{d(-\lVert e_p \rVert)}{dp} = -\frac{e_p}{\lVert e_p \rVert},
+\frac{d(-\lVert e_p \rVert / f_l)}{dp} = -\frac{e_p}{f_l \lVert e_p \rVert},
 \label{eq:grad_reach}
 \end{equation}
 where the IK $q_i$ is held fixed, so moving the object against $e_p$ brings the viewpoint toward the end-effector at its closest IK.
@@ -172,7 +172,7 @@ Once all viewpoints are reached, the viewpoint order and the IK solution of each
 
 \subsection{Restart by Kernel Density}
 \label{sec:kd}
-Since a KME run consists of many steps, it provides rich statistics on reachability and coverage path quality at visited positions, which guide the next restart position. We rank all distinct visited positions $p_1, \dots, p_R$ from best to worst: a position that reaches more viewpoints ranks higher, then one with fewer reconfigurations, then one with a shorter path length. The position of rank $r$ is given the weight
+Since a KME run consists of many steps, it provides rich statistics on reachability and coverage path quality at visited positions, which guide the next restart position. We rank all distinct visited positions $p_1, \dots, p_{N_p}$ from best to worst: a position that reaches more viewpoints ranks higher, then one with fewer reconfigurations, then one with a shorter path length. The position of rank $r$ is given the weight
 \begin{equation}
 w_r = \frac{1}{r^2}.
 \label{eq:rankweight}
@@ -187,7 +187,7 @@ where $K_h$ is a Gaussian kernel placed on each visited position, with width $h$
 h_a = 1.06\, \sigma_a\, n_{\mathrm{eff}}^{-1/5}, \qquad n_{\mathrm{eff}} = \frac{\left(\sum_r w_r\right)^2}{\sum_r w_r^2},
 \label{eq:bandwidth}
 \end{equation}
-where $\sigma_a$ is the weighted standard deviation of the visited positions along axis $a$. A restart position is drawn from $f$ by picking $p_r$ with probability proportional to $w_r$ and adding Gaussian noise of width $h$, clamped to the search box. With these weights, most restarts fall near the best few positions, and the width $h$ is set by the data instead of a fixed value.\par Until a position that reaches all viewpoints has been found, KME restarts from positions drawn uniformly from the search box. After $n$ KME runs have finished, it then restarts from $f$ with probability $n/(n+1)$, and from a uniform position otherwise, so the restarts rely more on $f$ as $n$ grows.
+where $\sigma_a$ is the weighted standard deviation of the visited positions along axis $a$. A restart position is drawn from $f$ by picking $p_r$ with probability proportional to $w_r$ and adding Gaussian noise of width $h$, clamped to the search box. With these weights, most restarts fall near the best few positions, and the width $h$ is set by the data instead of a fixed value.\par Until a position that reaches all viewpoints has been found, KME restarts from positions drawn uniformly from the search box. After $N_{\mathrm{run}}$ KME runs have finished, it then restarts from $f$ with probability $N_{\mathrm{run}}/(N_{\mathrm{run}}+1)$, and from a uniform position otherwise, so the restarts rely more on $f$ as $N_{\mathrm{run}}$ grows.
 
 \section{Experiments}
 \input{tables/results}
@@ -213,7 +213,7 @@ Both methods plan the coverage path with the same GTSP solver as KD-KME, and all
 The closest IK~\eqref{eq:closest} uses $w_o = 0.01$~m$^2$/rad$^2$, $w_l = 10^{-4}$, and a threshold $c$ of 1~cm. The margins~\eqref{eq:terms} are normalized by $f_q = 3^\circ$, $f_\sigma = 0.02$, and $f_l = 1$~cm. KME and SGD use the same Adam optimizer, with learning rate 0.02~m, $\beta_1 = 0.9$, and $\beta_2 = 0.999$. A KME run consists of at most 50 steps. A run stops early when either the step size falls below 3~mm, or after 10 steps without progress before all viewpoints are reached, or 3 steps without progress after all are reached. To prevent oscillation, each step drops the part of its direction that points against the last accepted move, and the step is skipped if less than 30\% of the direction remains. A reconfiguration is detected when the end-effector cannot follow the straight line between two consecutive viewpoints. We interpolate the line into intermediate viewpoints 1~cm and 2$^\circ$ apart, and the end-effector must reach each of them with continuous joint motion. The edge is then replanned as a detour, first by backing the nozzle off along its axis by 5, 10, or 20~cm in turn and then moving to the next viewpoint, and then, if this fails, with OMPL~\cite{sucan2012ompl} under a 0.5~s time limit. If OMPL also fails, the coverage path is marked as a failure. CMA-ES uses the default population size of 7 ($4 + \lfloor 3 \ln 3 \rfloor$) and an initial step size of 5~cm, and starts at the center of the search box. The path length is the end-effector travel distance of the coverage path. All experiments ran on an Intel Core i7-10710U CPU with 16~GB RAM. All objects and robots use the same parameters.
 
 \subsection{Results}
-Table~\ref{tab:results} reports the comparison between KD-KME, SGD, and CMA-ES on success rate, path length, and number of reconfigurations per object as well as pooled over all objects. We test whether our advantage is statistically significant ($p < 0.05$) with a one-sided Wilcoxon signed-rank test on the cells that both methods solve.\footnote{A ``--'' in the tables means that no $p$-value is reported because fewer than six cells differ between the two methods.} Over all objects, our method outperforms SGD in both reconfigurations and path length on all three robots ($p < 0.001$). On the Doosan A0509 it solves 87 of 120 cells against 77 for SGD, with 29\% shorter paths and 30\% fewer reconfigurations. On the UR5e its paths are 21\% shorter and its reconfigurations 18\% fewer, and on the xArm7 9\% shorter and 88\% fewer. On the xArm7, our coverage paths contain almost no reconfigurations (0.03 per path against 0.20 for SGD and 0.53 for CMA-ES). Against CMA-ES, our paths are significantly shorter on all three robots (22\%, 30\%, and 22\%), and our reconfigurations are significantly fewer on the UR5e (19\%) and the xArm7 (95\%). On the Doosan A0509 the reconfigurations are 11\% fewer, which is not significant ($p = 0.073$), while ours solves 87 cells against 84.
+Table~\ref{tab:results} reports the comparison between KD-KME, SGD, and CMA-ES on success rate, path length, and number of reconfigurations per object as well as pooled over all objects. We test whether our advantage is statistically significant ($p < 0.05$) with a one-sided Wilcoxon signed-rank test on the cells that both methods solve.\footnote{A ``--'' in the tables means that no $p$-value is reported because fewer than six cells differ between the two methods.} The tests describe performance on the tested objects and search boxes. Over all objects, our method outperforms SGD in both reconfigurations and path length on all three robots ($p < 0.001$). On the Doosan A0509 it solves 87 of 120 cells against 77 for SGD, with 29\% shorter paths and 30\% fewer reconfigurations. On the UR5e its paths are 21\% shorter and its reconfigurations 18\% fewer, and on the xArm7 9\% shorter and 88\% fewer. On the xArm7, our coverage paths contain almost no reconfigurations (0.03 per path against 0.20 for SGD and 0.53 for CMA-ES). Against CMA-ES, our paths are significantly shorter on all three robots (22\%, 30\%, and 22\%), and our reconfigurations are significantly fewer on the UR5e (19\%) and the xArm7 (95\%). On the Doosan A0509 the reconfigurations are 11\% fewer, which is not significant ($p = 0.073$), while ours solves 87 cells against 84.
 
 Fig.~\ref{fig:progress} compares the methods over the time limit. KD-KME has a coverage path without failed edges in more cells than both baselines (Fig.~\ref{fig:progress}a) at 10 s (239 against 217 for SGD and 167 for CMA-ES) and at 30 s (280 against 261 and 264). On the cells where all three methods have a path by then, the KD-KME paths are also shorter and contain fewer reconfigurations (Fig.~\ref{fig:progress}b,c) at 10 s (3.66 against 4.35 and 5.60~m; 0.99 against 1.41 and 1.93) and at 30 s (3.45 against 4.18 and 4.73~m; 0.83 against 1.10 and 1.25), with $p < 0.001$ in all cases. KD-KME also finds solutions faster: it reaches within about 20~s the reconfigurations (1.03) and path length (3.99~m) that SGD reaches at 60~s, and within 13~s the path length that CMA-ES reaches at 60~s (4.23~m). CMA-ES starts slowest because each generation evaluates several positions, and overtakes SGD in the number of cells solved by 30 s.
 
@@ -228,7 +228,7 @@ To demonstrate the effectiveness of each component of KD-KME, we show three abla
 
 2) \emph{random-KME vs. SGD.} To show the effectiveness of KME, we replace it with reach-only movement, which is effectively SGD. As shown in Table~\ref{tab:ablation_sgd}, over all robots random-KME finds shorter paths (3.54 against 4.06~m) and fewer reconfigurations (0.82 against 1.03) than SGD ($p < 0.001$), and solves 286 cells against 275. The advantage holds on every robot: on the Doosan A0509 the paths are 20\% shorter and the reconfigurations 24\% fewer, on the UR5e 8\% and 12\%, and on the xArm7 9\% and 62\% ($p < 0.01$ in all cases).
 
-3) \emph{KD-KME vs. KD-KME-R.} After all viewpoints are reached, KD-KME continues moving the object to reduce reconfigurations and path length. To demonstrate the benefit of this continued movement, KD-KME-R (reach-only) stops moving the object once all viewpoints are reached and plans the coverage path there. Both variants use KD as the restart strategy. As shown in Table~\ref{tab:ablation_r}, over all robots KD-KME finds fewer reconfigurations (0.77 against 0.90, $p < 0.001$) and shorter paths (3.25 against 3.44~m, $p = 0.026$), and solves 286 cells against 287. The extra cell for KD-KME-R is probably run-to-run variation: KD-KME reaches all viewpoints there, but none of its coverage paths within the time limit is free of failed edges. The reconfigurations are 15\% fewer on the Doosan A0509 and 88\% fewer on the xArm7 ($p < 0.01$), while on the UR5e the two are equal (0.96 against 0.98, $p = 0.13$). The path length differences are not significant per robot.
+3) \emph{KD-KME vs. KD-KME-R.} After all viewpoints are reached, KD-KME continues moving the object to reduce reconfigurations and path length. To demonstrate the benefit of this continued movement, KD-KME-R (reach-only) stops moving the object once all viewpoints are reached and plans the coverage path there. Both variants use KD as the restart strategy. As shown in Table~\ref{tab:ablation_r}, over all robots KD-KME finds fewer reconfigurations (0.77 against 0.90, $p < 0.001$) and shorter paths (3.25 against 3.44~m, $p = 0.026$), and solves 286 cells against 287. The extra cell for KD-KME-R is probably run-to-run variation: KD-KME reaches all viewpoints there, but none of its coverage paths within the time limit is free of failed edges. The reconfigurations are 15\% fewer on the Doosan A0509 and 88\% fewer on the xArm7 ($p < 0.01$), while on the UR5e the two are not significantly different (0.96 against 0.98, $p = 0.13$). The path length differences are not significant per robot.
 
 \subsection{Real-Robot Demonstration}
 We also performed a real-robot demonstration on a UR3e. The bunny, Armadillo, and dragon are scaled to fit its reach. We define its workspace as a $0.3 \times 0.4 \times 0.5$~m box, divide it into $2 \times 2 \times 2$ cells, run KD-KME in each cell, and execute the best of the eight solutions, ranked by viewpoints reached, then reconfigurations, then path length. For each object, the robot followed the planned path without collisions or faults.
