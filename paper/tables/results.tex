@@ -1,50 +1,50 @@
 % KD-KME v492 (seeds 6--7) + v493 (seeds 8--10); SGD and CMA-ES v469 (Doosan A0509, UR5e) and v470 (xArm7), seeds 6--10, 8 search boxes per object and seed, 60 s per run.
-% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve; p: one-sided paired Wilcoxon signed-rank test, -- if fewer than 6 cells differ.
+% Solved = all viewpoints reached and no failed edge. Length and reconfigurations: mean over the cells both methods solve
 \begin{table*}[t]
 \centering
 \caption{Comparison between KD-KME, CMA-ES, and SGD on three robots and three objects across five random seeds.}
 \label{tab:results}
 \footnotesize
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{lllrccccc}
+\begin{tabular}{lllrccc}
 \toprule
-Robot & Object & Baseline & Cells & Solved (ours / base.) & Length, m (ours / base.) & $p$ & Reconf. (ours / base.) & $p$ \\
+Robot & Object & Baseline & Cells & Solved (ours / base.) & Length, m (ours / base.) & Reconf. (ours / base.) \\
 \midrule
-\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & \textbf{22} / 20 & 5.64 / \textbf{5.49} & 0.617 & 1.61 / \textbf{1.56} & 0.557 \\
- &  & SGD & 40 & \textbf{22} / 15 & \textbf{6.16} / 7.57 & 0.018 & \textbf{1.80} / 2.93 & 0.002 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 30 / 30 & \textbf{3.53} / 4.38 & 0.003 & 0.73 / \textbf{0.70} & 0.609 \\
- &  & SGD & 40 & \textbf{30} / 29 & \textbf{3.51} / 4.77 & $<$0.001 & \textbf{0.72} / 0.83 & 0.159 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 40 & \textbf{35} / 34 & \textbf{4.47} / 6.75 & $<$0.001 & \textbf{1.32} / 1.74 & 0.011 \\
- &  & SGD & 40 & \textbf{35} / 33 & \textbf{4.38} / 6.76 & $<$0.001 & \textbf{1.33} / 1.91 & 0.001 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & \textbf{87} / 84 & \textbf{4.38} / 5.60 & $<$0.001 & \textbf{1.17} / 1.32 & 0.073 \\
- &  & SGD & 120 & \textbf{87} / 77 & \textbf{4.40} / 6.17 & $<$0.001 & \textbf{1.19} / 1.70 & $<$0.001 \\
+\multirow{8}{*}{Doosan A0509} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & \textbf{22} / 20 & 5.64 / \textbf{5.49} & 1.61 / \textbf{1.56} \\
+ &  & SGD & 40 & \textbf{22} / 15 & \textbf{6.16} / 7.57 & \textbf{1.80} / 2.93 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 30 / 30 & \textbf{3.53} / 4.38 & 0.73 / \textbf{0.70} \\
+ &  & SGD & 40 & \textbf{30} / 29 & \textbf{3.51} / 4.77 & \textbf{0.72} / 0.83 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & \textbf{35} / 34 & \textbf{4.47} / 6.75 & \textbf{1.32} / 1.74 \\
+ &  & SGD & 40 & \textbf{35} / 33 & \textbf{4.38} / 6.76 & \textbf{1.33} / 1.91 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & \textbf{87} / 84 & \textbf{4.38} / 5.60 & \textbf{1.17} / 1.32 \\
+ &  & SGD & 120 & \textbf{87} / 77 & \textbf{4.40} / 6.17 & \textbf{1.19} / 1.70 \\
 \midrule
-\multirow{8}{*}{UR5e} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 39 / \textbf{40} & \textbf{2.57} / 3.47 & $<$0.001 & \textbf{0.97} / 1.00 & -- \\
- &  & SGD & 40 & 39 / \textbf{40} & \textbf{2.57} / 3.53 & $<$0.001 & \textbf{0.97} / 1.28 & $<$0.001 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 40 / 40 & \textbf{3.42} / 4.23 & 0.003 & \textbf{0.80} / 0.97 & 0.017 \\
- &  & SGD & 40 & \textbf{40} / 39 & \textbf{3.39} / 4.10 & $<$0.001 & \textbf{0.79} / 0.90 & -- \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{3.75} / 6.16 & $<$0.001 & \textbf{1.10} / 1.55 & $<$0.001 \\
- &  & SGD & 40 & \textbf{40} / 39 & \textbf{3.71} / 4.67 & 0.006 & \textbf{1.10} / 1.31 & 0.010 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 119 / \textbf{120} & \textbf{3.25} / 4.63 & $<$0.001 & \textbf{0.96} / 1.18 & $<$0.001 \\
- &  & SGD & 120 & \textbf{119} / 118 & \textbf{3.22} / 4.10 & $<$0.001 & \textbf{0.96} / 1.16 & $<$0.001 \\
+\multirow{8}{*}{UR5e} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 39 / \textbf{40} & \textbf{2.57} / 3.47 & \textbf{0.97} / 1.00 \\
+ &  & SGD & 40 & 39 / \textbf{40} & \textbf{2.57} / 3.53 & \textbf{0.97} / 1.28 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 40 / 40 & \textbf{3.42} / 4.23 & \textbf{0.80} / 0.97 \\
+ &  & SGD & 40 & \textbf{40} / 39 & \textbf{3.39} / 4.10 & \textbf{0.79} / 0.90 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{3.75} / 6.16 & \textbf{1.10} / 1.55 \\
+ &  & SGD & 40 & \textbf{40} / 39 & \textbf{3.71} / 4.67 & \textbf{1.10} / 1.31 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 119 / \textbf{120} & \textbf{3.25} / 4.63 & \textbf{0.96} / 1.18 \\
+ &  & SGD & 120 & \textbf{119} / 118 & \textbf{3.22} / 4.10 & \textbf{0.96} / 1.16 \\
 \midrule
-\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 20 / 20 & \textbf{1.78} / 2.75 & $<$0.001 & \textbf{0.10} / 0.95 & $<$0.001 \\
- &  & SGD & 40 & 20 / 20 & \textbf{1.78} / 2.09 & 0.013 & \textbf{0.10} / 0.45 & 0.017 \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 20 / 20 & \textbf{1.49} / 1.73 & $<$0.001 & \textbf{0.00} / 0.10 & -- \\
- &  & SGD & 40 & 20 / 20 & \textbf{1.49} / 1.72 & $<$0.001 & \textbf{0.00} / 0.10 & -- \\
-\cmidrule{2-9}
- & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{2.01} / 2.42 & $<$0.001 & \textbf{0.00} / 0.53 & $<$0.001 \\
- &  & SGD & 40 & 40 / 40 & \textbf{2.01} / 2.11 & 0.026 & \textbf{0.00} / 0.12 & -- \\
-\cmidrule{2-9}
- & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 80 / 80 & \textbf{1.82} / 2.33 & $<$0.001 & \textbf{0.03} / 0.53 & $<$0.001 \\
- &  & SGD & 120 & 80 / 80 & \textbf{1.82} / 2.01 & $<$0.001 & \textbf{0.03} / 0.20 & $<$0.001 \\
+\multirow{8}{*}{xArm7} & \multirow{2}{*}{Bunny} & CMA-ES & 40 & 20 / 20 & \textbf{1.78} / 2.75 & \textbf{0.10} / 0.95 \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.78} / 2.09 & \textbf{0.10} / 0.45 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Armadillo} & CMA-ES & 40 & 20 / 20 & \textbf{1.49} / 1.73 & \textbf{0.00} / 0.10 \\
+ &  & SGD & 40 & 20 / 20 & \textbf{1.49} / 1.72 & \textbf{0.00} / 0.10 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{Dragon} & CMA-ES & 40 & 40 / 40 & \textbf{2.01} / 2.42 & \textbf{0.00} / 0.53 \\
+ &  & SGD & 40 & 40 / 40 & \textbf{2.01} / 2.11 & \textbf{0.00} / 0.12 \\
+\cmidrule{2-7}
+ & \multirow{2}{*}{\textbf{All}} & CMA-ES & 120 & 80 / 80 & \textbf{1.82} / 2.33 & \textbf{0.03} / 0.53 \\
+ &  & SGD & 120 & 80 / 80 & \textbf{1.82} / 2.01 & \textbf{0.03} / 0.20 \\
 \bottomrule
 \end{tabular}
 \end{table*}
